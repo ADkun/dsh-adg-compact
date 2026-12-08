@@ -14,6 +14,8 @@ on:
   push:
     tags:
       - 'v*'
+  # A dry run of the checks without publishing: Actions → release → Run workflow.
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -35,6 +37,8 @@ jobs:
           node-version: '22'
       - name: Tag, Cargo.toml and package.json must agree
         run: node scripts/check-version.mjs "${GITHUB_REF_NAME}"
+      - name: Install what the form tests need
+        run: npm ci --prefix package --no-audit --no-fund
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -49,6 +53,8 @@ jobs:
         run: node --test "package/test/*.test.mjs"
 
   build:
+    # A dispatch run stops after verify; only a tag builds and publishes.
+    if: startsWith(github.ref, 'refs/tags/')
     needs: verify
     strategy:
       fail-fast: false
@@ -86,6 +92,7 @@ jobs:
           if-no-files-found: error
 
   publish:
+    if: startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     steps:

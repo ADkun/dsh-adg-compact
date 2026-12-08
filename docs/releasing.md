@@ -42,6 +42,8 @@ last_reviewed: 2026-12-09
 
 插件用例只在 verify 跑一次（Linux）；四个平台各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。
 
+不放心可以先空跑：Actions → release → Run workflow（`workflow_dispatch`）只跑 verify，`build` / `publish` 带 `if: startsWith(github.ref, 'refs/tags/')` 会跳过，不会产出半套资产。
+
 **平台契约那条用例在 CI 会 skip**：`fold-e2e` 里「平台能加载这份日志」需要宿主安装包 `@deepseek-ai/dsh-session-format-v3-to-v4`，Linux runner 上没有，用例自动跳过、`node --test` 仍然 exit 0。所以 R1 在 CI 是「未执行」而不是「已通过」——发版必须真机跑 M-1，别把 CI 绿当成 R1 的证明。
 
 ## 产物长什么样

@@ -13,13 +13,14 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `node --test package/test/` | 100 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 100 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 56 通过（2 + 48 + 6） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
 
-两条前置：
+三条前置：
 
+- **表单用例要 schemastery**。`client.test` 的三条表单用例读 `Config.dict`，而 schema 是可选依赖：跑之前先 `npm ci --prefix package`（装 `@deepseek-ai/schemastery` 3.19.0，锁在 `package-lock.json`）。CI 的 verify 有一模一样的一步。解析不到 schema 时 `Config` 是 `undefined`，那三条会报 `Cannot read properties of undefined`。
 - **改过 Rust 就先 build**。Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码——这一坑实际吃过一次，误判成内核用例坏了。`TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。
 - **平台校验器不 vendored**。`fold-e2e` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`；找不到就静默跳过那条。开发机上它必须真的跑起来，跳过等于没验。
 

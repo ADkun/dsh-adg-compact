@@ -32,8 +32,11 @@
       ]
     }
   },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "3.19.0"
+  },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.mjs\"",
     "build": "cargo build --release --manifest-path ../Cargo.toml",
     "test:kernel": "cargo test --manifest-path ../Cargo.toml"
   },
