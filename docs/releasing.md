@@ -37,12 +37,12 @@ last_reviewed: 2026-12-09
 | 阶段 | 机器 | 做什么 | 失败通常意味着 |
 | --- | --- | --- | --- |
 | verify | ubuntu-latest | 版本三方一致；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix package`；`node --test "package/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
-| build | 每个目标一台原生机器 | `cargo build --release --locked --target …`，然后在本机跑 `selftest` | 某个平台的编译链或平台相关代码坏了 |
+| build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
 | publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；`npm pack ./package` 产出插件 tgz；全部算进 `SHA256SUMS.txt`，`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
 
-插件用例只在 verify 跑一次（Linux）；四个平台各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。
+插件用例只在 verify 跑一次（Linux）；Windows、Linux、macOS x86_64 各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。macOS arm64 在 Intel runner 上交叉编译，无法本机执行，改用 `lipo -archs` 确认产物真是 arm64。
 
-墙钟预期：正常约 12 分钟，其中 macos-15（arm64）的 runner 常排队约 10 分钟，是等待不是构建慢；别为此去砍矩阵。
+墙钟预期：正常约 8 分钟。GitHub 的 macOS arm64 runner 很紧缺，排队超过 15 分钟会被取消，所以 arm64 不排 arm runner，而在 Intel runner 上交叉编译；这是为交付稳定性做的取舍，不是省测试。
 
 不放心可以先空跑：Actions → release → Run workflow（`workflow_dispatch`）只跑 verify，`build` / `publish` 带 `if: startsWith(github.ref, 'refs/tags/')` 会跳过，不会产出半套资产。
 

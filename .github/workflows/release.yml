@@ -69,15 +69,22 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             exe: adgc.exe
+            smoke: true
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             exe: adgc
+            smoke: true
           - os: macos-15-intel
             target: x86_64-apple-darwin
             exe: adgc
-          - os: macos-15
+            smoke: true
+          # macOS arm runners are scarce and GitHub cancels a job that waits
+          # 15 minutes for one. The Intel runner can link the arm64 target with
+          # the same SDK, so build it there and verify the Mach-O architecture.
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             exe: adgc
+            smoke: false
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -90,7 +97,11 @@ jobs:
       - name: Build ${{ matrix.target }}
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Smoke-test the binary on its own platform
+        if: matrix.smoke
         run: target/${{ matrix.target }}/release/${{ matrix.exe }} selftest
+      - name: The cross-built arm64 binary is really arm64
+        if: ${{ !matrix.smoke }}
+        run: test "$(lipo -archs target/${{ matrix.target }}/release/${{ matrix.exe }})" = "arm64"
       - uses: actions/upload-artifact@v4
         with:
           name: adgc-${{ matrix.target }}
