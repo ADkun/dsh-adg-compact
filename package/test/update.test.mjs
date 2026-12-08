@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib'
 
 import { fileURLToPath } from 'node:url'
 import { extractTarGz, extractZipEntry } from '../lib/net.mjs'
-import { compareVersions, downloadVerified, installUpdate, localStatus, parseVersion, replacePackageFiles, targetTriple } from '../lib/update.mjs'
+import { compareVersions, downloadVerified, installUpdate, localStatus, parseVersion, replacePackageFiles, targetTriple, unpackPackage } from '../lib/update.mjs'
 import { registerUpdateService, UPDATE_SERVICE_KEY } from '../lib/update-service.mjs'
 
 const crcTable = (() => {
@@ -119,6 +119,16 @@ test('a plugin tarball is read back, package prefix and all', () => {
   const byName = new Map(entries.map((entry) => [entry.name, entry.data.toString('utf8')]))
   assert.equal(byName.get('package/package.json'), '{}')
   assert.equal(byName.get('package/lib/index.js'), 'export {}')
+})
+
+test('a plugin tarball unpacks under package/ and refuses to escape it', () => {
+  const base = mkdtempSync(join(tmpdir(), 'adgc-unpack-'))
+  const root = unpackPackage(tgzOf({ 'package/package.json': '{"name":"dsh-adg-compact"}', 'package/lib/index.js': 'new lib' }), join(base, 'staging'))
+  assert.equal(root, join(base, 'staging', 'package'))
+  assert.equal(readFileSync(join(root, 'package.json'), 'utf8'), '{"name":"dsh-adg-compact"}')
+  assert.equal(readFileSync(join(root, 'lib', 'index.js'), 'utf8'), 'new lib')
+  assert.throws(() => unpackPackage(tgzOf({ 'package/../escape.txt': 'x' }), join(base, 'escape')), /outside the package/)
+  assert.throws(() => unpackPackage(tgzOf({ 'evil.txt': 'x' }), join(base, 'evil')), /outside package/)
 })
 
 test('installing over an old package replaces shipped files and keeps what it never shipped', () => {

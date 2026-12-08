@@ -231,6 +231,31 @@ export async function downloadCore({ packageDir, binDir, mirrors = mirrorsFromEn
   return { ok: true, version, target, path: destination, bytes: binary.length, sha256: downloaded.sha256, via: downloaded.via }
 }
 
+/**
+ * Expand an npm-pack tarball into <staging>/package.
+ *
+ * The tarball is untrusted bytes, so every entry must sit under package/ and
+ * resolve inside that root; anything else is refused before it touches disk.
+ */
+export function unpackPackage(buffer, staging) {
+  rmSync(staging, { recursive: true, force: true })
+  const root = join(staging, 'package')
+  mkdirSync(root, { recursive: true })
+  for (const entry of extractTarGz(buffer)) {
+    if (entry.name.endsWith('/')) continue
+    const name = entry.name.replace(/^\.\//, '')
+    if (!name.startsWith('package/')) throw new Error('refusing a tar entry outside package/: ' + entry.name)
+    const clean = name.slice('package/'.length)
+    if (clean === '') continue
+    const destination = resolve(root, clean)
+    if (destination !== resolve(root) && !destination.startsWith(resolve(root) + sep)) {
+      throw new Error('refusing a path outside the package: ' + entry.name)
+    }
+    writeAtomically(destination, entry.data)
+  }
+  return root
+}
+
 /** Download the latest plugin tarball and replace this install's files in place. */
 export async function installUpdate({ packageDir, stateDir, source, log = () => {}, mirrors = mirrorsFromEnv(), proxy, timeoutMs } = {}) {
   if (typeof source === 'string' && /^link:/i.test(source)) {
@@ -256,19 +281,7 @@ export async function installUpdate({ packageDir, stateDir, source, log = () => 
   const assetName = PLUGIN_NAME + '-' + checked.latest + '.tgz'
   const downloaded = await downloadVerified(release, assetName, { mirrors, proxy, timeoutMs })
   const staging = join(stateDir, 'plugin', checked.latest)
-  rmSync(staging, { recursive: true, force: true })
-  mkdirSync(staging, { recursive: true })
-  const entries = extractTarGz(downloaded.buffer)
-  for (const entry of entries) {
-    const clean = entry.name.replace(/^package\//, '')
-    if (clean === '' || entry.name.endsWith('/')) continue
-    const destination = resolve(staging, clean)
-    if (destination !== resolve(staging) && !destination.startsWith(resolve(staging) + sep)) {
-      throw new Error('refusing a path outside the package: ' + entry.name)
-    }
-    writeAtomically(destination, entry.data)
-  }
-  const root = join(staging, 'package')
+  const root = unpackPackage(downloaded.buffer, staging)
   const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   if (manifest.name !== PLUGIN_NAME) throw new Error('the tarball contains ' + manifest.name + ', not ' + PLUGIN_NAME)
   if (compareVersions(manifest.version, checked.latest) !== 0) throw new Error('the tarball carries ' + manifest.version + ', not ' + checked.latest)

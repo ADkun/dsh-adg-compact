@@ -13,7 +13,7 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 111 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 112 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 56 通过（2 + 48 + 6） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
@@ -146,7 +146,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
 | T-D01 | 版本 | 版本按数字比较，正式版高于预发布；四个发布目标都有三元组 | — | `update.test`「versions compare numerically and a release beats its prerelease」/「every release target this project builds has a mapping」 |
-| T-D02 | 压缩包 | 能从发布 zip 里读出内核，能从插件 tgz 里读出包内容 | — | `update.test`「a kernel is read out of the release zip」/「a plugin tarball is read back, package prefix and all」 |
+| T-D02 | 压缩包 | 能从发布 zip 里读出内核；插件 tgz 解到 `package/`，越界条目被拒 | I25 | `update.test`「a kernel is read out of the release zip」/「a plugin tarball is read back, package prefix and all」/「a plugin tarball unpacks under package/ and refuses to escape it」 |
 | T-D03 | 自更新 | 只替换旧版本发布过的文件，保留下载的内核等未发布文件 | I25 | `update.test`「installing over an old package replaces shipped files and keeps what it never shipped」 |
 | T-D04 | 自更新 | 开发链接与开发克隆被拒绝，绝不覆盖工作树 | I25 / R16 | `update.test`「a linked working copy is never overwritten by the update button」 |
 | T-D05 | 下载 | sha256 对得上才用；对不上就丢弃并报错 | I24 / R15 | `update.test`「a download is used only after its checksum agrees」 |
