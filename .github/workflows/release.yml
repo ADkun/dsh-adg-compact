@@ -132,4 +132,9 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           args=(--title "$tag" --verify-tag --generate-notes)
           case "$tag" in *-*) args+=(--prerelease) ;; esac
-          gh release create "$tag" dist/*.zip dist/SHA256SUMS.txt "${args[@]}"
+          # Re-running a half-finished publish must not die on an existing Release.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.zip dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" dist/*.zip dist/SHA256SUMS.txt "${args[@]}"
+          fi

@@ -36,11 +36,13 @@ last_reviewed: 2026-12-09
 
 | 阶段 | 机器 | 做什么 | 失败通常意味着 |
 | --- | --- | --- | --- |
-| verify | ubuntu-latest | 版本三方一致；`cargo test --release --locked`；`adgc selftest`；`node --test package/test/`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
+| verify | ubuntu-latest | 版本三方一致；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix package`；`node --test "package/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台原生机器 | `cargo build --release --locked --target …`，然后在本机跑 `selftest` | 某个平台的编译链或平台相关代码坏了 |
 | publish | ubuntu-latest | 下载四份二进制，逐平台打 zip 与 `SHA256SUMS.txt`，`gh release create` | 资产命名或权限问题（`contents: write`） |
 
 插件用例只在 verify 跑一次（Linux）；四个平台各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。
+
+墙钟预期：正常约 12 分钟，其中 macos-15（arm64）的 runner 常排队约 10 分钟，是等待不是构建慢；别为此去砍矩阵。
 
 不放心可以先空跑：Actions → release → Run workflow（`workflow_dispatch`）只跑 verify，`build` / `publish` 带 `if: startsWith(github.ref, 'refs/tags/')` 会跳过，不会产出半套资产。
 
@@ -101,4 +103,6 @@ last_reviewed: 2026-12-09
 | verify 报 `MISMATCH` | `node scripts/check-version.mjs vX.Y.Z` 的输出；缺的通常是 `--sync` 那一步 |
 | 某平台编译失败，其余绿 | 该死平台的 build job 日志；常见是缺系统库（`rusqlite` 用 bundled，`zstd` 自带源码）或 runner 镜像过期 |
 | Release 没有资产 | publish job：`gh release create` 的权限（`contents: write`）与资产路径 |
+| publish 重跑报 Release 已存在 | 已有兜底：存在则 `gh release upload --clobber`；若仍失败看 gh 鉴权与 tag 名 |
+| verify 卡在 `npm ci --prefix package` | registry 可达性与鉴权；版本锁在 `package-lock.json`，不要手改 |
 | 本地 Windows 构建报 LNK1104 | 只影响本地：把 `TMP` / `TEMP` 指进 `_tmp/`，CI 不需要 |
