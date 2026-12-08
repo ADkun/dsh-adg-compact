@@ -1,0 +1,13 @@
+[package]
+name = "adgc-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Pure text transformations for dsh-adg-compact: framing, shape detection, slimming, fold planning."
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+memchr = { workspace = true }

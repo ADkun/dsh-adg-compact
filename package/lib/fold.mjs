@@ -1,0 +1,553 @@
+/**
+ * The words, and the surface as the planner sees it.
+ *
+ * Everything model-facing that this plugin says in its own voice lives here: the
+ * transcript that goes into the archive, the frame around a note, the growth
+ * notice. The instruction that asks for a note belongs to the kernel, next to the
+ * code that decides which bytes the note replaces - so a second client of the
+ * same kernel gets the same notes for free.
+ *
+ * Pure and dependency-free, so it can be read, tested and reused.
+ */
+
+import { randomUUID } from 'node:crypto'
+
+const CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g
+const LATIN = /[A-Za-z]/g
+
+/**
+ * The surface as a flat list of nodes, in the shape the planner wants.
+ *
+ * Node identity, roles and tool-call pairing all cross the process boundary; no
+ * message body does, except the span that is on its way into the archive.
+ */
+export function readSurface(session, meter) {
+  const seqs = session.surface.nodes || []
+  const turns = turnMap(session, seqs)
+  const measured = new Map()
+  const heuristic = new Map()
+  if (meter && typeof meter.measure === 'function') {
+    try {
+      const measurement = meter.measure(session)
+      for (const node of measurement.nodes || []) {
+        measured.set(node.seq, Number(node.tokens) || 0)
+        // The platform prices a replacement with its fixed estimator, not with
+        // the routed price, so the shadow price has to speak that language.
+        heuristic.set(node.seq, Number(node.heuristicTokens) || Number(node.tokens) || 0)
+      }
+    } catch {
+      // an unmeasured surface falls back to a per-message estimate
+    }
+  }
+  const nodes = []
+  for (const seq of seqs) {
+    let event
+    try {
+      event = session.eventAt(seq)
+    } catch {
+      continue
+    }
+    if (!event) continue
+    const message = session.deriveEventMessage(event)
+    if (!message) continue
+    const role = kindOf(event.type)
+    if (!role) continue
+    const source = message.source && typeof message.source.kind === 'string' ? message.source.kind : ''
+    const text = flat(message.content)
+    nodes.push({
+      seq,
+      id: String(message.id || seq),
+      role,
+      kind: event.type,
+      turn: turns.get(seq) || Number(event.data && event.data.turn) || 0,
+      step: Number(event.data && event.data.step) || 0,
+      bytes: Buffer.byteLength(text, 'utf8'),
+      tokens: measured.get(seq) || estimate(meter, message, text),
+      heuristic: heuristic.get(seq) || measured.get(seq) || estimate(meter, message, text),
+      toolCalls: toolCallsOf(message.content),
+      toolResult: typeof message.toolCallId === 'string' ? message.toolCallId : undefined,
+      checkpoint: source === 'compact-checkpoint',
+      source,
+      message,
+    })
+  }
+  return nodes
+}
+
+/**
+ * The turn a log-recorded compaction belongs to: the open one, or the last one.
+ *
+ * `compaction/start` must name the turn it is enclosed by, and a start that
+ * names nothing is a corrupt log. A fold runs inside a tool call, so the open
+ * turn is normally right there; the last turn is the honest fallback for a log
+ * whose `turn/end` already landed.
+ */
+export function turnState(session) {
+  const state = { openTurn: undefined, lastTurn: 0 }
+  const end = typeof session.seq === 'number' ? session.seq : 0
+  for (let seq = 0; seq < end; seq += 1) {
+    let event
+    try {
+      event = session.eventAt(seq)
+    } catch {
+      continue
+    }
+    if (!event || !event.data) continue
+    if (event.type === 'turn/start' && Number(event.data.turn) > 0) {
+      state.openTurn = Number(event.data.turn)
+      state.lastTurn = state.openTurn
+    } else if (event.type === 'turn/end') {
+      state.openTurn = undefined
+    }
+  }
+  return state
+}
+
+
+/**
+ * How far back a silence check looks for this turn's own `turn/start`, in events.
+ *
+ * Not 3 or 8: a turn opens by claiming everything the harness injected - the skill
+ * catalogue, the runtime snapshot, the clock, this plugin's own notice - so a
+ * dozen events can sit between `turn/start` and the first pre-step.
+ *
+ * 40 is not quite enough for one session in 300: measured over 3,581 real pre-step
+ * moments, 11 had their own start 44 to 122 events back (a resume splices and claims
+ * a great deal first). Those answer "unknown" and skip the cold fold. Widening it is
+ * not free - the window is also what keeps a *closed* older start out of sight - so
+ * the miss stays, and it errs on the side of folding less.
+ */
+const IDLE_SCAN = 40
+
+/**
+ * The event kinds that mean someone was working inside that turn.
+ *
+ * A denylist was the first attempt and it failed the way denylists do: the log also
+ * carries stamps written at load time, and the sweep of 1,091 real logs found eleven
+ * kinds sitting between a turn boundary and its `turn/start` - `sandbox/mode` 1,131
+ * times, `approval/policy` 1,128, `permission/preset` 934, `subagent/descriptor`,
+ * `model/selection`, `session/title`, `command/run`, plus the wake-up's own two. One
+ * of those in the window measured four idle hours as one second and the cold fold
+ * never fired.
+ *
+ * The list is built from what actually appears *inside* a turn (408,335 events over
+ * 1,098 logs): the PTC dispatch pair 125,090 times, steps, assistant turns, tool
+ * calls and results, todo writes, presented deliverables, approvals and the images a
+ * step was looking at. `system/message` and `developer/message` are deliberately
+ * absent: they are declarations written around turn boundaries, so counting them as
+ * work would understate silence - and understated silence never folds at all.
+ */
+const ACTIVITY = new Set([
+  'user/message',
+  'assistant/message',
+  'tool/call',
+  'tool/result',
+  'tool/ptc-dispatch',
+  'tool/ptc-dispatch-start',
+  'step/start',
+  'step/end',
+  'todo/write',
+  'deliverables/presented',
+  'command/run',
+  'command/done',
+  'image/offload',
+  'approval/asked',
+  'approval/decided',
+])
+
+/**
+ * Whether one event is a sign of work.
+ *
+ * `user/message` needs a second look, twice over. A rewind writes an empty user
+ * message stamped with the moment the session was resumed - all 72 user messages
+ * found between a turn boundary and the next `turn/start` in real logs are exactly
+ * that, `source.kind: "dsh-rewind"`, text `(empty message)`. Counting one as work
+ * would read an interrupted-plus-rewound session as "just active" and never fold it.
+ */
+function isActivity(event) {
+  if (!ACTIVITY.has(event.type)) return false
+  if (event.type !== 'user/message') return true
+  const data = event.data || {}
+  const source = data.source ? String(data.source.kind || '') : ''
+  if (source.split('/')[0] === 'dsh-rewind') return false
+  const content = Array.isArray(data.content) ? data.content : []
+  return content.some((block) => block && block.type === 'text' && String(block.text || '').trim() !== '')
+}
+
+/**
+ * How far back the previous boundary and its last activity are looked for.
+ *
+ * `IDLE_SCAN` is small on purpose (finding this turn's own start), but the previous
+ * turn can be hundreds of events behind: a long agentic turn writes thousands. With
+ * the same 40-event window, the interrupted branch below never ran once in 3,574
+ * real `turn/start` events - every interrupted turn answered "unknown" and the cold
+ * fold silently never happened. Real logs are read in memory, so 2,000 is cheap.
+ */
+const BOUNDARY_SCAN = 2000
+
+/**
+ * How long the session sat still before this turn woke it up, in minutes.
+ *
+ * Read from the log, not from memory: a session resumed in a new process has no
+ * memory of when it was last touched, and the log does. The answer is the gap
+ * between this turn's own `turn/start` and the moment the last turn ended.
+ *
+ * Not "the newest event before it": resuming a session appends bookkeeping first
+ * (`session/end-seed`, `agent/inbox/spliced`) stamped with the clock of the wake-up
+ * itself, which measured a silence of 0 minutes on a session that had sat still for
+ * an hour. A `turn/end` is the honest end of activity.
+ *
+ * When the newest turn behind this one was interrupted - and an interruption writes
+ * no `turn/end` - the silence is read from that turn's own last clocked moment,
+ * not from its start and not from the turn before it: both would report an hour of
+ * silence for a turn that was working a minute ago, and a cold fold on a warm
+ * prefix pays full price to save money.
+ *
+ * Which step of the turn this is gets decided by the caller (`payload.step`), not
+ * here - the log cannot tell, because the events that follow `turn/start` (claimed
+ * user messages first of all) look the same on step 1 and step 9. What this
+ * function refuses to do is guess: a missing `turn/start`, nothing clocked behind
+ * it, a missing timestamp or a log too short to hold a turn all answer "unknown",
+ * and an unknown silence is never treated as a long one.
+ */
+export function idleMinutes(session) {
+  if (!session || typeof session.eventAt !== 'function') return undefined
+  const end = Number(session.seq)
+  if (!Number.isFinite(end) || end <= 0) return undefined
+  const at = (seq) => {
+    try {
+      return session.eventAt(seq)
+    } catch {
+      return undefined
+    }
+  }
+  for (let seq = end - 1; seq >= 0 && seq >= end - IDLE_SCAN; seq -= 1) {
+    const event = at(seq)
+    if (!event || event.type !== 'turn/start') continue
+    if (!Number.isFinite(Number(event.time))) return undefined
+    const started = Number(event.time)
+    // The nearest turn boundary behind this one decides how the silence is read.
+    // A `turn/end` newer than this `turn/start` means this start belongs to a turn
+    // that already closed, so the current turn's own start fell outside the scan
+    // window: the answer would be the silence between two old turns, which is long
+    // by construction. Unknown is the honest answer there.
+    for (let ahead = seq + 1; ahead <= end - 1 && ahead <= seq + IDLE_SCAN; ahead += 1) {
+      const next = at(ahead)
+      if (next && next.type === 'turn/end') return undefined
+    }
+    let closed
+    let open
+    for (let back = seq - 1; back >= 0 && back > seq - BOUNDARY_SCAN; back -= 1) {
+      const previous = at(back)
+      if (!previous || !Number.isFinite(Number(previous.time))) continue
+      if (previous.type === 'turn/end') {
+        closed = Number(previous.time)
+        break
+      }
+      if (previous.type === 'turn/start') {
+        open = Number(previous.time)
+        break
+      }
+    }
+    if (closed !== undefined) return (started - closed) / 60000
+    if (open === undefined) return undefined
+    // The turn before this one never ended: it was interrupted, and the loop writes
+    // no `turn/end` for that. Its own last clocked moment is the best evidence of
+    // when it stopped - reading the silence from its `turn/start` (or from the turn
+    // before it) would call an hour-long turn an hour of silence while it was
+    // working a minute ago, and fire a cold fold on a prefix the provider still
+    // holds: full price, and a switched model, to save money.
+    let last
+    for (let back = seq - 1; back >= 0 && back > seq - BOUNDARY_SCAN; back -= 1) {
+      const previous = at(back)
+      if (!previous) continue
+      if (previous.type === 'turn/start') break
+      // Only `ACTIVITY` counts. Everything else in there is bookkeeping written by
+      // the wake-up itself, stamped with the wake-up's clock: counting it would call
+      // four idle hours three seconds and the cold fold would never fire.
+      if (!isActivity(previous)) continue
+      if (!Number.isFinite(Number(previous.time))) continue
+      if (last === undefined) last = Number(previous.time)
+    }
+    // Nothing clocked inside it: the turn opened and recorded nothing, so the
+    // silence is unknown, and unknown is never read as long.
+    return last === undefined ? undefined : (started - last) / 60000
+  }
+  return undefined
+}
+
+/**
+ * Which turn each surface node belongs to.
+ *
+ * Only some event kinds carry `data.turn`; a user message never does, because the
+ * loop appends it with nothing but `{ surfaceOp: 'append' }`. Reading the turn off
+ * the event would make every user node turn 0, and a planner that protects "the
+ * last turn" would then treat the opening of the conversation as old news. So the
+ * turn is taken from the last `turn/start` before the node's seq.
+ */
+function turnMap(session, seqs) {
+  const turns = new Map()
+  if (seqs.length === 0 || typeof session.eventAt !== 'function') return turns
+  let first = seqs[0]
+  let last = seqs[0]
+  for (const seq of seqs) {
+    if (seq < first) first = seq
+    if (seq > last) last = seq
+  }
+  let current = 0
+  for (let seq = 0; seq <= last; seq += 1) {
+    let event
+    try {
+      event = session.eventAt(seq)
+    } catch {
+      continue
+    }
+    if (event && event.type === 'turn/start' && event.data && Number(event.data.turn) > 0) {
+      current = Number(event.data.turn)
+    }
+    if (seq >= first) turns.set(seq, current)
+  }
+  return turns
+}
+
+function kindOf(type) {
+  switch (type) {
+    case 'system/message': return 'system'
+    case 'developer/message': return 'developer'
+    case 'user/message': return 'user'
+    case 'assistant/message': return 'assistant'
+    case 'tool/result': return 'tool'
+    default: return undefined
+  }
+}
+
+function toolCallsOf(blocks) {
+  const calls = []
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    if (block && block.type === 'tool-call' && typeof block.id === 'string') calls.push(block.id)
+  }
+  return calls
+}
+
+function estimate(meter, message, text) {
+  if (meter && typeof meter.estimateMessage === 'function') {
+    try {
+      const value = Number(meter.estimateMessage(message))
+      if (value > 0) return value
+    } catch {
+      // fall through to characters
+    }
+  }
+  return Math.max(1, Math.round((text || '').length / 3.6))
+}
+
+/** The planner's request: shape only, and only the shape it uses. */
+export function planNodes(nodes) {
+  return nodes.map((node) => ({
+    id: node.id,
+    role: node.role,
+    kind: node.kind,
+    bytes: node.bytes,
+    tokens: node.tokens,
+    turn: node.turn,
+    step: node.step,
+    ...(node.toolCalls.length > 0 ? { tool_calls: node.toolCalls } : {}),
+    ...(node.toolResult ? { tool_result: node.toolResult } : {}),
+    ...(node.checkpoint ? { checkpoint: true } : {}),
+    ...(node.source ? { source: node.source } : {}),
+  }))
+}
+
+/**
+ * The same nodes as a payload: one JSON object per line.
+ *
+ * The kernel's header is 16-bit long, so a few hundred tool calls do not fit in
+ * it - and a session too long to plan is a session that can never be folded. The
+ * payload channel is 32-bit, so the surface travels there.
+ */
+export function planPayload(nodes) {
+  if (nodes.length === 0) return Buffer.alloc(0)
+  return Buffer.from(nodes.map((node) => JSON.stringify(node)).join('\n') + '\n', 'utf8')
+}
+
+/**
+ * One span as a durable, readable transcript.
+ *
+ * Line numbers in unfold are lines of this text, so the shape must stay stable: a
+ * header line per message, then its blocks. Reasoning and tool calls are kept - a
+ * note that loses why a thing was done is worth much less on the way back in.
+ */
+export function spanText(span) {
+  const out = []
+  for (const node of span) {
+    out.push('### ' + node.role + ' - turn ' + node.turn)
+    out.push(renderBlocks(node.message.content))
+    out.push('')
+  }
+  return out.join('\n')
+}
+
+function renderBlocks(blocks) {
+  const out = []
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    if (!block) continue
+    if (block.type === 'text') out.push(String(block.text || ''))
+    else if (block.type === 'reasoning') out.push('[reasoning] ' + String(block.text || ''))
+    else if (block.type === 'tool-call') out.push('[call ' + String(block.name) + '] ' + safeJson(block.arguments))
+    else if (block.type === 'image') out.push('[image]')
+    else if (block.type === 'tool-addition') out.push('[tool ' + String(block.toolName) + ']')
+    else if (block.type === 'file') out.push('[file]')
+  }
+  return out.join('\n')
+}
+
+function flat(blocks) {
+  const out = []
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    if (!block) continue
+    if (typeof block.text === 'string') out.push(block.text)
+    else if (block.type === 'tool-call') out.push(safeJson(block.arguments))
+  }
+  return out.join('\n')
+}
+
+function safeJson(value) {
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return String(value)
+  }
+}
+
+/**
+ * The frame around a note, in the conversation's own language.
+ *
+ * It does three jobs: it says this is a checkpoint and not something a person
+ * said, it names the block that holds the original, and it says what kind of
+ * question the archive can answer. Every number is one the fold measured.
+ */
+export function renderNote(note, meta) {
+  const zh = meta.language === 'zh'
+  const head = zh
+    ? '【已折叠上下文 · 第 ' + meta.fromTurn + '–' + meta.toTurn + ' 轮 · ' + meta.messages + ' 条消息 → 1 条笔记】'
+    : '[context folded - turns ' + meta.fromTurn + '-' + meta.toTurn + ' - ' + meta.messages + ' messages became this note]'
+  const where = zh
+    ? '原文归档为区块 ' + meta.block + '（' + meta.lines + ' 行）：要原话就读回原文，要一个细节就先检索它。'
+    : 'The original is archived as block ' + meta.block + ' (' + meta.lines + ' lines): read it back when the exact wording matters, search it when you need one detail.'
+  const tail = zh ? '【折叠段结束】' : '[end of folded span]'
+  return [head, where, '', note.trim(), '', tail].join('\n')
+}
+
+/**
+ * Why a fold did not happen, in a sentence a reader can act on.
+ *
+ * Every reason ends by saying whether to try again, because a model that reads
+ * only "refused" tends to resend the same request - and each attempt is a full
+ * model round trip.
+ */
+export function describeReason(reason, need, window, { advice = false } = {}) {
+  const tail = []
+  if (window && window.messages) tail.push(window.messages + ' messages')
+  const hot = tail.length > 0 ? ' (the newest ' + tail.join(' + ') + ')' : ''
+  // Only a fold that just refused adds the advice: budget runs one step earlier,
+  // when "nothing to fold" is a fact about now, not a verdict.
+  //
+  // The advice used to say "resending now will not change that". True while the
+  // window was measured in tokens, false since it is measured in messages: the
+  // window is counted from the tail, so every new message slides it forward and a
+  // retry does free something. It is still a bad idea - each retry is a full model
+  // round trip - so the advice now says what actually happens.
+  const stop = advice ? '; it grows as work continues, so fold again later rather than retrying now' : ''
+  switch (reason) {
+    // Neither of these goes away by asking again, and saying otherwise costs a
+    // model round trip every time the model believes it: a developer message in the
+    // middle of a turn or a stretch that never grows will not "pass on its own".
+    case 'too_small':
+      return need > 0
+        ? 'the biggest stretch available is about ' + fmt(need) + ' tokens short of the minimum worth folding' + stop
+        : 'the biggest stretch available is below the minimum worth folding' + stop
+    case 'nothing_foldable':
+      return 'nothing is foldable right now: what is left is the protected tail' + hot +
+        ', the newest user message, or something already inside a note' + stop
+    case 'tool_pairing':
+      // A window boundary cutting through a call/result pair is the common cause,
+      // and a smaller tail is the way out, so say so instead of blaming the pair.
+      return 'the only stretch available would separate a tool call from its result' +
+        (window && window.messages ? ' - a shorter protected tail would leave a whole pair behind it' : '') + stop
+    case 'nothing_replayable':
+      return 'this stretch is all harness injections (skill catalogue, snapshots, reminders), so there is nothing left to fold' + stop
+    case 'empty':
+      return 'this conversation has nothing old enough to fold yet'
+    default:
+      return String(reason).replace(/_/g, ' ')
+  }
+}
+
+/**
+ * The notice, in two voices.
+ *
+ * The first one states the facts and asks the only question that matters: is the
+ * thing in your hands finished? The second one is the same message with the fact
+ * that it has been asked before - growth kept coming and no fold followed - so it
+ * stops describing the situation and starts ending it.
+ */
+export function renderGrowthNotice({ grown, total, window, threshold, notices, language }) {
+  const share = window > 0 ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')' : ''
+  const over = Math.max(0, grown - threshold)
+  if (language === 'zh') {
+    if (notices <= 1) {
+      return '上下文自上次折叠后增长了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share + '，提醒阈值 ' + fmt(threshold) + '。' +
+        '先判断手头这件事：已经做完了，现在就调用 fold；还没做完，把它收尾之后立刻调用 fold——不要开始新的活。'
+    }
+    return '第 ' + notices + ' 次提醒：自上次折叠以来又涨了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share +
+      '，已超出阈值 ' + fmt(over) + '。' +
+      '手头这件事做完就立刻调用 fold；还要几步才收尾，就先把这几步做完，然后立刻调用 fold——不要开新的线，也不要等下一次提醒。'
+  }
+  if (notices <= 1) {
+    return 'The context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share +
+      ', against a ' + fmt(threshold) + '-token reminder threshold. ' +
+      'Decide first: is the work in your hands finished? If it is, call fold now; if it is not, finish it and call fold immediately after - do not start anything new.'
+  }
+  return 'Reminder ' + notices + ': growth since the last fold has reached ' + fmt(grown) + ' tokens, now ' + fmt(total) + share +
+    ', over the threshold by ' + fmt(over) + '. ' +
+    'If the work in your hands is finished, call fold now; if it needs a few more steps, finish those steps and then call fold immediately - open nothing new and do not wait for the next reminder.'
+}
+
+function fmt(value) {
+  return Number(value || 0).toLocaleString('en-US')
+}
+
+/**
+ * Chinese when the span itself is mostly Chinese; a note in the wrong language is
+ * a tax on every later step. The kernel takes the language by name, because it
+ * puts the word into "Write in {language}".
+ */
+export function detectLanguage(text) {
+  const cjk = String(text || '').match(CJK)
+  const latin = String(text || '').match(LATIN)
+  const cjkCount = cjk ? cjk.length : 0
+  const latinCount = latin ? latin.length : 0
+  return cjkCount > 40 && cjkCount * 2 >= latinCount ? 'Chinese' : 'English'
+}
+
+/** The tail of the conversation, for noticing which language it is written in. */
+export function recentText(session, count = 6) {
+  const seqs = (session.surface.nodes || []).slice(-count * 3)
+  const out = []
+  for (const seq of seqs) {
+    let event
+    try {
+      event = session.eventAt(seq)
+    } catch {
+      continue
+    }
+    const message = event ? session.deriveEventMessage(event) : undefined
+    if (message) out.push(flat(message.content))
+  }
+  return out.slice(-count).join('\n').slice(-8000)
+}
+
+/** A transaction identity the compaction events and the checkpoint note share. */
+export function newCompactionId() {
+  return 'adgc-' + randomUUID().replace(/-/g, '').slice(0, 20)
+}

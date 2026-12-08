@@ -1,0 +1,481 @@
+window.__ModuleLoader__.load({
+  id: "dsh-adg-compact",
+  factory: (require) => {
+    const React = require("react");
+    const h = React.createElement;
+    const NS = "dsh-adg-compact";
+    const inject = ["slots", "locale", "configForms", "remote", "remote.session"];
+
+    const zh = {
+      nav: "上下文折叠",
+      title: "上下文折叠",
+      desc: "把一段已结束的对话折成一条笔记、原文留在本地归档；工具吐出太长的结果就地掐短。四个工具：fold / unfold / recall / budget。",
+      folding: "折叠",
+      slimming: "工具结果减重",
+      cold: "唤醒时折叠",
+      storage: "存放位置",
+      enabled: "启用",
+      enabledHint: "关掉后工具仍在，但不再自动减重、不再提醒。",
+      protectMessages: "保护最近消息条数",
+      protectMessagesHint: "最近的这么多条消息不折，不管它们有多大（工具结果、harness 注入的消息也各算一条）。软保护：到强制折叠阈值时自动让位。填 0 = 不按条数保护，只剩最新那条 user 消息。默认 3。",
+      minFoldTokens: "折叠下限（token）",
+      minFoldTokensHint: "这段小于这个数就不值得花一次模型调用去折。",
+      slimThresholdTokens: "减重门槛（token）",
+      slimThresholdTokensHint: "工具结果超过这么多 token 才掐；报错的、退出码非零的、检索类结果永远不动。",
+      growthRatio: "提醒阈值（占窗口 %）",
+      growthRatioHint: "自上次折叠增长到窗口的这个比例就提醒；对 20 万窗口是 3 万，对 100 万窗口是 15 万（有上限）。",
+      growthCeiling: "提醒阈值上限（token）",
+      growthCeilingHint: "比例算出来的数不会超过这个值。",
+      noticeStep: "未折叠时的再提醒间隔（token）",
+      noticeStepHint: "一直不折，就每涨这么多再提醒一次，一次比一次硬。填 0 = 自动（阈值的 1/3）；填得再大也会被压到不超过阈值。",
+      forceFoldAt: "强制折叠阈值（占窗口 %）",
+      forceFoldAtHint: "用量到了这个比例就不再问模型，插件自己折一次（先归档，仍可 unfold）。默认 80%；填 100 等于关掉强制折叠——窗口占用永远到不了 100%。",
+      coldCompactAfterMinutes: "缓存过期时间（分钟）",
+      coldCompactAfterMinutesHint: "会话静默超过这么久，下次唤醒时先折一次：这时上游的前缀缓存多半已经失效，重发前缀要按全价算，换便宜的模型来折反而更省。各家的缓存寿命口径不同（这是个估计），按你常用的服务商量。填 0 = 关掉这条路。默认 15 分钟。",
+      contextLines: "recall 上下文行数",
+      contextLinesHint: "recall 命中行前后各带几行。",
+      summaryModel: "摘要用模型",
+      summaryModelHint: "只用于唤醒时的那次折叠，以及热路走不通（读不到会话路由）时的回退。默认跟随会话：缓存还有效时前缀能命中，没必要换模型。",
+      summaryProvider: "服务商",
+      summaryModelId: "模型",
+      summaryEffort: "摘要思考档位",
+      summaryEffortHint: "只用于唤醒时的那次折叠。固定七档；模型只支持其中一部分时取最接近的一档，同样接近取更低那档。留空：选了摘要模型就用最低档（思考常常比模型本身更贵），没选模型就跟随会话。",
+      followSession: "跟随会话",
+      catalogLoading: "正在读取模型列表…",
+      catalogFailed: "读不到模型列表，仍可跟随会话。",
+      noteLanguage: "笔记语言",
+      noteLanguageHint: "zh 或 en；留空按被折内容自动判断。",
+      binary: "内核二进制路径",
+      binaryHint: "留空自动找：插件包内 bin/、源码构建的 target/{release,debug}、PATH 上的 adgc。它会先被复制到 ~/.dsh/state/dsh-adg-compact/bin 再运行。改这一项要重新加载插件才生效。",
+      archive: "归档目录",
+      archiveHint: "留空 = ~/.dsh/state/dsh-adg-compact/archive（SQLite 索引 + zstd 正文）。改这一项要重新加载插件才生效。",
+      save: "保存",
+      saving: "保存中…",
+      discard: "放弃修改",
+      loading: "正在加载配置…",
+      unavailable: "该插件当前未加载，暂时无法配置。",
+      readOnly: "本部署的设置为只读。",
+      saveFailed: "没有接受这些值，已保留供你修改。",
+      saved: "已保存",
+      invalidNumber: "请填一个不小于 {min} 的整数。",
+      integerRequired: "请填整数，不要小数。",
+      numberRequiredOff: "这一项不能留空；不想启用就填 0。",
+      numberRequiredMin: "这一项不能留空；最小 {min}。",
+      invalidPercent: "请填 {min} 到 {max} 之间的百分比。",
+    };
+    const en = {
+      nav: "Context folding",
+      title: "Context folding",
+      desc: "Fold a finished stretch of conversation into one note while the originals stay searchable, and cut oversized tool results in place. Four tools: fold / unfold / recall / budget.",
+      folding: "Folding",
+      slimming: "Tool results",
+      cold: "On waking",
+      storage: "Storage",
+      enabled: "Enabled",
+      enabledHint: "When off, the tools stay but nothing is trimmed and nothing is announced.",
+      protectMessages: "Protected recent messages",
+      protectMessagesHint: "This many newest messages stay whole, however large they are - a tool result and a message the harness injected each count as one. Soft: a forced fold drops this window. 0 means no message protection; only the newest user message stays. Default 3.",
+      minFoldTokens: "Fold floor (tokens)",
+      minFoldTokensHint: "A span below this is not worth a model call.",
+      slimThresholdTokens: "Trim threshold (tokens)",
+      slimThresholdTokensHint: "Tool results above this are cut; errors, non-zero exits and recall-like output never are.",
+      growthRatio: "Reminder threshold (% of window)",
+      growthRatioHint: "Remind once growth since the last fold reaches this share of the window: 30k of a 200k window, 150k of a million.",
+      growthCeiling: "Reminder ceiling (tokens)",
+      growthCeilingHint: "The share above never exceeds this many tokens.",
+      noticeStep: "Re-remind step while unfolded (tokens)",
+      noticeStepHint: "Each further step of growth earns another, harder reminder. 0 = one third of the threshold; anything larger is clamped to it.",
+      forceFoldAt: "Forced fold threshold (% of window)",
+      forceFoldAtHint: "At this share the plugin stops asking and folds once itself (archive first, still reversible with unfold). Default 80%; 100 turns forced folding off, since usage never reaches the whole window.",
+      coldCompactAfterMinutes: "Cache lifetime (minutes)",
+      coldCompactAfterMinutesHint: "A session silent for longer than this folds once when it wakes: by then the upstream prefix cache has most likely expired, so the prefix costs full price anyway and a cheaper model is the better deal. Cache lifetimes differ by provider (this is an estimate); set it by the one you use. 0 turns this path off. Default 15 minutes.",
+      contextLines: "recall context lines",
+      contextLinesHint: "Lines of context on each side of a recall hit.",
+      summaryModel: "Summariser model",
+      summaryModelHint: "Only the fold on waking uses this, plus the fallback when the warm path cannot be built (no routed model can be read). The default follows the session: while the cache is warm the prefix is a hit, so there is nothing to gain by switching.",
+      summaryProvider: "Provider",
+      summaryModelId: "Model",
+      summaryEffort: "Summariser effort",
+      summaryEffortHint: "Only the fold on waking uses this. Seven fixed levels; a model that publishes only some of them gets the nearest, the lower of two equally near. Left empty: the lowest level when a summariser model is chosen (thinking often costs more than the model), and the session's own level when none is.",
+      followSession: "Follow the session",
+      catalogLoading: "Reading the model list…",
+      catalogFailed: "No model list available; following the session still works.",
+      noteLanguage: "Note language",
+      noteLanguageHint: "zh or en; blank detects from the folded text.",
+      binary: "Kernel binary",
+      binaryHint: "Blank auto-detects: the plugin's bin/, a source build under target/{release,debug}, then PATH. It is copied to ~/.dsh/state/dsh-adg-compact/bin before it runs. A change here needs a plugin reload.",
+      archive: "Archive directory",
+      archiveHint: "Blank = ~/.dsh/state/dsh-adg-compact/archive (SQLite index plus zstd payloads). A change here needs a plugin reload.",
+      save: "Save",
+      saving: "Saving…",
+      discard: "Discard",
+      loading: "Loading configuration…",
+      unavailable: "This plugin is not loaded right now, so it cannot be configured.",
+      readOnly: "These settings are read-only in this deployment.",
+      saveFailed: "The deployment did not accept these values; they were left for you to correct.",
+      saved: "Saved",
+      invalidNumber: "Enter a whole number of at least {min}.",
+      integerRequired: "Enter a whole number, not a decimal.",
+      numberRequiredOff: "This one cannot be empty; enter 0 to turn it off.",
+      numberRequiredMin: "This one cannot be empty; the minimum is {min}.",
+      invalidPercent: "Enter a percentage between {min} and {max}.",
+    };
+
+    // The seven names the Host understands, least to greatest. Shown verbatim:
+    // they are the contract, not a menu that changes with the model.
+    const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+    const GROUPS = [
+      {
+        label: "folding",
+        fields: [
+          { key: "protectMessages", kind: "number", min: 0 },
+          { key: "minFoldTokens", kind: "number", min: 100 },
+          { key: "growthRatio", kind: "percent", min: 1 },
+          { key: "growthCeiling", kind: "number", min: 1000 },
+          { key: "noticeStep", kind: "number", min: 0 },
+          { key: "forceFoldAt", kind: "percent", min: 1 },
+          { key: "noteLanguage", kind: "text" },
+        ],
+      },
+      {
+        label: "slimming",
+        fields: [
+          { key: "slimThresholdTokens", kind: "number", min: 200 },
+          { key: "contextLines", kind: "number", min: 0 },
+        ],
+      },
+      {
+        label: "cold",
+        fields: [
+          { key: "coldCompactAfterMinutes", kind: "number", min: 0 },
+          { key: "summaryModel", kind: "model" },
+          { key: "summaryEffort", kind: "effort" },
+        ],
+      },
+      {
+        label: "storage",
+        fields: [
+          { key: "binary", kind: "text" },
+          { key: "archive", kind: "text" },
+        ],
+      },
+    ];
+    const FIELDS = GROUPS.reduce((all, group) => all.concat(group.fields), [{ key: "enabled", kind: "bool" }]);
+
+    function norm(value, kind) {
+      if (kind === "bool") return value === true || value === "true";
+      // A share of the window is stored as 0.8 and shown as 80.
+      if (kind === "percent") {
+        const share = Number(value);
+        return Number.isFinite(share) ? String(Math.round(share * 100)) : "";
+      }
+      if (value === undefined || value === null) return "";
+      return String(value);
+    }
+    function same(left, right, kind) {
+      return norm(left, kind) === norm(right, kind);
+    }
+
+    const s = {
+      root: { display: "grid", gap: "14px", maxWidth: "720px" },
+      head: { display: "grid", gap: "4px" },
+      title: { fontSize: "13px", fontWeight: 600, color: "var(--dsw-alias-label-primary)" },
+      desc: { fontSize: "12px", lineHeight: "1.6", color: "var(--dsw-alias-label-tertiary)" },
+      group: { display: "grid", gap: "10px", padding: "12px", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", background: "var(--dsw-alias-bg-layer-2)" },
+      groupTitle: { fontSize: "11px", letterSpacing: "1px", color: "var(--dsw-alias-label-tertiary)" },
+      field: { display: "grid", gap: "3px" },
+      label: { fontSize: "12px", fontWeight: 500, color: "var(--dsw-alias-label-secondary)" },
+      labelRow: { display: "flex", alignItems: "center", gap: "5px" },
+      // The explanation lives behind a question mark: the form reads as labels and
+      // inputs, and the long version is one hover away.
+      hintWrap: { position: "relative", display: "inline-flex", alignItems: "center" },
+      hintButton: { boxSizing: "border-box", width: "14px", height: "14px", padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "10px", lineHeight: "1", cursor: "help", color: "var(--dsw-alias-label-tertiary)", background: "transparent", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "50%" },
+      bubble: { position: "absolute", top: "20px", left: "-6px", zIndex: 30, width: "260px", padding: "8px 10px", fontSize: "11px", lineHeight: "1.6", textAlign: "left", whiteSpace: "normal", color: "var(--dsw-alias-hovercard-label-secondary)", background: "var(--dsw-alias-hovercard-bg)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", boxShadow: "var(--dsw-shadow-lv2)" },
+      subLabel: { fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
+      input: { boxSizing: "border-box", width: "100%", padding: "6px 9px", fontSize: "12px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", outline: "none" },
+      checkRow: { display: "flex", alignItems: "center", gap: "8px" },
+      pair: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" },
+      footer: { display: "flex", alignItems: "center", gap: "10px" },
+      btn: { fontSize: "12px", padding: "5px 14px", borderRadius: "var(--dsw-radius-md)", border: "1px solid transparent", cursor: "pointer" },
+      primary: { color: "var(--dsw-alias-label-primary-foreground)", background: "var(--dsw-alias-state-business-primary)" },
+      ghost: { color: "var(--dsw-alias-label-secondary)", background: "transparent", border: "1px solid var(--dsw-alias-border-l4)" },
+      note: { fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
+      err: { fontSize: "11px", color: "var(--dsw-alias-state-error-primary)" },
+      ok: { fontSize: "11px", color: "var(--dsw-alias-state-success-primary)" },
+    };
+
+    /**
+     * The Host's own model catalog: the same list the model menu in the composer
+     * reads. Failure is not an error state here - "follow the session" is the
+     * default and works without it.
+     */
+    function useCatalog(ctx) {
+      const [state, setState] = React.useState({ status: "loading", groups: [] });
+      React.useEffect(() => {
+        let live = true;
+        const remote = ctx && ctx.remote && ctx.remote.session;
+        if (!remote || typeof remote.modelCatalog !== "function") {
+          setState({ status: "failed", groups: [] });
+          return () => { live = false; };
+        }
+        Promise.resolve(remote.modelCatalog()).then((result) => {
+          if (!live) return;
+          const value = result && result.ok ? result.value : undefined;
+          setState({ status: value ? "ready" : "failed", groups: value && Array.isArray(value.groups) ? value.groups : [] });
+        }, () => {
+          if (live) setState({ status: "failed", groups: [] });
+        });
+        return () => { live = false; };
+      }, [ctx]);
+      return state;
+    }
+
+    /** The "?" that carries a field's explanation: on hover, on focus, or on tap. */
+    function Hint(props) {
+      const [open, setOpen] = React.useState(false);
+      return h("span", { style: s.hintWrap },
+        h("button", {
+          type: "button",
+          style: s.hintButton,
+          "aria-label": props.text,
+          onMouseEnter: () => setOpen(true),
+          onMouseLeave: () => setOpen(false),
+          onFocus: () => setOpen(true),
+          onBlur: () => setOpen(false),
+          onClick: () => setOpen((was) => !was),
+        }, "?"),
+        open ? h("span", { role: "tooltip", style: s.bubble }, props.text) : null);
+    }
+
+    function LabelRow(props) {
+      return h("div", { style: s.labelRow },
+        h("label", { htmlFor: props.htmlFor, style: s.label }, props.text),
+        props.hint ? h(Hint, { text: props.hint }) : null);
+    }
+
+    function Select(props) {
+      return h("select", {
+        id: props.id,
+        value: props.value,
+        disabled: props.disabled,
+        style: s.input,
+        onChange: props.onChange,
+      }, props.options.map((option) => h("option", { key: option.value, value: option.value }, option.label)));
+    }
+
+    function ModelField(props) {
+      const { t, field, value, disabled, onEdit, catalog } = props;
+      const text = String(value || "");
+      const slash = text.indexOf("/");
+      const provider = slash > 0 ? text.slice(0, slash) : "";
+      const modelId = slash > 0 ? text.slice(slash + 1) : "";
+      const groups = catalog ? catalog.groups : [];
+      const chosen = groups.filter((group) => group.id === provider)[0];
+      const providers = [{ value: "", label: t("followSession") }].concat(groups.map((group) => ({ value: group.id, label: group.name || group.id })));
+      const models = chosen ? chosen.models.map((entry) => ({ value: entry.id, label: entry.name || entry.id })) : [];
+      const note = catalog && catalog.status === "loading" ? t("catalogLoading") : (catalog && catalog.status === "failed" ? t("catalogFailed") : "");
+      const pickProvider = (next) => {
+        const hit = groups.filter((group) => group.id === next)[0];
+        const first = hit && hit.models.length > 0 ? hit.models[0].id : "";
+        onEdit(field.key, next && first ? next + "/" + first : "");
+      };
+      const pickModel = (next) => onEdit(field.key, provider && next ? provider + "/" + next : "");
+      return h("div", { style: s.field },
+        h(LabelRow, { text: t(field.key), hint: t(field.key + "Hint") }),
+        h("div", { style: s.pair },
+          h("div", { style: s.field },
+            h("label", { htmlFor: NS + "-provider", style: s.subLabel }, t("summaryProvider")),
+            h(Select, { id: NS + "-provider", value: provider, disabled, options: providers, onChange: (e) => pickProvider(e.target.value) })),
+          h("div", { style: s.field },
+            h("label", { htmlFor: NS + "-model", style: s.subLabel }, t("summaryModelId")),
+            h(Select, {
+              id: NS + "-model",
+              value: modelId,
+              disabled: disabled || !provider,
+              options: models.length > 0 ? models : [{ value: modelId, label: modelId || t("followSession") }],
+              onChange: (e) => pickModel(e.target.value),
+            }))),
+        note ? h("div", { style: s.note }, note) : null);
+    }
+
+    function EffortField(props) {
+      const { t, field, value, disabled, onEdit } = props;
+      const options = [{ value: "", label: t("followSession") }].concat(EFFORTS.map((name) => ({ value: name, label: name })));
+      return h("div", { style: s.field },
+        h(LabelRow, { htmlFor: NS + "-" + field.key, text: t(field.key), hint: t(field.key + "Hint") }),
+        h(Select, { id: NS + "-" + field.key, value: String(value || ""), disabled, options, onChange: (e) => onEdit(field.key, e.target.value) }));
+    }
+
+    function Field(props) {
+      const { t, field, snap, value, disabled, onEdit } = props;
+      const label = t(field.key);
+      const hint = t(field.key + "Hint");
+      if (field.kind === "model") return h(ModelField, Object.assign({}, props));
+      if (field.kind === "effort") return h(EffortField, Object.assign({}, props));
+      if (field.kind === "bool") {
+        return h("div", { style: s.field },
+          h("div", { style: s.checkRow },
+            h("input", { id: NS + "-" + field.key, type: "checkbox", checked: !!value, disabled, onChange: (e) => onEdit(field.key, e.target.checked) }),
+            h("label", { htmlFor: NS + "-" + field.key, style: s.label }, label),
+            h(Hint, { text: hint })));
+      }
+      return h("div", { style: s.field },
+        h(LabelRow, { htmlFor: NS + "-" + field.key, text: label, hint }),
+        h("input", {
+          id: NS + "-" + field.key,
+          type: "text",
+          inputMode: field.kind === "number" ? "numeric" : "text",
+          value,
+          disabled,
+          spellCheck: false,
+          style: s.input,
+          onChange: (e) => onEdit(field.key, e.target.value),
+        }));
+    }
+
+    function ConfigCard(props) {
+      const t = props.t || ((key) => key);
+      if (props.view === "summary") return t("desc");
+      const cfg = props.cfg;
+      const catalog = useCatalog(props.ctx);
+      const [snap, setSnap] = React.useState(() => cfg.getSnapshot());
+      React.useEffect(() => cfg.subscribe(() => setSnap(cfg.getSnapshot())), [cfg]);
+      const [edits, setEdits] = React.useState({});
+      const [busy, setBusy] = React.useState(false);
+      const [error, setError] = React.useState(null);
+      const [saved, setSaved] = React.useState(false);
+
+      if (snap.status === "loading") return h("div", { style: s.note }, t("loading"));
+      if (snap.status !== "ready") return h("div", { style: s.note }, t("unavailable"));
+
+      const value = snap.value || {};
+      const disabled = !snap.writable || busy;
+      const current = (field) => (Object.prototype.hasOwnProperty.call(edits, field.key) ? edits[field.key] : norm(value[field.key], field.kind));
+      const edit = (key, next) => {
+        setSaved(false);
+        setError(null);
+        setEdits((prev) => Object.assign({}, prev, { [key]: next }));
+      };
+      const dirty = FIELDS.some((field) => Object.prototype.hasOwnProperty.call(edits, field.key) && !same(edits[field.key], value[field.key], field.kind));
+
+      async function save() {
+        const ops = [];
+        for (const field of FIELDS) {
+          if (!Object.prototype.hasOwnProperty.call(edits, field.key)) continue;
+          const raw = edits[field.key];
+          if (same(raw, value[field.key], field.kind)) continue;
+          let out = raw;
+          if (field.kind === "number" || field.kind === "percent") {
+            // An empty box is not zero. With a floor of 0 it would silently turn a
+            // feature off ("Saved"), and 0 already has a meaning of its own here.
+            // The advice has to fit the field: "enter 0 to turn it off" is a dead end
+            // on a floor of 100, which is five of the nine numbers here.
+            if (String(raw).trim() === "") {
+              const floor = field.min === undefined ? 1 : field.min;
+              setError(field.min === 0
+                ? t("numberRequiredOff")
+                : t("numberRequiredMin").replace("{min}", String(floor)));
+              return;
+            }
+            const number = Number(String(raw).trim());
+            // The floor comes from the schema (see the parity test): a form that
+            // accepts what the plugin will quietly clamp back to its default is a
+            // setting that reports "Saved" and does nothing.
+            const min = field.min === undefined ? 1 : field.min;
+            const max = field.kind === "percent" ? 100 : Number.POSITIVE_INFINITY;
+            if (!Number.isFinite(number) || number < min || number > max) {
+              setError(t(field.kind === "percent" ? "invalidPercent" : "invalidNumber")
+                .replace("{min}", String(min))
+                .replace("{max}", String(max)));
+              return;
+            }
+            // Flooring 3.7 to 3 while the message says "a whole number" saves the
+            // value and loses the intent. Say it instead.
+            if (field.kind === "number" && !Number.isInteger(number)) {
+              setError(t("integerRequired"));
+              return;
+            }
+            out = field.kind === "percent" ? number / 100 : number;
+          }
+          if (field.kind === "text" && String(raw).trim() === "") ops.push({ op: "unset", path: [field.key] });
+          else ops.push({ op: "set", path: [field.key], value: out });
+        }
+        if (ops.length === 0) {
+          setEdits({});
+          return;
+        }
+        setBusy(true);
+        setError(null);
+        try {
+          const ok = await cfg.mutate(ops, snap.revision);
+          if (ok) {
+            setEdits({});
+            setSaved(true);
+          } else {
+            setError(t("saveFailed"));
+          }
+        } catch (err) {
+          setError((err && err.message) || t("saveFailed"));
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      const groups = GROUPS.map((group) => h("div", { key: group.label, style: s.group },
+        h("div", { style: s.groupTitle }, t(group.label)),
+        group.fields.map((field) => h(Field, { key: field.key, t, field, snap, catalog, value: current(field), disabled, onEdit: edit }))));
+
+      return h("div", { style: s.root },
+        h("div", { style: s.field },
+          h(Field, { t, field: FIELDS[0], snap, catalog, value: current(FIELDS[0]), disabled, onEdit: edit })),
+        groups,
+        h("div", { style: s.footer },
+          h("button", { type: "button", disabled: disabled || !dirty, style: Object.assign({}, s.btn, s.primary, disabled || !dirty ? { opacity: 0.5, cursor: "default" } : {}), onClick: save }, busy ? t("saving") : t("save")),
+          h("button", { type: "button", disabled: disabled || !dirty, style: Object.assign({}, s.btn, s.ghost, disabled || !dirty ? { opacity: 0.5 } : {}), onClick: () => { setEdits({}); setError(null); setSaved(false); } }, t("discard")),
+          saved ? h("span", { style: s.ok }, t("saved")) : null,
+          error ? h("span", { style: s.err }, error) : null,
+          snap.writable ? null : h("span", { style: s.note }, t("readOnly"))));
+    }
+
+    function SettingsPage(props) {
+      const t = props.t || ((key) => key);
+      return h("div", { style: s.root },
+        h("div", { style: s.head },
+          h("div", { style: s.title }, t("title")),
+          h("div", { style: s.desc }, t("desc"))),
+        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx }) : h("div", { style: s.note }, t("unavailable")));
+    }
+
+    function CompactIcon(props) {
+      const size = (props && props.size) || 20;
+      return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
+        h("path", { d: "M4 7h16M4 12h9M4 17h5" }),
+        h("path", { d: "M16 16l2.6 2.6L21 15.4" }));
+    }
+
+    function apply(ctx) {
+      const t = ctx.locale.bind(NS);
+      ctx.effect(() => ctx.locale.register(NS, { zh, en }), "dsh-adg-compact: dictionaries");
+      const cfg = ctx.configForms.get(NS);
+      // The plugin row in 内置插件: its title opens this form as a page.
+      ctx.effect(
+        () => ctx.slots.inject("plugins.row.config", () => ctx.slots.register({ name: "plugins.row.config", key: NS + "#" + NS, locale: NS, inject: () => ({ cfg, ctx }) }, ConfigCard)),
+        "dsh-adg-compact: row config");
+      ctx.effect(
+        () => ctx.configForms.whileServed([NS], () => ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({ name: "plugins.bundle.config", key: NS, locale: NS, inject: () => ({ cfg, ctx }) }, ConfigCard))),
+        "dsh-adg-compact: bundle config");
+      // And its own entry in the settings sidebar, so it can be found without
+      // knowing which bundle it arrived in.
+      ctx.effect(
+        () => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx }) }, (props) => h(SettingsPage, Object.assign({ t }, props)))),
+        "dsh-adg-compact: settings section");
+      ctx.effect(
+        () => ctx.slots.inject("settings.section.icon", () => ctx.slots.register({ name: "settings.section.icon", id: NS }, CompactIcon)),
+        "dsh-adg-compact: settings icon");
+    }
+
+    // FIELDS is exported for the tests: the form and the schema must agree.
+    return { NS, apply, inject, FIELDS };
+  },
+});

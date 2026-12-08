@@ -1,0 +1,37 @@
+# Mount dsh-adg-compact: four tools, a growth notice, forced folding, and
+# tool-result slimming. It also stands down the two shipped plugins whose job it
+# takes over, so a result or a span is only ever trimmed once and by one hand.
+#
+# binary 留空 = 自动：先找 ../target/{release,debug}/adgc，再找 package/bin/adgc，最后走 PATH 上的 adgc。
+# archive 留空 = ~/.dsh/state/dsh-adg-compact/archive（SQLite 索引 + zstd 压缩块）。
+# slimThresholdTokens 是"模型看到的 token 数"门槛：超过才切，先无损再按形状有损。
+# forceFoldAt 是窗口占比：用量到这一步就不再问模型，插件自己折一次（先归档，仍可 unfold）。
+- insert:
+    - id: dsh-adg-compact
+      name: dsh-adg-compact
+      config:
+        enabled: true
+        protectMessages: 3
+        growthRatio: 0.15
+        growthCeiling: 150000
+        noticeStep: 0
+        forceFoldAt: 0.8
+        minFoldTokens: 8000
+        slimThresholdTokens: 2000
+        contextLines: 5
+        summaryModel: ''
+        summaryEffort: ''
+        noteLanguage: ''
+        binary: ''
+        archive: ''
+
+# compaction-basic 仍然挂着——/compact 命令和它的引擎都还在——只关掉它的自动动作：
+# 它到 80% 会自己压一刀，那一刀不写归档、不可 unfold，而本插件有自己的强制阈值。
+- id: compaction-basic
+  config:
+    auto: false
+
+# tool-result-pruner 干的是同一件事的另一半（按字符削工具结果，写进日志）。
+# 本插件在 post-execute 里按 token 与形状做，且保留规范值，所以让它退场。
+- id: tool-result-pruner
+  disabled: true

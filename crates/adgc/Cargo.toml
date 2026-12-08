@@ -1,0 +1,20 @@
+[package]
+name = "adgc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Context folding kernel for dsh-adg-compact: one binary, one stdio protocol."
+
+[[bin]]
+name = "adgc"
+path = "src/main.rs"
+
+[dependencies]
+adgc-core = { path = "../adgc-core" }
+adgc-store = { path = "../adgc-store" }
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

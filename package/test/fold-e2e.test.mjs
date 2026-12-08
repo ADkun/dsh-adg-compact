@@ -1,0 +1,496 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { pathToFileURL } from 'node:url'
+
+import { apply } from '../index.js'
+
+const pkg = fileURLToPath(new URL('..', import.meta.url))
+const scratch = join(pkg, '_tmp')
+
+/**
+ * A session that records what it is handed.
+ *
+ * The point of this file is the platform contract, not this plugin's taste: the
+ * pricing event must come first, the replacement must sit immediately after it,
+ * and the replacement must name every node it shadows.
+ */
+function fakeSession() {
+  // The log is shaped like a real one: a turn opens with turn/start and step/start,
+  // a user message *is* its own data, and the two model-authored kinds wrap their
+  // message beside the turn and step they belong to.
+  const log = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'step/start', data: { turn: 1, step: 1 } },
+    { type: 'system/message', data: { turn: 1, step: 1, message: msg('system', 'you are a tool') } },
+    { type: 'user/message', data: msg('user', 'we need a rust kernel for folding') },
+    { type: 'assistant/message', data: { turn: 1, step: 1, message: msg('assistant', 'here is the plan, step by step') } },
+    { type: 'step/end', data: { turn: 1, step: 1 } },
+    { type: 'turn/end', data: { turn: 1 } },
+    { type: 'turn/start', data: { turn: 2 } },
+    { type: 'step/start', data: { turn: 2, step: 1 } },
+    { type: 'user/message', data: msg('user', 'now write it') },
+  ]
+  const events = log
+  const surfaceSeqs = [2, 3, 4, 9]
+  const appends = []
+  let nextSeq = events.length
+  const session = {
+    id: 'session-test',
+    get seq() {
+      return nextSeq
+    },
+    surface: { nodes: surfaceSeqs },
+    eventAt(seq) {
+      return events[seq]
+    },
+    deriveEventMessage(event) {
+      return event.data.message || event.data
+    },
+    requestHeader() {
+      return { config: { provider: 'deepseek', model: 'deepseek-chat' } }
+    },
+    toolHistory() {
+      return undefined
+    },
+    append(type, data, options) {
+      const event = { seq: nextSeq, type, data, options }
+      appends.push(event)
+      events.push({ type, data })
+      nextSeq += 1
+      return { seq: event.seq }
+    },
+  }
+  return { session, appends, events }
+}
+
+function msg(role, text) {
+  const source = role === 'assistant'
+    ? { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' }
+    : { kind: role === 'system' ? 'system-prompt' : 'user' }
+  return { id: role + '-1', role, content: [{ type: 'text', text }], source }
+}
+
+// Indexed by log seq: the markers carry none, and the two big messages sit
+// between them. (Surface seqs are 2, 3, 4 and 9.)
+const TOKENS = [0, 0, 20, 6000, 6000, 0, 0, 0, 0, 20]
+
+function fakeMeter() {
+  return {
+    measure() {
+      return { totalTokens: 12040, nodes: TOKENS.map((tokens, seq) => ({ seq, tokens })) }
+    },
+    estimateMessage() {
+      return 60
+    },
+    contextPressure() {
+      return { contextWindow: 100000 }
+    },
+  }
+}
+
+function fakeLlm(seen) {
+  return {
+    async *stream(options) {
+      seen.push(options)
+      yield { type: 'text-delta', text: 'plan: ' }
+      yield { type: 'text-delta', text: 'a rust kernel does the bytes' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+}
+
+function mount({ meter, llm, config }) {
+  mkdirSync(scratch, { recursive: true })
+  const disposers = []
+  const tools = new Map()
+  const handlers = new Map()
+  const ctx = {
+    logger: { debug() {} },
+    effect(fn) {
+      const disposer = fn()
+      if (typeof disposer === 'function') disposers.push(disposer)
+      return disposer
+    },
+    tools: { register(definition) { tools.set(definition.name, definition); return () => tools.delete(definition.name) } },
+    on(event, handler) { handlers.set(event, handler) },
+    get(service) {
+      if (service === 'tokenMeter') return meter
+      if (service === 'llm') return llm
+      return undefined
+    },
+  }
+  const archive = mkdtempSync(join(scratch, 'archive-'))
+  // The fixture is four nodes long, so the shipped default tail of 3 messages
+  // would cover every one of them: these tests pin the tail to one message, which
+  // is what makes the span below foldable.
+  apply(ctx, { archive, protectMessages: 1, ...config })
+  return {
+    tools,
+    handlers,
+    close: async () => {
+      for (const dispose of disposers.reverse()) dispose()
+      // Windows holds the child's SQLite handle for a moment after the kill.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      rmSync(archive, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    },
+  }
+}
+
+/**
+ * The platform's own log validator, if it is installed next to the running CLI.
+ *
+ * Not vendored: the point of the check is that the *shipped* reader accepts the
+ * log this plugin writes, and a copy would keep passing after the real one moved.
+ */
+async function loadValidator() {
+  const candidates = [
+    process.env.DSH_INSTALL,
+    join(homedir(), 'AppData', 'Roaming', 'npm', 'node_modules', '@deepseek-ai', 'dsh'),
+    join(process.execPath, '..', '..', 'node_modules', '@deepseek-ai', 'dsh'),
+    join(process.execPath, '..', '..', 'lib', 'node_modules', '@deepseek-ai', 'dsh'),
+  ].filter(Boolean)
+  for (const root of candidates) {
+    const file = join(root, 'node_modules', '@deepseek-ai', 'dsh-session-format-v3-to-v4', 'lib', 'index.js')
+    if (existsSync(file)) return import(pathToFileURL(file).href)
+  }
+  return undefined
+}
+
+test('a fold prices its span, then replaces it', async (t) => {
+  const { session, appends } = fakeSession()
+  const seen = []
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm(seen) })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+
+  assert.equal(value.status, 'folded')
+  assert.equal(value.from_turn, 1)
+  assert.equal(value.to_turn, 1)
+  assert.equal(value.messages, 2)
+  assert.equal(value.before, 12000)
+  assert.equal(value.after, 60)
+  assert.match(value.block, /^b[0-9a-f]{10}$/)
+
+  // A compaction is a bracket: start, summary, replacement, end. The platform
+  // refuses to reload a log whose summary has no start before it.
+  assert.deepEqual(appends.map((event) => event.type), [
+    'compaction/start',
+    'compaction/summary',
+    'user/message',
+    'compaction/end',
+  ])
+  const [start, summary, replacement, end] = appends
+
+  assert.equal(start.data.compactionId, summary.data.compactionId)
+  assert.equal(start.data.turn, 2)
+  assert.equal(end.data.compactionId, summary.data.compactionId)
+  assert.equal(end.data.turn, 2)
+  assert.equal(end.data.error, undefined)
+
+  assert.equal(summary.type, 'compaction/summary')
+  assert.equal(summary.data.compactionId.length > 0, true)
+  // The span starts at the user message: the system head is never part of a fold.
+  assert.deepEqual(summary.data.shadowedRange, { start: 3, end: 4 })
+  assert.deepEqual(summary.data.shadowedSeqs, [3, 4])
+  assert.equal(summary.data.shadowedTokenCount, 12000)
+  assert.equal(summary.data.maxTokens, 4000)
+  assert.equal(summary.data.provider, 'deepseek')
+  assert.equal(summary.data.model, 'deepseek-chat')
+  assert.equal(summary.data.llmStreamCall, true)
+  assert.deepEqual(summary.data.summary, [{ type: 'text', text: 'plan: a rust kernel does the bytes' }])
+
+  assert.equal(replacement.type, 'user/message')
+  assert.deepEqual(replacement.options.surfaceOp, { op: 'replace', startSeq: 3, endSeq: 4 })
+  assert.deepEqual(replacement.options.sourceEventSeqs, [summary.seq, 3, 4])
+  assert.equal(replacement.data.source.kind, 'compact-checkpoint')
+  assert.equal(replacement.data.source.compactionId, summary.data.compactionId)
+  assert.match(replacement.data.content[0].text, /context folded - turns 1-1 - 2 messages became this note/)
+  assert.match(replacement.data.content[0].text, new RegExp('block ' + value.block + ' \\(\\d+ lines\\)'))
+  assert.match(replacement.data.content[0].text, /a rust kernel does the bytes/)
+
+  // A warm fold reuses the session's own request: same head, same messages, so
+  // the provider serves the prefix from its cache instead of charging for it
+  // again. Only the trailing ask is new.
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].purpose, 'compaction')
+  assert.equal(seen[0].provider, 'deepseek')
+  assert.equal(seen[0].model, 'deepseek-chat')
+  // The cap is a third of the span (headroom for thinking), the aim is target.
+  assert.equal(seen[0].maxTokens, 4000)
+  assert.equal(seen[0].messages[0].role, 'system')
+  // The head is the session's own, verbatim - that is the cache hit.
+  assert.equal(seen[0].messages[0].content[0].text, 'you are a tool')
+  assert.deepEqual(seen[0].messages.slice(0, 3).map((message) => message.role), ['system', 'user', 'assistant'])
+  // An empty toolHistory is not a declaration; when the session declares tools
+  // they travel too, because the tool block sits in front of the messages.
+  assert.equal('tools' in seen[0], false)
+  assert.equal('toolHistory' in seen[0], false)
+  // The rules ride the trailing message, not a system prompt: replacing the head
+  // would move the prefix off the one the provider cached.
+  const last = seen[0].messages[seen[0].messages.length - 1]
+  assert.equal(last.role, 'user')
+  assert.match(last.content[0].text, /fold one stretch of a live conversation/)
+  assert.match(last.content[0].text, /Write in English/)
+  assert.match(last.content[0].text, /Aim for 1000 tokens/)
+  // And the ask says which stretch, because the whole session is in the request.
+  assert.match(last.content[0].text, /the last 2 messages above/)
+  assert.match(last.content[0].text, /\u201cwe need a rust kernel for folding\u201d/)
+  assert.match(last.content[0].text, /Fold that stretch into the note your instructions describe\.$/)
+  assert.doesNotMatch(last.content[0].text, /you are a tool/)
+})
+
+test('the focus line rides at the end of the summarising request, not in its system prompt', async (t) => {
+  const { session } = fakeSession()
+  const seen = []
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm(seen) })
+  t.after(mount_.close)
+
+  await mount_.tools.get('fold').execute({ focus: 'keep the kernel decisions' }, { agent: { session }, signal: new AbortController().signal })
+
+  const messages = seen[0].messages
+  const last = messages[messages.length - 1]
+  assert.equal(last.role, 'user')
+  assert.match(last.content[0].text, /PROTECTED — the caller insists on keeping: keep the kernel decisions$/)
+  for (const message of messages.slice(0, -1)) {
+    assert.doesNotMatch(message.content[0].text, /keep the kernel decisions/)
+  }
+})
+
+test('nothing is written when the span is too small', async (t) => {
+  const { session, appends } = fakeSession()
+  const mount_ = mount({
+    meter: { measure: () => ({ totalTokens: 100, nodes: TOKENS.map((_, seq) => ({ seq, tokens: 10 })) }), estimateMessage: () => 5, contextPressure: () => ({}) },
+    llm: { async *stream() { throw new Error('must not be called') } },
+  })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.status, 'deferred')
+  assert.equal(value.reason, 'too_small')
+  assert.match(value.detail, /short of the minimum/)
+  assert.equal(appends.length, 0)
+})
+
+test('nothing is written when the note would not be smaller', async (t) => {
+  const { session, appends } = fakeSession()
+  const mount_ = mount({
+    meter: {
+      measure: () => ({ totalTokens: 12040, nodes: TOKENS.map((tokens, seq) => ({ seq, tokens })) }),
+      estimateMessage: () => 999999,
+      contextPressure: () => ({}),
+    },
+    llm: fakeLlm([]),
+  })
+  t.after(mount_.close)
+
+  await assert.rejects(() => mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal }), /would not be smaller/)
+  assert.equal(appends.length, 0)
+})
+
+/**
+ * One turn, eight tool calls, and the user message only at the very top.
+ *
+ * This is the shape that made "protect the last N turns" mean "protect the whole
+ * conversation": an agentic run that never hands the turn back. Protection is now
+ * the newest few messages, so this session has to be foldable mid-turn.
+ */
+function longSession({ wallAfter = -1, clockAtEnd = false } = {}) {
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'step/start', data: { turn: 1, step: 1 } },
+    { type: 'system/message', data: { turn: 1, step: 1, message: msg('system', 'you are a tool') } },
+    { type: 'user/message', data: msg('user', 'go through every file and tell me what breaks') },
+  ]
+  const surfaceSeqs = [2, 3]
+  const tokens = new Map([[2, 20], [3, 100]])
+  for (let i = 0; i < 8; i += 1) {
+    events.push({
+      type: 'assistant/message',
+      data: {
+        turn: 1,
+        step: i + 2,
+        message: { id: 'a' + i, role: 'assistant', content: [{ type: 'tool-call', id: 'c' + i, name: 'bash', arguments: { command: 'wc -l f' + i } }], source: { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' } },
+      },
+    })
+    surfaceSeqs.push(events.length - 1)
+    tokens.set(events.length - 1, 1500)
+    events.push({
+      type: 'tool/result',
+      data: {
+        turn: 1,
+        step: i + 2,
+        message: { id: 't' + i, role: 'tool', content: [{ type: 'text', text: 'file f' + i + ' has 900 lines' }], toolCallId: 'c' + i, source: { kind: 'tool', name: 'bash' } },
+      },
+    })
+    surfaceSeqs.push(events.length - 1)
+    tokens.set(events.length - 1, 3000)
+    if (i === wallAfter) {
+      // A tool set changed mid-turn: the log records it as a developer message,
+      // which may never be folded. It used to end the turn for good.
+      events.push({
+        type: 'developer/message',
+        data: { turn: 1, step: i + 2, message: { id: 'dev', role: 'developer', content: [{ type: 'text', text: 'mcp server added' }], source: { kind: 'developer' } } },
+      })
+      surfaceSeqs.push(events.length - 1)
+      tokens.set(events.length - 1, 200)
+    }
+  }
+  if (clockAtEnd) {
+    // The harness appends its own user-role messages; in a long session one of
+    // them is the newest, and it must not stand in for the task.
+    events.push({
+      type: 'user/message',
+      data: { message: { id: 'clock', role: 'user', content: [{ type: 'text', text: 'now 2026-12-08 15:44' }], source: { kind: 'time-context' } } },
+    })
+    surfaceSeqs.push(events.length - 1)
+    tokens.set(events.length - 1, 20)
+  }
+  const appends = []
+  let nextSeq = events.length
+  const session = {
+    id: 'session-long',
+    get seq() {
+      return nextSeq
+    },
+    surface: { nodes: surfaceSeqs },
+    eventAt(seq) {
+      return events[seq]
+    },
+    deriveEventMessage(event) {
+      return event.data.message || event.data
+    },
+    requestHeader() {
+      return { config: { provider: 'deepseek', model: 'deepseek-chat' } }
+    },
+    toolHistory() {
+      return undefined
+    },
+    append(type, data, options) {
+      const event = { seq: nextSeq, type, data, options }
+      appends.push(event)
+      events.push({ type, data })
+      nextSeq += 1
+      return { seq: event.seq }
+    },
+  }
+  const meter = {
+    measure() {
+      return {
+        totalTokens: [...tokens.values()].reduce((sum, value) => sum + value, 0),
+        nodes: [...tokens].map(([seq, value]) => ({ seq, tokens: value, heuristicTokens: value })),
+      }
+    },
+    estimateMessage() {
+      return 60
+    },
+    contextPressure() {
+      return { contextWindow: 1000000 }
+    },
+  }
+  return { session, appends, surfaceSeqs, meter }
+}
+
+test('a session that never hands the turn back is still foldable', async (t) => {
+  const { session, appends, surfaceSeqs, meter } = longSession()
+  // The shipped tail, on purpose: 3 messages / 5,000 tokens. This is the guard for
+  // the bug where a single-turn run had nothing foldable at all.
+  const mount_ = mount({ meter, llm: fakeLlm([]), config: { protectMessages: 3 } })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+
+  assert.equal(value.status, 'folded')
+  assert.equal(value.from_turn, 1)
+  assert.equal(value.to_turn, 1)
+  const [start, summary, replacement, end] = appends
+  assert.deepEqual([start.type, summary.type, replacement.type, end.type],
+    ['compaction/start', 'compaction/summary', 'user/message', 'compaction/end'])
+  // The newest three messages and the opening user message stay where they are.
+  for (const seq of surfaceSeqs.slice(-3)) assert.equal(summary.data.shadowedSeqs.includes(seq), false)
+  assert.equal(summary.data.shadowedSeqs.includes(surfaceSeqs[1]), false)
+  assert.equal(summary.data.shadowedSeqs.length > 0, true)
+  // The span starts after the opening user message and stops before the tail.
+  assert.equal(summary.data.shadowedRange.start, surfaceSeqs[2])
+  assert.equal(summary.data.shadowedRange.end < surfaceSeqs[surfaceSeqs.length - 3], true)
+})
+
+test('a developer message in the middle of a turn only splits the stretch', async (t) => {
+  const { session, appends, surfaceSeqs, meter } = longSession({ wallAfter: 0 })
+  const mount_ = mount({ meter, llm: fakeLlm([]), config: { protectMessages: 3 } })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.status, 'folded')
+  const summary = appends[1]
+  const wall = surfaceSeqs[4]
+  // The stretch before the wall is too small, so the fold starts after it instead
+  // of leaving the rest of the turn unfoldeable.
+  assert.equal(summary.data.shadowedSeqs.includes(wall), false)
+  assert.equal(summary.data.shadowedRange.start, surfaceSeqs[5])
+  assert.equal(summary.data.shadowedSeqs.length > 0, true)
+})
+
+test('a time stamp appended by the harness is not the newest user message', async (t) => {
+  const { session, appends, surfaceSeqs, meter } = longSession({ clockAtEnd: true })
+  const mount_ = mount({ meter, llm: fakeLlm([]), config: { protectMessages: 3 } })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.status, 'folded')
+  const summary = appends[1]
+  // The task (surface node 1) stays verbatim; the note begins after it.
+  assert.equal(summary.data.shadowedSeqs.includes(surfaceSeqs[1]), false)
+  assert.equal(summary.data.shadowedRange.start, surfaceSeqs[2])
+})
+
+test('budget reports the window and the archive', async (t) => {
+  const { session } = fakeSession()
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm([]) })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('budget').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.tokens, 12040)
+  assert.equal(value.window, 100000)
+  assert.equal(value.percent, 12)
+  assert.equal(value.protect_messages, 1)
+
+  assert.equal(value.min_fold_tokens, 8000)
+  assert.equal(value.blocks, 0)
+})
+test('the log this plugin writes is a log the platform can load', async (t) => {
+  const validator = await loadValidator()
+  if (!validator) {
+    t.skip('the platform validator is not installed next to this CLI')
+    return
+  }
+  const { session, events } = fakeSession()
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm([]) })
+  t.after(mount_.close)
+  await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+
+  const artifact = (rows) => ({
+    header: { version: 4, id: 'session-test', createdAt: 1, isSeeded: false, delegationDepth: 0 },
+    inheritedEventCount: 0,
+    // Row-level surface fields, the way the persistence layer writes them.
+    events: rows.map((row, seq) => ({
+      seq,
+      type: row.type,
+      data: row.data,
+      surfaceOp: row.options ? row.options.surfaceOp : 'append',
+      ...(row.options && row.options.sourceEventSeqs ? { sourceEventSeqs: row.options.sourceEventSeqs } : {}),
+    })),
+  })
+  const known = new Set(events.map((event) => event.type))
+  assert.doesNotThrow(() => validator.assertReleasedV4Relationships(artifact(events), known))
+
+  // The bracket is not decoration: drop the start and the same log is refused.
+  const withoutStart = events.filter((event) => event.type !== 'compaction/start')
+  assert.throws(() => validator.assertReleasedV4Relationships(artifact(withoutStart), known), /compaction\/start/)
+})

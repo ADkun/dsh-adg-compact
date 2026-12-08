@@ -1,0 +1,44 @@
+{
+  "name": "dsh-adg-compact",
+  "version": "0.1.0",
+  "description": "Fold settled conversation into notes, keep the originals searchable, and cut oversized tool results - with a Rust byte engine.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "build": "cargo build --release --manifest-path ../Cargo.toml",
+    "test:kernel": "cargo test --manifest-path ../Cargo.toml"
+  },
+  "meta": {
+    "title": "Context folding (adgc)",
+    "description": "Four tools (fold / unfold / recall / budget), growth notices, and shape-aware tool-result slimming. The byte work runs in a local Rust binary."
+  }
+}

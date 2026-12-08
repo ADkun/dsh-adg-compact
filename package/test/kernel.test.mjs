@@ -1,0 +1,236 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { Kernel, KernelError } from '../lib/kernel.mjs'
+
+const pkg = fileURLToPath(new URL('..', import.meta.url))
+const binary = join(pkg, '..', 'target', 'release', process.platform === 'win32' ? 'adgc.exe' : 'adgc')
+
+// Temporary state stays inside the package: a confined test process may not be
+// allowed to write anywhere else.
+function fresh(t) {
+  const scratch = join(pkg, '_tmp')
+  mkdirSync(scratch, { recursive: true })
+  const dir = mkdtempSync(join(scratch, 'kernel-'))
+  const kernel = new Kernel({ binary, archive: dir })
+  t.after(async () => {
+    kernel.dispose()
+    // Windows keeps the child's SQLite handle open for a moment after the kill.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  })
+  return { dir, kernel }
+}
+
+const SPAN = '### user - turn 1\nhello there\n\n### assistant - turn 1\nworld\n'
+
+test('hello names the protocol and where the archive lives', async (t) => {
+  const { dir, kernel } = fresh(t)
+  const hello = await kernel.call('hello', {})
+  assert.match(hello.body.version, /^\d+\.\d+\.\d+$/)
+  assert.equal(hello.body.proto, 1)
+  assert.equal(String(hello.body.schema), '1')
+  assert.equal(hello.body.archive.replace(/\\/g, '/'), dir.replace(/\\/g, '/'))
+  const ping = await kernel.call('ping', {})
+  assert.equal(ping.body.pong, true)
+})
+
+test('stores a span, reads it back by line and by byte', async (t) => {
+  const { kernel } = fresh(t)
+  const put = await kernel.call('archive.put', { session: 's1', kind: 'fold' }, Buffer.from(SPAN))
+  const block = put.body.block_id
+  assert.match(block, /^b[0-9a-f]{10}$/)
+  assert.equal(put.body.lines, SPAN.split('\n').length - 1)
+  assert.ok(put.body.raw_bytes >= SPAN.length)
+  assert.ok(put.body.stored_bytes > 0)
+
+  const has = await kernel.call('archive.has', { block_id: block })
+  assert.equal(has.body.present, true)
+
+  const whole = await kernel.call('archive.get', { block_id: block, mode: 'all' })
+  assert.equal(whole.payload.toString('utf8'), SPAN)
+  assert.equal(whole.body.first_line, 1)
+
+  const slice = await kernel.call('archive.get', { block_id: block, mode: 'lines', from: 2, lines: 2 })
+  assert.equal(slice.payload.toString('utf8'), 'hello there\n\n')
+  assert.equal(slice.body.first_line, 2)
+  assert.equal(slice.body.total_lines, whole.body.total_lines)
+
+  // Byte mode: 'from' is a byte offset, 'lines' a byte count.
+  const bytes = await kernel.call('archive.get', { block_id: block, mode: 'bytes', from: 0, lines: 5 })
+  assert.equal(bytes.payload.toString('utf8'), SPAN.slice(0, 5))
+  assert.equal(bytes.body.truncated, true)
+})
+
+test('a missing block is a named failure, not an empty answer', async (t) => {
+  const { kernel } = fresh(t)
+  await assert.rejects(() => kernel.call('archive.get', { block_id: 'ffffffffffffffff' }), (error) => {
+    assert.ok(error instanceof KernelError)
+    assert.equal(error.code, 'unknown_block')
+    return true
+  })
+})
+
+test('the same bytes are one block, whoever sends them', async (t) => {
+  const { kernel } = fresh(t)
+  const first = await kernel.call('archive.put', { session: 's1', kind: 'fold' }, Buffer.from(SPAN))
+  const second = await kernel.call('archive.put', { session: 's2', kind: 'tool' }, Buffer.from(SPAN))
+  assert.equal(first.body.block_id, second.body.block_id)
+  const stats = await kernel.call('stats', {})
+  assert.equal(stats.body.blocks, 1)
+  assert.equal(stats.body.sessions, 2)
+})
+
+test('search finds a line with its neighbours and pages', async (t) => {
+  const { kernel } = fresh(t)
+  const block = (await kernel.call('archive.put', { session: 's1', kind: 'fold' }, Buffer.from(SPAN))).body.block_id
+  const page = await kernel.call('search', { query: 'WORLD', context_lines: 1 })
+  assert.equal(page.body.hits.length, 1)
+  const [hit] = page.body.hits
+  assert.equal(hit.block_id, block)
+  assert.equal(hit.line, 5)
+  assert.deepEqual(hit.before, ['### assistant - turn 1'])
+  assert.equal(page.body.has_more, false)
+  assert.equal(typeof page.body.scanned_blocks, 'number')
+
+  await assert.rejects(() => kernel.call('search', { query: '   ' }), (error) => {
+    assert.equal(error.code, 'empty_query')
+    return true
+  })
+})
+
+test('plans the foldable range and names every refusal', async (t) => {
+  const { kernel } = fresh(t)
+  const nodes = [
+    { id: 'sys', role: 'system', kind: 'system/message', turn: 1, bytes: 80, tokens: 20 },
+    { id: 'u1', role: 'user', kind: 'user/message', turn: 1, bytes: 2000, tokens: 500 },
+    { id: 'a1', role: 'assistant', kind: 'assistant/message', turn: 1, bytes: 2000, tokens: 500 },
+    { id: 'u2', role: 'user', kind: 'user/message', turn: 2, bytes: 80, tokens: 20 },
+  ]
+  const planned = await kernel.call('plan', { protect_messages: 1, min_fold_tokens: 100, nodes })
+  assert.equal(planned.body.lower, 1)
+  assert.equal(planned.body.upper, 3)
+  assert.equal(planned.body.tokens, 1000)
+  assert.equal(planned.body.reason, null)
+
+  const small = await kernel.call('plan', { protect_messages: 1, min_fold_tokens: 5000, nodes })
+  assert.equal(small.body.reason, 'too_small')
+
+  const headless = await kernel.call('plan', { protect_messages: 1, min_fold_tokens: 100, nodes: nodes.slice(1) })
+  assert.equal(headless.body.reason, null)
+
+  const paired = await kernel.call('plan', {
+    protect_messages: 1,
+
+    min_fold_tokens: 10,
+    nodes: [
+      { id: 'u1', role: 'user', turn: 1, bytes: 100, tokens: 100 },
+      { id: 'a1', role: 'assistant', turn: 1, bytes: 100, tokens: 100, tool_calls: ['c1', 'c2'] },
+      { id: 't1', role: 'tool', turn: 1, bytes: 100, tokens: 100, tool_result: 'c1' },
+      { id: 't2', role: 'tool', turn: 1, bytes: 100, tokens: 100, tool_result: 'c2' },
+      { id: 'u2', role: 'user', turn: 2, bytes: 100, tokens: 100 },
+    ],
+  })
+  assert.equal(paired.body.reason, null)
+
+  const split = await kernel.call('plan', {
+    protect_messages: 1,
+
+    min_fold_tokens: 10,
+    nodes: [
+      { id: 'u1', role: 'user', turn: 1, bytes: 100, tokens: 100 },
+      { id: 'a1', role: 'assistant', turn: 1, bytes: 100, tokens: 100, tool_calls: ['c1', 'c2'] },
+      { id: 't1', role: 'tool', turn: 1, bytes: 100, tokens: 100, tool_result: 'c1' },
+      { id: 'u2', role: 'user', turn: 2, bytes: 100, tokens: 100 },
+    ],
+  })
+  // The cut backs off to the last answered call instead of splitting the pair.
+  assert.equal(split.body.reason, null)
+  assert.equal(split.body.upper, 1)
+
+  const empty = await kernel.call('plan', { protect_messages: 1, min_fold_tokens: 10, nodes: [] })
+  assert.equal(empty.body.reason, 'empty')
+})
+
+test('a surface too big for the header still plans', async (t) => {
+  const { kernel } = fresh(t)
+  // 400 tool pairs: the nodes alone are well past the 16-bit header, and a session
+  // too long to plan is a session that can never be folded.
+  const nodes = [{ id: 'u0', role: 'user', kind: 'user/message', turn: 1, bytes: 100, tokens: 30, source: 'user' }]
+  for (let i = 0; i < 400; i += 1) {
+    nodes.push({ id: 'a' + i, role: 'assistant', kind: 'assistant/message', turn: 1, bytes: 200, tokens: 50, tool_calls: ['c' + i] })
+    nodes.push({ id: 't' + i, role: 'tool', kind: 'tool/result', turn: 1, bytes: 400, tokens: 100, tool_result: 'c' + i })
+  }
+  const payload = Buffer.from(nodes.map((node) => JSON.stringify(node)).join('\n') + '\n', 'utf8')
+  assert.ok(payload.length > 65535)
+  const planned = await kernel.call('plan', { protect_messages: 3, min_fold_tokens: 100 }, payload)
+  assert.equal(planned.body.reason, null)
+  assert.equal(planned.body.lower, 1)
+  assert.ok(planned.body.tokens > 0)
+})
+
+test('the fold prompt is written by the kernel: rules apart, focus on the directive', async (t) => {
+  const { kernel } = fresh(t)
+  const en = await kernel.call('prompt.fold', { language: 'English', target_tokens: 900 })
+  assert.match(en.body.rules, /Aim for 900 tokens/)
+  assert.doesNotMatch(en.body.directive, /PROTECTED/)
+  const zh = await kernel.call('prompt.fold', { language: 'Chinese', target_tokens: 900 })
+  assert.match(zh.body.rules, /Write in Chinese/)
+  const focused = await kernel.call('prompt.fold', { language: 'English', target_tokens: 900, focus: 'the retry policy' })
+  // The rules must not vary with the focus: they are the cached half of the request.
+  assert.equal(focused.body.rules, en.body.rules)
+  assert.match(focused.body.directive, /the retry policy/)
+})
+
+test('slims the wide item, keeps the flags and the small item intact', async (t) => {
+  const { kernel } = fresh(t)
+  const wide = JSON.stringify({ items: Array.from({ length: 400 }, (_, i) => ({ id: i, name: 'row ' + i })) })
+  const small = '{"a":1}'
+  const payload = Buffer.from(wide + small, 'utf8')
+  const items = [
+    { id: '0', len: Buffer.byteLength(wide) },
+    { id: '1', len: Buffer.byteLength(small) },
+  ]
+  const out = await kernel.call('slim', { items, threshold_tokens: 200 }, payload)
+  const modes = out.body.items.map((item) => item.mode)
+  assert.deepEqual(modes, ['lossy', 'none'])
+  assert.ok(out.body.after < out.body.before)
+  // Only the changed item travels back, and its reported length is its own.
+  assert.equal(out.payload.length, out.body.items[0].len)
+  assert.match(out.payload.toString('utf8'), /…|more items|chars/)
+
+  const recall = await kernel.call('slim', {
+    items: [{ id: '0', len: Buffer.byteLength(wide), is_recall: true }],
+    threshold_tokens: 200,
+  }, Buffer.from(wide, 'utf8'))
+  assert.equal(recall.body.items[0].mode, 'none')
+  assert.equal(recall.payload.length, 0)
+
+  const failed = await kernel.call('slim', {
+    items: [{ id: '0', len: Buffer.byteLength(wide), exit_code: 1 }],
+    threshold_tokens: 200,
+  }, Buffer.from(wide, 'utf8'))
+  assert.equal(failed.body.items[0].mode, 'none')
+})
+
+test('an unknown method keeps its own code', async (t) => {
+  const { kernel } = fresh(t)
+  await assert.rejects(() => kernel.call('nope', {}), (error) => {
+    assert.ok(error instanceof KernelError)
+    assert.equal(error.code, 'unknown_method')
+    return true
+  })
+})
+
+test('a dead kernel is replaced by the next call', async (t) => {
+  const { kernel } = fresh(t)
+  await kernel.call('ping', {})
+  kernel.child.kill()
+  // No pause on purpose: a killed child is not reaped yet, and the next call must
+  // start a new kernel rather than write into the dying pipe.
+  const again = await kernel.call('ping', {})
+  assert.equal(again.body.pong, true)
+})

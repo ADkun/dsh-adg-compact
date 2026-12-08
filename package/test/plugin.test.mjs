@@ -1,0 +1,350 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { apply, inject, name } from '../index.js'
+
+const pkg = fileURLToPath(new URL('..', import.meta.url))
+const scratch = join(pkg, '_tmp')
+
+function fakeContext(disposers, services = {}) {
+  const tools = new Map()
+  const handlers = new Map()
+  const ctx = {
+    logger: {
+      debug(line) {
+        if (Array.isArray(services.lines)) services.lines.push(line)
+      },
+    },
+    effect(fn) {
+      const disposer = fn()
+      if (typeof disposer === 'function') disposers.push(disposer)
+      return disposer
+    },
+    tools: {
+      register(definition) {
+        tools.set(definition.name, definition)
+        return () => tools.delete(definition.name)
+      },
+    },
+    on(event, handler) {
+      handlers.set(event, handler)
+    },
+    get(key) {
+      return services[key]
+    },
+  }
+  return { ctx, tools, handlers }
+}
+
+/**
+ * Mount the plugin and make sure its kernel child dies with the test.
+ *
+ * Each mount gets its own archive: two kernels on one SQLite file contend for the
+ * write lock, and Windows keeps the handle open for a moment after the kill.
+ */
+function mount(t, config = {}, services = {}) {
+  mkdirSync(scratch, { recursive: true })
+  const archive = mkdtempSync(join(scratch, 'plugin-'))
+  const disposers = []
+  const { ctx, tools, handlers } = fakeContext(disposers, services)
+  apply(ctx, { archive, ...config })
+  t.after(async () => {
+    for (const dispose of disposers.reverse()) dispose()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    rmSync(archive, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  })
+  return { tools, handlers }
+}
+
+test('declares what it needs and what it is called', () => {
+  assert.equal(name, 'dsh-adg-compact')
+  assert.deepEqual(inject, ['tools'])
+})
+
+test('a config key the schema dropped is reported, not silently defaulted', async (t) => {
+  // A renamed knob keeps the number the user set under the old name and falls back
+  // to the default: the platform passes unknown keys straight through, and the
+  // settings form can neither show nor delete them.
+  mkdirSync(scratch, { recursive: true })
+  const archive = mkdtempSync(join(scratch, 'plugin-'))
+  const disposers = []
+  const { ctx } = fakeContext(disposers, {})
+  const seen = []
+  ctx.logger = { debug(line) { seen.push(line) } }
+  apply(ctx, { archive, protectMessages: 1, protectTurns: 1 })
+  t.after(async () => {
+    for (const dispose of disposers.reverse()) dispose()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    rmSync(archive, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  })
+  const warned = seen.filter((line) => /unknown config keys/.test(line))
+  assert.equal(warned.length, 1)
+  assert.match(warned[0], /: protectTurns$/)
+  assert.doesNotMatch(warned[0], /protectMessages/)
+})
+
+test('registers four tools with complete output contracts', (t) => {
+  const { tools } = mount(t)
+  assert.deepEqual([...tools.keys()].sort(), ['budget', 'fold', 'recall', 'unfold'])
+  for (const tool of tools.values()) {
+    assert.equal(tool.parameters.type, 'object')
+    assert.equal(typeof tool.execute, 'function')
+    assert.equal(typeof tool.output.render, 'function')
+    assert.equal(typeof tool.output.schema, 'object')
+    assert.equal(tool.output.schema.additionalProperties, false)
+  }
+  assert.equal(tools.get('fold').isConcurrencySafe(), false)
+  assert.equal(tools.get('recall').isConcurrencySafe(), true)
+})
+
+test('the fold tool says why it needs a session', async (t) => {
+  const { tools } = mount(t)
+  await assert.rejects(() => tools.get('fold').execute({}, {}), /needs a live session/)
+})
+
+test('registers both automatic behaviours', (t) => {
+  const { handlers } = mount(t)
+  assert.equal(typeof handlers.get('tools/post-execute'), 'function')
+  assert.equal(typeof handlers.get('agent/pre-step'), 'function')
+})
+
+test('slims a large text result and keeps the rest of the decision', async (t) => {
+  const { handlers } = mount(t)
+  const slim = handlers.get('tools/post-execute')
+  const text = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output').join('\n')
+  const decision = await slim(
+    { name: 'bash', signal: new AbortController().signal },
+    { isError: false, content: [{ type: 'text', text }] },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.equal(decision.kind, 'accept')
+  const shown = decision.content[0].text
+  assert.ok(shown.length < text.length / 2)
+  assert.match(shown, /elided/)
+  assert.match(shown, /^line 0 of a long command output/)
+})
+
+test('leaves small results, failures and its own output alone', async (t) => {
+  const { handlers } = mount(t)
+  const slim = handlers.get('tools/post-execute')
+  const small = { isError: false, content: [{ type: 'text', text: 'ok' }] }
+  assert.deepEqual(await slim({ name: 'bash', signal: new AbortController().signal }, small, async () => ({ kind: 'accept' })), { kind: 'accept' })
+
+  const big = { isError: false, content: [{ type: 'text', text: 'x'.repeat(20000) }] }
+  assert.deepEqual(await slim({ name: 'bash', signal: new AbortController().signal }, { ...big, isError: true }, async () => ({ kind: 'accept' })), { kind: 'accept' })
+  assert.deepEqual(await slim({ name: 'unfold', signal: new AbortController().signal }, big, async () => ({ kind: 'accept' })), { kind: 'accept' })
+})
+
+test('the threshold is in tokens, and a bigger setting lets more through', async (t) => {
+  const text = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output').join('\n')
+  const big = { isError: false, content: [{ type: 'text', text }] }
+  const call = (handlers, extra) => handlers.get('tools/post-execute')(
+    { name: 'bash', signal: new AbortController().signal },
+    big,
+    async () => ({ kind: 'accept' }),
+    extra,
+  )
+  const tight = await call(mount(t).handlers)
+  assert.ok(tight.content[0].text.length < text.length / 2)
+
+  const loose = mount(t, { slimThresholdTokens: 100000 })
+  assert.deepEqual(await call(loose.handlers), { kind: 'accept' })
+})
+
+test('a failed command keeps its output, and a search result is never cut', async (t) => {
+  const { handlers } = mount(t)
+  const slim = handlers.get('tools/post-execute')
+  const text = Array.from({ length: 400 }, (_, index) => 'row ' + index + ' of a long table').join('\n')
+  const content = [{ type: 'text', text }]
+
+  const failed = await slim(
+    { name: 'bash', signal: new AbortController().signal },
+    { isError: false, value: { exitCode: 1 }, content },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.deepEqual(failed, { kind: 'accept' })
+
+  const searched = await slim(
+    { name: 'grep', signal: new AbortController().signal },
+    { isError: false, content },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.deepEqual(searched, { kind: 'accept' })
+})
+
+test('a multi-block result keeps its blocks and only shortens the wide ones', async (t) => {
+  const { handlers } = mount(t)
+  const slim = handlers.get('tools/post-execute')
+  const wide = Array.from({ length: 600 }, (_, index) => 'stdout line ' + index).join('\n')
+  const decision = await slim(
+    { name: 'bash', signal: new AbortController().signal },
+    { isError: false, content: [{ type: 'text', text: wide }, { type: 'text', text: 'tail note' }] },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.equal(decision.content.length, 2)
+  assert.ok(decision.content[0].text.length < wide.length / 2)
+  assert.equal(decision.content[1].text, 'tail note')
+})
+
+test('a setting saved mid-session is already in force on the next call', async (t) => {
+  // The host hands volatile settings over as live accessors; a snapshot would
+  // leave a saved change waiting for a reload. Only binary and archive are read
+  // once, because the kernel process is started with them.
+  let threshold = 300
+  const { handlers } = mount(t, { slimThresholdTokens: { get: () => threshold } })
+  const slim = handlers.get('tools/post-execute')
+  const text = Array.from({ length: 400 }, (_, index) => 'line ' + index).join('\n')
+  const call = () => slim(
+    { name: 'bash', signal: new AbortController().signal },
+    { isError: false, content: [{ type: 'text', text }] },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.ok((await call()).content, 'the old threshold should still cut')
+  threshold = 10_000_000
+  assert.deepEqual(await call(), { kind: 'accept' }, 'the new threshold should already apply')
+})
+
+test('a disabled plugin touches nothing', async (t) => {
+  const { handlers } = mount(t, { enabled: false })
+  const slim = handlers.get('tools/post-execute')
+  const big = { isError: false, content: [{ type: 'text', text: 'x'.repeat(20000) }] }
+  assert.deepEqual(await slim({ name: 'bash', signal: new AbortController().signal }, big, async () => ({ kind: 'accept' })), { kind: 'accept' })
+})
+
+/** A meter whose reading the test moves by hand. */
+function fakeMeter(readings) {
+  return {
+    measure: () => ({ totalTokens: readings.tokens }),
+    contextPressure: () => (readings.window ? { contextWindow: readings.window } : {}),
+  }
+}
+
+const settle = (handlers, agent) => handlers.get('agent/pre-step')({ agent, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+
+test('the reminder threshold scales with the window and stops at the ceiling', async (t) => {
+  const readings = { tokens: 1000, window: 200000 }
+  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  const agent = { session: { surface: { nodes: [] } } }
+  await settle(handlers, agent) // first look only records the baseline
+  readings.tokens = 30999
+  assert.deepEqual((await settle(handlers, agent)).messages, [])
+  readings.tokens = 31000 // 15% of a 200k window, over a 1,000 baseline
+  assert.equal((await settle(handlers, agent)).messages.length, 1)
+
+  const wide = { tokens: 1000, window: 1000000 }
+  const other = mount(t, {}, { tokenMeter: fakeMeter(wide) })
+  const session = { surface: { nodes: [] } }
+  await settle(other.handlers, { session })
+  wide.tokens = 150999
+  assert.deepEqual((await settle(other.handlers, { session })).messages, [])
+  wide.tokens = 151000 // the ceiling, not 15% of a million
+  assert.equal((await settle(other.handlers, { session })).messages.length, 1)
+})
+
+test('an unheeded notice repeats every step, harder each time', async (t) => {
+  const readings = { tokens: 1000, window: 300000 }
+  const { handlers } = mount(t, { noteLanguage: 'zh' }, { tokenMeter: fakeMeter(readings) })
+  const agent = { session: { surface: { nodes: [] } } }
+  await settle(handlers, agent)
+  readings.tokens = 46000 // 45k of growth: 15% of a 300k window
+  const first = (await settle(handlers, agent)).messages[0].content[0].text
+  assert.match(first, /先判断手头这件事/)
+  assert.doesNotMatch(first, /第 \d+ 次提醒/)
+
+  readings.tokens = 60999 // inside the 15k step
+  assert.deepEqual((await settle(handlers, agent)).messages, [])
+  readings.tokens = 61000
+  const second = (await settle(handlers, agent)).messages[0].content[0].text
+  assert.match(second, /第 2 次提醒/)
+  assert.match(second, /立刻调用 fold/)
+})
+
+test('a step wider than the threshold is clamped to it', async (t) => {
+  const readings = { tokens: 1000, window: 200000 }
+  const { handlers } = mount(t, { noticeStep: 500000 }, { tokenMeter: fakeMeter(readings) })
+  const agent = { session: { surface: { nodes: [] } } }
+  await settle(handlers, agent)
+  readings.tokens = 31000
+  assert.equal((await settle(handlers, agent)).messages.length, 1)
+  readings.tokens = 60999 // one token short of the clamped 30k step
+  assert.deepEqual((await settle(handlers, agent)).messages, [])
+  readings.tokens = 61000
+  assert.equal((await settle(handlers, agent)).messages.length, 1)
+})
+
+test('a forced fold that cannot run leaves the step alone', async (t) => {
+  const readings = { tokens: 1000, window: 100000 }
+  const { handlers } = mount(t, { forceFoldAt: 0.8 }, { tokenMeter: fakeMeter(readings) })
+  const agent = { session: { surface: { nodes: [] } } }
+  await settle(handlers, agent)
+  readings.tokens = 90000 // past 80%: the plugin tries to fold on its own
+  const decision = await settle(handlers, agent)
+  assert.equal(decision.kind, 'enter')
+})
+
+test('the growth notice stays silent without a meter', async (t) => {
+  const { handlers } = mount(t)
+  const preStep = handlers.get('agent/pre-step')
+  const decision = { kind: 'enter', messages: [] }
+  assert.deepEqual(await preStep({ agent: { session: { surface: { nodes: [] } } } }, async () => decision), decision)
+  assert.deepEqual(await preStep({ agent: { session: { surface: { nodes: [] } } } }, async () => ({ kind: 'reject' })), { kind: 'reject' })
+})
+/** A session whose log ends on this turn's start, `idle` minutes after the last one. */
+function wakingSession(idle) {
+  const now = 1_700_000_000_000
+  const events = [
+    { type: 'turn/start', time: now - idle * 60000 - 60000 },
+    { type: 'turn/end', time: now - idle * 60000 },
+    { type: 'turn/start', time: now },
+  ]
+  return {
+    surface: { nodes: [] },
+    get seq() {
+      return events.length
+    },
+    eventAt(seq) {
+      return events[seq]
+    },
+  }
+}
+
+const stepOf = (handlers, agent, step) => handlers.get('agent/pre-step')(
+  { agent, step, turn: 2, signal: new AbortController().signal },
+  async () => ({ kind: 'enter', messages: [] }),
+)
+
+test('a session that wakes up after the cache expired folds before the step runs', async (t) => {
+  // Fifteen minutes is the shipped default; twenty is past it. The fold is tried
+  // once, on the first step of the turn, and the log says how long the silence was.
+  const lines = []
+  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  await stepOf(handlers, { session: wakingSession(20) }, 1)
+  assert.equal(lines.filter((line) => /cold fold after 20 min idle/.test(line)).length, 1)
+})
+
+test('a short silence, a later step and a zero setting all leave the cache alone', async (t) => {
+  const lines = []
+  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  const cold = () => lines.filter((line) => /cold fold/.test(line))
+
+  await stepOf(handlers, { session: wakingSession(14) }, 1) // inside the default 15
+  assert.deepEqual(cold(), [])
+  await stepOf(handlers, { session: wakingSession(20) }, 2) // mid-turn: the cache is warm
+  assert.deepEqual(cold(), [])
+
+  const off = []
+  const zero = mount(t, { coldCompactAfterMinutes: 0 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines: off })
+  await stepOf(zero.handlers, { session: wakingSession(600) }, 1)
+  assert.deepEqual(off.filter((line) => /cold fold/.test(line)), [])
+})
+
+test('a custom cache lifetime moves the trigger', async (t) => {
+  const lines = []
+  const { handlers } = mount(t, { coldCompactAfterMinutes: 5 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  await stepOf(handlers, { session: wakingSession(6) }, 1)
+  assert.equal(lines.filter((line) => /cold fold after 6 min idle/.test(line)).length, 1)
+})
+

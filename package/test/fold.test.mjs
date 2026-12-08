@@ -1,0 +1,427 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  detectLanguage,
+  describeReason,
+  idleMinutes,
+  newCompactionId,
+  planNodes,
+  readSurface,
+  recentText,
+  renderGrowthNotice,
+  renderNote,
+  spanText,
+} from '../lib/fold.mjs'
+
+function message(role, text, source) {
+  return { id: role + Math.random(), role, content: [{ type: 'text', text }], source: source || { kind: 'user' } }
+}
+
+function session(events) {
+  return {
+    surface: { nodes: events.map((_, index) => index) },
+    eventAt(seq) {
+      return events[seq]
+    },
+    deriveEventMessage(event) {
+      return event.data.message
+    },
+  }
+}
+
+const events = [
+  { type: 'system/message', data: { turn: 1, message: message('system', 'you are a tool') } },
+  { type: 'user/message', data: { turn: 1, message: message('user', 'fix the parser') } },
+  {
+    type: 'assistant/message',
+    data: {
+      turn: 1,
+      message: {
+        id: 'a1',
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'look at the tokenizer' },
+          { type: 'tool-call', id: 'c1', name: 'read', arguments: { file_path: 'lib/parser.ts' } },
+          { type: 'tool-call', id: 'c2', name: 'bash', arguments: { command: 'ls' } },
+        ],
+        source: { kind: 'model', provider: 'p', model: 'm' },
+      },
+    },
+  },
+  { type: 'tool/result', data: { turn: 1, step: 1, message: { id: 't1', role: 'tool', content: [{ type: 'text', text: 'ok' }], source: { kind: 'tool', toolCallId: 'c1' }, toolCallId: 'c1' } } },
+  { type: 'tool/result', data: { turn: 1, step: 1, message: { id: 't2', role: 'tool', content: [{ type: 'text', text: 'ok' }], source: { kind: 'tool', toolCallId: 'c2' }, toolCallId: 'c2' } } },
+  { type: 'user/message', data: { turn: 2, message: message('user', 'now the tests') } },
+]
+
+test('reads the surface with kinds, turns and sizes', () => {
+  const nodes = readSurface(session(events), undefined)
+  assert.deepEqual(nodes.map((node) => node.kind), ['system/message', 'user/message', 'assistant/message', 'tool/result', 'tool/result', 'user/message'])
+  assert.deepEqual(nodes.map((node) => node.role), ['system', 'user', 'assistant', 'tool', 'tool', 'user'])
+  assert.deepEqual(nodes.map((node) => node.turn), [1, 1, 1, 1, 1, 2])
+  assert.ok(nodes.every((node) => node.tokens > 0 && node.bytes > 0))
+  assert.equal(nodes[5].checkpoint, false)
+})
+
+test('a user message belongs to the turn the log says it is in', () => {
+  // The loop appends user messages with no turn at all; only turn/start marks one.
+  const log = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'user/message', data: { message: message('user', 'first ask') } },
+    { type: 'assistant/message', data: { turn: 1, message: message('assistant', 'working on it') } },
+    { type: 'turn/start', data: { turn: 2 } },
+    { type: 'user/message', data: { message: message('user', 'second ask') } },
+    { type: 'assistant/message', data: { turn: 2, message: message('assistant', 'done') } },
+  ]
+  const nodes = readSurface(session(log), undefined)
+  assert.deepEqual(nodes.map((node) => node.turn), [1, 1, 2, 2])
+  assert.deepEqual(nodes.map((node) => node.role), ['user', 'assistant', 'user', 'assistant'])
+})
+
+test('the planner sees every call of a parallel batch', () => {
+  const nodes = readSurface(session(events), undefined)
+  assert.deepEqual(nodes[2].toolCalls, ['c1', 'c2'])
+  assert.equal(nodes[3].toolResult, 'c1')
+  assert.deepEqual(nodes[3].toolCalls, [])
+})
+
+test('marks a checkpoint note', () => {
+  const withNote = [...events, { type: 'user/message', data: { turn: 2, message: message('user', 'note', { kind: 'compact-checkpoint', compactionId: 'x' }) } }]
+  const nodes = readSurface(session(withNote), undefined)
+  assert.equal(nodes[nodes.length - 1].checkpoint, true)
+})
+
+test('plan nodes carry shape and identity, never message bodies', () => {
+  const nodes = readSurface(session(events), undefined)
+  const shape = planNodes(nodes)
+  assert.deepEqual(Object.keys(shape[0]).sort(), ['bytes', 'id', 'kind', 'role', 'source', 'step', 'tokens', 'turn'])
+  // 谁写的这条消息也要过河：plan 靠它认出"真正的最新 user 消息"。
+  assert.equal(shape[1].source, 'user')
+  assert.equal(shape[2].source, 'model')
+  assert.deepEqual(shape[2].tool_calls, ['c1', 'c2'])
+  assert.equal(shape[3].tool_result, 'c1')
+  assert.equal(shape[5].tool_calls, undefined)
+  assert.doesNotMatch(JSON.stringify(shape), /fix the parser/)
+})
+
+test('a span becomes a stable transcript with reasoning and calls', () => {
+  const nodes = readSurface(session(events), undefined)
+  const text = spanText(nodes.slice(1, 4))
+  assert.match(text, /### user - turn 1/)
+  assert.match(text, /fix the parser/)
+  assert.match(text, /\[reasoning\] look at the tokenizer/)
+  assert.match(text, /\[call read\] \{"file_path":"lib\/parser.ts"\}/)
+})
+
+test('a note is framed in its own language', () => {
+  const en = renderNote('body', { language: 'en', block: 'abc', lines: 12, messages: 4, fromTurn: 2, toTurn: 3 })
+  assert.match(en, /^\[context folded - turns 2-3 - 4 messages became this note\]/)
+  assert.match(en, /block abc \(12 lines\)/)
+  assert.match(en, /body/)
+  const zh = renderNote('正文', { language: 'zh', block: 'abc', lines: 12, messages: 4, fromTurn: 2, toTurn: 3 })
+  assert.match(zh, /【已折叠上下文 · 第 2–3 轮 · 4 条消息 → 1 条笔记】/)
+})
+
+test('refusals read like sentences', () => {
+  assert.match(describeReason('too_small', 3200), /3,?200 tokens short/)
+  assert.match(describeReason('nothing_foldable'), /nothing is foldable right now/)
+  assert.match(describeReason('nothing_foldable', 0, { messages: 3 }), /newest 3 messages\)/)
+  assert.doesNotMatch(describeReason('nothing_foldable', 0, { messages: 0 }), /newest 0 messages/)
+  // Budget states the fact; only a fold that just refused tells the model to stop.
+  assert.doesNotMatch(describeReason('too_small', 3200), /resending/)
+  assert.match(describeReason('too_small', 3200, undefined, { advice: true }), /fold again later rather than retrying/)
+  assert.doesNotMatch(describeReason('too_small', 3200, undefined, { advice: true }), /resending/)
+  assert.doesNotMatch(describeReason('nothing_foldable'), /nothing was folded/)
+
+  assert.match(describeReason('tool_pairing'), /tool call from its result/)
+  assert.doesNotMatch(describeReason('too_small', 3200), /pass on its own/)
+  assert.match(describeReason('empty'), /nothing old enough/)
+  assert.match(describeReason('nothing_replayable'), /all harness injections/)
+  assert.match(describeReason('weird_reason'), /weird reason/)
+})
+
+test('the growth notice carries real numbers', () => {
+  const text = renderGrowthNotice({ grown: 40000, total: 400000, window: 1000000, language: 'en' })
+  assert.match(text, /40,000 tokens/)
+  assert.match(text, /40% of 1,000,000/)
+  const zh = renderGrowthNotice({ grown: 40000, total: 400000, window: 0, language: 'zh' })
+  assert.match(zh, /40,000 tokens/)
+  assert.doesNotMatch(zh, /%/)
+})
+
+test('language follows the text, in the kernel\'s own words', () => {
+  assert.equal(detectLanguage('这是一段中文对话，用来测试语言判断是否足够准确，字要够多才判得出来。'.repeat(4)), 'Chinese')
+  assert.equal(detectLanguage('this is an English span with plenty of letters in it'.repeat(4)), 'English')
+  assert.equal(detectLanguage(''), 'English')
+})
+
+test('the recent tail is the end of the conversation', () => {
+  const text = recentText(session(events), 2)
+  assert.match(text, /now the tests/)
+  assert.doesNotMatch(text, /you are a tool/)
+})
+
+test('compaction ids are unique and readable', () => {
+  const ids = new Set(Array.from({ length: 50 }, () => newCompactionId()))
+  assert.equal(ids.size, 50)
+  for (const id of ids) assert.match(id, /^adgc-[0-9a-f]{20}$/)
+})
+
+/** A log that ends where a new turn has just opened. */
+function idleLog({ closed, opened, extra = [] }) {
+  const events = [
+    { type: 'turn/start', time: closed - 600000 },
+    { type: 'turn/end', time: closed },
+    ...extra,
+    { type: 'turn/start', time: opened },
+  ]
+  return {
+    get seq() {
+      return events.length
+    },
+    eventAt(seq) {
+      return events[seq]
+    },
+  }
+}
+
+test('a silence is measured from the end of the last turn to the start of this one', () => {
+  const now = 1_700_000_000_000
+  assert.equal(idleMinutes(idleLog({ closed: now - 300000, opened: now })), 5)
+  assert.equal(idleMinutes(idleLog({ closed: now - 1800000, opened: now })), 30)
+})
+
+test('what the turn claimed after its own start does not hide the silence', () => {
+  // A turn opens by claiming the harness's injections, so `turn/start` is never the
+  // newest event by the time the first pre-step runs. The silence is still measured
+  // from that start, back to whatever came before it.
+  const now = 1_700_000_000_000
+  const opened = {
+    get seq() {
+      return 5
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 1800000 },
+        { type: 'turn/start', time: now },
+        { type: 'user/message', time: now + 1 },
+        { type: 'user/message', time: now + 2 },
+        { type: 'user/message', time: now + 3 },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(opened), 30)
+})
+
+test('bookkeeping stamped at the wake-up does not count as activity', () => {
+  // Real logs: resuming appends `session/end-seed` and `agent/inbox/spliced` with the
+  // clock of the wake-up itself, so "the previous event" claims a silence of zero.
+  const now = 1_700_000_000_000
+  const resumed = {
+    get seq() {
+      return 5
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 3600000 },
+        { type: 'session/end-seed', time: now - 1 },
+        { type: 'agent/inbox/spliced', time: now - 1 },
+        { type: 'turn/start', time: now },
+        { type: 'agent/inbox/spliced', time: now },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(resumed), 60)
+})
+
+test('a turn start further back than the scan reaches answers nothing', () => {
+  const now = 1_700_000_000_000
+  const buried = {
+    get seq() {
+      return 60
+    },
+    eventAt(seq) {
+      if (seq === 0) return { type: 'turn/end', time: now - 1800000 }
+      return { type: 'user/message', time: now + seq }
+    },
+  }
+  assert.equal(idleMinutes(buried), undefined)
+})
+
+test('an interrupted turn is measured from its last activity, not its start', () => {
+  // An interrupted turn writes no `turn/end`. Reading the silence from its
+  // `turn/start` (or from the turn before it) would call an hour-long turn an hour
+  // of silence while it was working five minutes ago, and fire a cold fold on a
+  // prefix the provider still holds: full price, and a switched model, to save money.
+  const now = 1_700_000_000_000
+  const interrupted = {
+    get seq() {
+      return 5
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 7200000 },
+        { type: 'turn/start', time: now - 3600000 },
+        { type: 'tool/call', time: now - 3599000 },
+        { type: 'tool/result', time: now - 300000 },
+        { type: 'turn/start', time: now },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(interrupted), 5)
+  // A turn that opened and recorded nothing says nothing: between its start and now
+  // the truth could be anywhere, and a guess in the long direction costs money.
+  const empty = {
+    get seq() {
+      return 3
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/start', time: now - 3600000 },
+        { type: 'turn/start', time: now },
+        { type: 'user/message', time: now + 1 },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(empty), undefined)
+})
+
+test('a load-time stamp inside an interrupted turn is not activity', () => {
+  // The denylist version of this only knew two event names. The sweep of 1,091 real
+  // logs found eleven kinds sitting between a boundary and its turn/start, so one
+  // `sandbox/mode` - stamped at load time, seconds ago - turned four idle hours into
+  // one second and the cold fold never fired. Only what someone did counts.
+  const now = 1_700_000_000_000
+  const stale = {
+    get seq() {
+      return 6
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 4 * 3600000 },
+        { type: 'turn/start', time: now - 3.5 * 3600000 },
+        { type: 'tool/call', time: now - 3.4 * 3600000 },
+        { type: 'sandbox/mode', time: now - 2000 },
+        { type: 'approval/policy', time: now - 1500 },
+        { type: 'turn/start', time: now },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(stale), 204)
+})
+
+test('an approval asked inside an interrupted turn is work', () => {
+  // The list is built from what really appears inside a turn, not from what the
+  // first draft happened to test: a session that sat waiting for an approval for
+  // twenty minutes was working right up to the ask, and reading the silence from the
+  // ask is the honest answer.
+  const now = 1_700_000_000_000
+  const waiting = {
+    get seq() {
+      return 5
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 4 * 3600000 },
+        { type: 'turn/start', time: now - 3.5 * 3600000 },
+        { type: 'tool/ptc-dispatch', time: now - 3.4 * 3600000 },
+        { type: 'approval/asked', time: now - 20 * 60000 },
+        { type: 'turn/start', time: now },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(waiting), 20)
+})
+
+test('the empty message a rewind writes is not work', () => {
+  // 72 of these sit between a turn boundary and the next start in real logs, all
+  // `source.kind: "dsh-rewind"`, all stamped with the moment the session was resumed.
+  // Read as work, an interrupted-and-rewound session looks "just active" and never
+  // cold folds.
+  const now = 1_700_000_000_000
+  const rewound = {
+    get seq() {
+      return 5
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 4 * 3600000 },
+        { type: 'turn/start', time: now - 3.5 * 3600000 },
+        { type: 'tool/call', time: now - 3.4 * 3600000 },
+        { type: 'user/message', time: now - 1000, data: { source: { kind: 'dsh-rewind' }, content: [{ type: 'text', text: '(empty message)' }] } },
+        { type: 'turn/start', time: now },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(rewound), 204)
+})
+
+test('the previous turn is found however far behind it ended', () => {
+  // The two scans used the same 40-event window, so for a long agentic turn the
+  // previous boundary was never reached: 3,574 real turn/start events produced zero
+  // interrupted readings and the cold fold was dead code for exactly the sessions
+  // that needed it most. Looking back 2,000 events costs nothing by comparison.
+  const now = 1_700_000_000_000
+  const far = {
+    get seq() {
+      return 400
+    },
+    eventAt(seq) {
+      if (seq === 300) return { type: 'turn/end', time: now - 6 * 3600000 }
+      if (seq === 399) return { type: 'turn/start', time: now }
+      return { type: 'session/title', time: now - 600000 }
+    },
+  }
+  assert.equal(idleMinutes(far), 360)
+})
+
+test('the wake-up bookkeeping inside an interrupted turn is not activity', () => {
+  // Same trap as above, one level deeper: the turn before this one was interrupted,
+  // so its "last moment" is searched inside it - and that search met the wake-up's
+  // own `session/end-seed` / `agent/inbox/spliced`. Counting them turned four idle
+  // hours into three seconds, which is a cold fold that never fires.
+  const now = 1_700_000_000_000
+  const stale = {
+    get seq() {
+      return 6
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 4 * 3600000 },
+        { type: 'turn/start', time: now - 3.5 * 3600000 },
+        { type: 'tool/call', time: now - 3.4 * 3600000 },
+        { type: 'session/end-seed', time: now - 2000 },
+        { type: 'agent/inbox/spliced', time: now - 1500 },
+        { type: 'turn/start', time: now },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(stale), 204)
+})
+
+test('a turn start that has already ended is not this turn', () => {
+  // If this turn's own `turn/start` falls outside the scan window, the newest one the
+  // scan can see belongs to a turn that already closed. Reading its silence returns
+  // the gap between two old turns - long by construction - and a cold fold would fire
+  // on a warm prefix. Unknown is the honest answer.
+  const now = 1_700_000_000_000
+  const ended = {
+    get seq() {
+      return 60
+    },
+    eventAt(seq) {
+      if (seq === 40) return { type: 'turn/end', time: now - 3600000 }
+      if (seq === 50) return { type: 'turn/start', time: now - 1800000 }
+      if (seq === 55) return { type: 'turn/end', time: now - 600000 }
+      return { type: 'user/message', time: now - seq * 1000 }
+    },
+  }
+  assert.equal(idleMinutes(ended), undefined)
+})
+
+test('a log too short to hold a turn, or with no clock, answers nothing', () => {
+  assert.equal(idleMinutes({ get seq() { return 1 }, eventAt: () => ({ type: 'turn/start', time: 1 }) }), undefined)
+  assert.equal(idleMinutes({ get seq() { return 0 }, eventAt: () => undefined }), undefined)
+  assert.equal(idleMinutes({ get seq() { return 2 }, eventAt: (seq) => (seq === 1 ? { type: 'turn/start' } : { type: 'turn/end', time: 1 }) }), undefined)
+  assert.equal(idleMinutes(undefined), undefined)
+})
