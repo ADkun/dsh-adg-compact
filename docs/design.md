@@ -25,7 +25,7 @@ last_reviewed: 2026-12-09
 - 不做消息号寻址（`mNNNNN`），见 roadmap。
 - 不改工具结果的规范值：`tools/post-execute` 只换 `content`，`value` 原样交给程序化调用方。
 - 不接管插件生命周期：自更新只替换安装副本的文件，不改 profile 依赖、不调用 pluginManager；何时重启 DSH 由人决定。
-- 不信任远端字节：核心 zip 与插件 tgz 都必须先过 Release 的 `SHA256SUMS.txt`，校验不过就不落盘。
+- 不信任远端字节：核心 zip 与插件 tgz 都必须先过校验（优先用 GitHub asset 的 `digest`，缺失时读 `SHA256SUMS.txt`），校验不过就不落盘。镜像只是取字节的通道，信任仍转移到镜像提供方。
 - 不判断任务是否做完。提醒只说"在哪里折"，从不说"该收工了"。
 - 不在折叠链路上做语义检索：`recall` 是字节级全文匹配，不调用模型。
 
@@ -147,7 +147,7 @@ stateDiagram-v2
 
 - 属性：`typertRemote` 的 `serviceKey` 与 `namespace` 都是 `adgcUpdate`；四个零参方法 `status` / `checkUpdate` / `downloadCore` / `installUpdate`。
 - 不变量：
-  - I24 任何下载的资产先按 `SHA256SUMS.txt` 校验，sha256 不符即失败、不落盘。
+  - I24 任何下载的资产先按校验和比对（优先 GitHub asset `digest`，缺失时读 `SHA256SUMS.txt`），sha256 不符即失败、不落盘。
   - I25 自更新只替换安装副本里发布过的文件：`bundle.source` 是 `link:` 或 `packageDir` 旁有 `.git` 时拒绝，开发树永不被覆盖。
   - I26 服务是可选挂载：宿主没有 `ctx.provide` 时不注册，插件其余功能照常。
   - I27 下载的核心只写进 `binDir`（`~/.dsh/state/dsh-adg-compact/bin`），在候选顺序里排在 `package/bin` 之后、`PATH` 之前。

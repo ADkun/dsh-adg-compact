@@ -13,7 +13,7 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 112 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 115 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 56 通过（2 + 48 + 6） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
@@ -153,6 +153,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-D06 | 状态 | 卡片能读到插件版本、平台与内核是否存在 | I27 | `update.test`「the card can say which version and platform it is looking at」 |
 | T-D07 | 服务 | 宿主服务发布四个零参方法，typertRemote 与服务描述符齐全 | I26 | `update.test`「the Host service publishes the four methods the card mounts」；`client.test` 的 UPDATE_CONTRIBUTION 契约用例 |
 | T-D08 | 服务 | 宿主没有 `ctx.provide` 时安静退场，不阻断插件 | I26 / R17 | `update.test`「the update service stays quiet where the host publishes none」 |
+| T-D09 | 检查/下载 | 给定 release 能比较版本；核心 zip 校验后解到 binDir；asset digest 可替代 SHA256SUMS | I24 / I27 | `update.test`「checkUpdate compares a supplied release to this package version」/「a kernel download is unzipped into binDir after its checksum agrees」/「an asset digest from GitHub is enough without a separate checksum file」 |
 
 ## FoldRun 迁移矩阵
 

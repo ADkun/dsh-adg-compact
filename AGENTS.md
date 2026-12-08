@@ -27,7 +27,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 5. **R3 · `shadowedTokenCount` 用平台的启发式估值，不用路由价**：用路由价会让压力表系统性少算。—— 载体 [机检] `fold-e2e` 的计价断言。
 6. **R4 / R11 · 工具结果只改模型看到的 `content`**，规范 `value` 与 system 头都不动；报错、非零退出、检索类结果一律不削。—— 载体 [机检] `plugin.test`、`slim::tests`、`fold-e2e` 的"不写 `system/message`"断言。
 7. **文档引用不写行号、不写本机绝对路径**：锚点用「文件 + 符号名」。—— 载体 [机检] `check-docs`。
-8. **R15 / R16 · 更新资产先过 sha256，自更新不碰开发树**：核心 zip 与插件 tgz 都必须按 `SHA256SUMS.txt` 校验；`link:` 安装与含 `.git` 的源码树一律拒绝。—— 载体 [机检] `update.test` 的校验与拒绝用例；[人] `docs/testing-guide.md` 的 M-8 / M-9。
+8. **R15 / R16 · 更新资产先过 sha256，自更新不碰开发树**：核心 zip 与插件 tgz 都必须按 asset `digest`（缺失时 `SHA256SUMS.txt`）校验；`link:` 安装与含 `.git` 的源码树一律拒绝。—— 载体 [机检] `update.test` 的校验与拒绝用例；[人] `docs/testing-guide.md` 的 M-8 / M-9。
 
 ## 生效方式
 
@@ -45,7 +45,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 112 通过、0 失败 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 115 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 56 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |

@@ -18,7 +18,9 @@ window.__ModuleLoader__.load({
         method,
         invocation: { kind: "direct" },
         parameters: [],
-        result: { mode: "strict", typeSymbol: NS + "#update-result" },
+        // src-json is the codec the Gateway's source service uses itself: a
+        // zero-argument call with a JSON result needs no schema to decode.
+        result: { mode: "src-json" },
       })),
     };
 

@@ -155,7 +155,8 @@ test('the update namespace is mounted with the four zero-argument calls the serv
     assert.equal(descriptor.namespace, 'adgcUpdate')
     assert.equal(descriptor.invocation.kind, 'direct')
     assert.equal([...descriptor.parameters].length, 0)
-    // The client gateway refuses a descriptor whose codecs are not strict-marked.
-    assert.equal(descriptor.result.mode, 'strict')
+    // A src-json result is what a plain-JavaScript source service publishes;
+    // a strict result would need a create() factory the registry can call.
+    assert.equal(descriptor.result.mode, 'src-json')
   }
 })

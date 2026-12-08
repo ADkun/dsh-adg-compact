@@ -139,9 +139,13 @@ export async function downloadVerified(release, assetName, options) {
     const names = (release.assets || []).map((item) => item && item.name).filter(Boolean)
     throw new Error('release ' + release.tag_name + ' has no ' + assetName + ' (it carries ' + (names.join(', ') || 'nothing') + ')')
   }
-  const sums = await fetchChecksums(release, options)
-  const expected = sums.get(assetName)
-  if (expected === undefined) throw new Error('SHA256SUMS.txt does not list ' + assetName)
+  const digest = typeof asset.digest === 'string' ? /^sha256:([0-9a-f]{64})$/i.exec(asset.digest) : undefined
+  let expected = digest ? digest[1].toLowerCase() : undefined
+  if (expected === undefined) {
+    const sums = await fetchChecksums(release, options)
+    expected = sums.get(assetName)
+    if (expected === undefined) throw new Error('SHA256SUMS.txt does not list ' + assetName)
+  }
   const answer = await downloadAny(assetCandidates(asset.browser_download_url, options.mirrors), options)
   const actual = createHash('sha256').update(answer.buffer).digest('hex')
   if (actual !== expected) throw new Error('checksum mismatch for ' + assetName)
@@ -194,36 +198,36 @@ function copyTree(source, destination) {
 }
 
 /** Check the latest release against the installed version. */
-export async function checkUpdate({ packageDir, mirrors = mirrorsFromEnv(), proxy, timeoutMs } = {}) {
+export async function checkUpdate({ packageDir, mirrors = mirrorsFromEnv(), proxy, timeoutMs, release } = {}) {
   const current = currentVersion(packageDir)
-  const release = await fetchRelease({ mirrors, proxy, timeoutMs })
-  const latest = release.tag_name.replace(/^v/i, '')
+  const latestRelease = release || await fetchRelease({ mirrors, proxy, timeoutMs })
+  const latest = latestRelease.tag_name.replace(/^v/i, '')
   const hasUpdate = compareVersions(latest, current) > 0
-  const notes = typeof release.body === 'string' ? release.body.slice(0, 1200) : ''
+  const notes = typeof latestRelease.body === 'string' ? latestRelease.body.slice(0, 1200) : ''
   return {
     current,
     latest,
     hasUpdate,
-    releaseUrl: typeof release.html_url === 'string' ? release.html_url : '',
-    publishedAt: typeof release.published_at === 'string' ? release.published_at : '',
+    releaseUrl: typeof latestRelease.html_url === 'string' ? latestRelease.html_url : '',
+    publishedAt: typeof latestRelease.published_at === 'string' ? latestRelease.published_at : '',
     notes,
-    tag: release.tag_name,
+    tag: latestRelease.tag_name,
   }
 }
 
 /** Download the kernel zip for this machine and put it where binaryCandidates finds it. */
-export async function downloadCore({ packageDir, binDir, mirrors = mirrorsFromEnv(), proxy, timeoutMs, log = () => {} } = {}) {
+export async function downloadCore({ packageDir, binDir, mirrors = mirrorsFromEnv(), proxy, timeoutMs, log = () => {}, release } = {}) {
   const version = currentVersion(packageDir)
   const target = targetTriple()
   if (target === undefined) return { ok: false, reason: 'unsupported-platform', message: 'no prebuilt kernel for ' + process.platform + '/' + process.arch }
-  let release
+  let latestRelease
   try {
-    release = await fetchRelease({ version, mirrors, proxy, timeoutMs })
+    latestRelease = release || await fetchRelease({ version, mirrors, proxy, timeoutMs })
   } catch (error) {
     return { ok: false, reason: 'no-release', message: 'release v' + version + ' is not published yet: ' + error.message }
   }
   const assetName = BINARY_ASSET_PREFIX + version + '-' + target + '.zip'
-  const downloaded = await downloadVerified(release, assetName, { mirrors, proxy, timeoutMs })
+  const downloaded = await downloadVerified(latestRelease, assetName, { mirrors, proxy, timeoutMs })
   const binary = extractZipEntry(downloaded.buffer, [binaryName(), 'adgc.exe', 'adgc'])
   const destination = join(binDir, binaryName())
   writeAtomically(destination, binary, process.platform === 'win32' ? undefined : 0o755)

@@ -9,7 +9,7 @@ import { gzipSync } from 'node:zlib'
 
 import { fileURLToPath } from 'node:url'
 import { extractTarGz, extractZipEntry } from '../lib/net.mjs'
-import { compareVersions, downloadVerified, installUpdate, localStatus, parseVersion, replacePackageFiles, targetTriple, unpackPackage } from '../lib/update.mjs'
+import { binaryName, checkUpdate, compareVersions, downloadCore, downloadVerified, installUpdate, localStatus, parseVersion, replacePackageFiles, targetTriple, unpackPackage } from '../lib/update.mjs'
 import { registerUpdateService, UPDATE_SERVICE_KEY } from '../lib/update-service.mjs'
 
 const crcTable = (() => {
@@ -160,6 +160,40 @@ test('a linked working copy is never overwritten by the update button', async ()
   assert.equal(result.reason, 'dev-link')
 })
 
+test('checkUpdate compares a supplied release to this package version', async () => {
+  const checked = await checkUpdate({ packageDir: fileURLToPath(new URL('..', import.meta.url)), release: { tag_name: 'v9.9.9', html_url: 'https://example.test/r' } })
+  assert.equal(checked.current, '0.2.0')
+  assert.equal(checked.latest, '9.9.9')
+  assert.equal(checked.hasUpdate, true)
+})
+
+test('a kernel download is unzipped into binDir after its checksum agrees', async () => {
+  const target = targetTriple()
+  if (target === undefined) return
+  const zip = zipOf(binaryName(), 'kernel bytes')
+  const sum = createHash('sha256').update(zip).digest('hex')
+  const server = createServer((request, response) => {
+    if (request.url === '/zip') response.end(zip)
+    else if (request.url === '/sums') response.end(sum + '  adgc-0.2.0-' + target + '.zip\n')
+    else { response.statusCode = 404; response.end() }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port
+  const binDir = mkdtempSync(join(tmpdir(), 'adgc-bin-'))
+  const release = { tag_name: 'v0.2.0', assets: [
+    { name: 'adgc-0.2.0-' + target + '.zip', browser_download_url: base + '/zip' },
+    { name: 'SHA256SUMS.txt', browser_download_url: base + '/sums' },
+  ] }
+  try {
+    const got = await downloadCore({ packageDir: fileURLToPath(new URL('..', import.meta.url)), binDir, mirrors: [], timeoutMs: 5000, release })
+    assert.equal(got.ok, true)
+    assert.equal(got.sha256, sum)
+    assert.equal(readFileSync(join(binDir, binaryName()), 'utf8'), 'kernel bytes')
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
 test('the card can say which version and platform it is looking at', () => {
   const status = localStatus({ packageDir: fileURLToPath(new URL('..', import.meta.url)), binDir: join(tmpdir(), 'adgc-missing-' + process.pid) })
   assert.equal(status.version, '0.2.0')
@@ -188,6 +222,24 @@ test('a download is used only after its checksum agrees', async () => {
     assert.equal(got.sha256, good)
     assert.equal(got.buffer.toString('utf8'), 'kernel bytes')
     await assert.rejects(() => downloadVerified(release('/bad-sums'), 'adgc-test.zip', { mirrors: [], timeoutMs: 5000 }), /checksum mismatch/)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('an asset digest from GitHub is enough without a separate checksum file', async () => {
+  const body = Buffer.from('kernel bytes')
+  const digest = createHash('sha256').update(body).digest('hex')
+  const server = createServer((request, response) => {
+    if (request.url === '/asset') response.end(body)
+    else { response.statusCode = 404; response.end() }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port
+  const release = { tag_name: 'v0.2.0', assets: [{ name: 'adgc-test.zip', browser_download_url: base + '/asset', digest: 'sha256:' + digest }] }
+  try {
+    const got = await downloadVerified(release, 'adgc-test.zip', { mirrors: [], timeoutMs: 5000 })
+    assert.equal(got.sha256, digest)
   } finally {
     await new Promise((resolve) => server.close(resolve))
   }

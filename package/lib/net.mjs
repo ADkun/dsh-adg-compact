@@ -31,7 +31,11 @@ const DEFAULT_MAX_BYTES = 128 * 1024 * 1024
 export function detectProxy(env = process.env) {
   for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']) {
     const value = env[key]
-    if (typeof value === 'string' && value.trim() !== '') return normalizeProxy(value.trim())
+    if (typeof value !== 'string' || value.trim() === '') continue
+    // This client speaks HTTP CONNECT only; a socks URL would look like a
+    // working proxy and then fail every request, so it is not a candidate.
+    if (/^socks/i.test(value.trim())) continue
+    return normalizeProxy(value.trim())
   }
   if (process.platform !== 'win32') return undefined
   try {
@@ -187,7 +191,9 @@ export async function downloadAny(candidates, { proxy, timeoutMs = ATTEMPT_TIMEO
 export function assetCandidates(url, mirrors = []) {
   const list = [{ url, via: { kind: 'direct' } }]
   for (const mirror of mirrors) {
-    if (typeof mirror === 'string' && mirror !== '') list.push({ url: mirror + url, via: { kind: 'mirror', mirror } })
+    if (typeof mirror !== 'string' || mirror === '') continue
+    const base = mirror.endsWith('/') ? mirror : mirror + '/'
+    list.push({ url: base + url, via: { kind: 'mirror', mirror: base } })
   }
   return list
 }

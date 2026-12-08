@@ -195,10 +195,10 @@ compaction/end        { compactionId, turn }          合上
 设置 → 上下文折叠 的表单顶部有一张「更新与内核」卡，三件事都在这张卡上完成：
 
 - **看状态**：插件版本、当前平台，以及内核二进制在不在（悬停能看到路径）。
-- **检查更新**：问 GitHub Releases 上最新版本是多少。已经最新就显示「已是最新版本」；有新版就把按钮变成「更新到 vX」。点下去会下载这一版的插件包（`npm pack` 出的 `.tgz`），核对 `SHA256SUMS.txt` 后替换**安装副本**里的发布文件，再提示你重启 DSH。它不改 profile 的依赖，也不调用插件管理器；开发链接（`link:`）或旁边有 `.git` 的源码树一律拒绝，提示你用 `git` 更新，绝不覆盖你的工作树。
-- **下载核心**：当候选路径里都找不到内核时显示。点一下按当前插件版本和目标平台，从同一个 Release 下载 `adgc-<版本>-<平台>.zip`，核对 sha256 后放到 `~/.dsh/state/dsh-adg-compact/bin/`，重启 DSH 生效。这个位置排在 `package/bin` 之后、`PATH` 之前，不会写进安装包自己的目录。
+- **检查更新**：问 GitHub Releases 上最新版本是多少。已经最新就显示「已是最新版本」；有新版就把按钮变成「更新到 vX」。点下去会下载这一版的插件包（`npm pack` 出的 `.tgz`），核对校验和（GitHub asset digest，缺失时 `SHA256SUMS.txt`）后替换**安装副本**里的发布文件，再提示你重启 DSH。它不改 profile 的依赖，也不调用插件管理器；开发链接（`link:`）或旁边有 `.git` 的源码树一律拒绝，提示你用 `git` 更新，绝不覆盖你的工作树。
+- **下载核心**：当候选路径里都找不到内核时显示。点一下按当前插件版本和目标平台，从同一个 Release 下载 `adgc-<版本>-<平台>.zip`，核对校验和（asset digest 或 `SHA256SUMS.txt`）后放到 `~/.dsh/state/dsh-adg-compact/bin/`，重启 DSH 生效。这个位置排在 `package/bin` 之后、`PATH` 之前，不会写进安装包自己的目录。
 
-网络顺序是**先直连、再镜像**：直连失败才试 `https://gh-proxy.com/` 与 `https://gh-proxy.net/`（这两个实测能同时转发 API 与资产）。环境里设置了 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`，或 Windows 注册表开了系统代理，下载会自动走代理；想换镜像清单，设 `ADGC_GITHUB_MIRRORS`（逗号分隔）即可。镜像只是兜底：任何资产都必须先过 sha256，校验不过就丢弃，不会把来路不明的字节放进安装目录。
+网络顺序是**先直连、再镜像**：直连失败才试 `https://gh-proxy.com/` 与 `https://gh-proxy.net/`（这两个实测能同时转发 API 与资产）。环境里设置了 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`，或 Windows 注册表开了系统代理，下载会自动走代理；想换镜像清单，设 `ADGC_GITHUB_MIRRORS`（逗号分隔）即可。镜像只是兜底：任何资产都必须先过校验和（优先 asset digest，缺失时 `SHA256SUMS.txt`），校验不过就丢弃，不会把来路不明的字节放进安装目录；但走镜像时，信任也随字节一起转移给镜像提供方。
 
 发布侧对应的一件事：从 0.2.0 起每个 Release 除了四平台内核 zip，还必须带 `dsh-adg-compact-<版本>.tgz`，否则「更新」按钮没有可安装的东西。CI 的 publish 阶段已经会 `npm pack` 并把 tgz 一起挂上去。
 
