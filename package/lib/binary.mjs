@@ -1,7 +1,7 @@
 /**
  * Where the adgc binary might be.
  *
- * This only lists candidates in the order that makes sense for a source checkout
+ * This only lists candidates in the order that makes sense for a development tree
  * next to a built plugin - it never tests, downloads or installs anything. The
  * caller decides, so a missing binary costs one clear error instead of a surprise
  * network call inside a tool invocation.
@@ -20,7 +20,7 @@ export function binaryName() {
  *   directory is its parent, so a cargo build --release is found with no
  *   configuration at all.
  */
-export function binaryCandidates(pref, pkgRoot) {
+export function binaryCandidates(pref, pkgRoot, binDir) {
   const name = binaryName()
   const list = []
   if (pref && pref !== name && pref !== 'adgc') list.push({ path: pref, source: 'config' })
@@ -29,6 +29,9 @@ export function binaryCandidates(pref, pkgRoot) {
     list.push({ path: join(pkgRoot, '..', 'target', 'debug', name), source: 'targetDebug' })
     list.push({ path: join(pkgRoot, 'bin', name), source: 'bin' })
   }
+  // A kernel the settings page downloaded lives beside the staged copies, which
+  // is outside the package so a registry install's store is never written to.
+  if (binDir) list.push({ path: join(binDir, name), source: 'downloaded' })
   list.push({ path: name, source: 'path' })
   return list
 }

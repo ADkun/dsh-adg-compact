@@ -187,8 +187,20 @@ compaction/end        { compactionId, turn }          合上
 | `summaryModel` | 空 | **只用于冷路**。`provider/model`；空 = 跟会话同款。设置页是两级下拉，模型清单来自宿主，列出真实的可用模型 |
 | `summaryEffort` | 空 | **只用于冷路**。思考档位；空 = 选了摘要模型就用最低档（思考常比模型更贵），没选模型才跟会话。可选 `none/minimal/low/medium/high/xhigh/max`，实际取模型支持的最接近档、平手取低 |
 | `noteLanguage` | 空 | `zh`/`en`；空 = 按被折内容自动判断 |
-| `binary` | 空 | 内核二进制路径；空 = 依次找 `package/` 旁边的 `target/release`、`target/debug`、`package/bin`，都没有就走 `PATH` |
+| `binary` | 空 | 内核二进制路径；空 = 依次找 `package/` 旁边的 `target/release`、`target/debug`、`package/bin`、`~/.dsh/state/dsh-adg-compact/bin`（设置页下载的核心放这里），都没有就走 `PATH` |
 | `archive` | 空 | 归档目录；空 = `~/.dsh/state/dsh-adg-compact/archive` |
+
+## 设置页的更新与内核
+
+设置 → 上下文折叠 的表单顶部有一张「更新与内核」卡，三件事都在这张卡上完成：
+
+- **看状态**：插件版本、当前平台，以及内核二进制在不在（悬停能看到路径）。
+- **检查更新**：问 GitHub Releases 上最新版本是多少。已经最新就显示「已是最新版本」；有新版就把按钮变成「更新到 vX」。点下去会下载这一版的插件包（`npm pack` 出的 `.tgz`），核对 `SHA256SUMS.txt` 后替换**安装副本**里的发布文件，再提示你重启 DSH。它不改 profile 的依赖，也不调用插件管理器；开发链接（`link:`）或旁边有 `.git` 的源码树一律拒绝，提示你用 `git` 更新，绝不覆盖你的工作树。
+- **下载核心**：当候选路径里都找不到内核时显示。点一下按当前插件版本和目标平台，从同一个 Release 下载 `adgc-<版本>-<平台>.zip`，核对 sha256 后放到 `~/.dsh/state/dsh-adg-compact/bin/`，重启 DSH 生效。这个位置排在 `package/bin` 之后、`PATH` 之前，不会写进安装包自己的目录。
+
+网络顺序是**先直连、再镜像**：直连失败才试 `https://gh-proxy.com/` 与 `https://gh-proxy.net/`（这两个实测能同时转发 API 与资产）。环境里设置了 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`，或 Windows 注册表开了系统代理，下载会自动走代理；想换镜像清单，设 `ADGC_GITHUB_MIRRORS`（逗号分隔）即可。镜像只是兜底：任何资产都必须先过 sha256，校验不过就丢弃，不会把来路不明的字节放进安装目录。
+
+发布侧对应的一件事：从 0.2.0 起每个 Release 除了四平台内核 zip，还必须带 `dsh-adg-compact-<版本>.tgz`，否则「更新」按钮没有可安装的东西。CI 的 publish 阶段已经会 `npm pack` 并把 tgz 一起挂上去。
 
 ## 一个真实的坑：装在工作区里的内核是"受限身份"
 

@@ -1,0 +1,115 @@
+/**
+ * The Remote face of the update card.
+ *
+ * A settings page in the browser cannot write ~/.dsh or spawn pnpm, so the work
+ * runs here, in the Host process. The Gateway discovers a plain service through
+ * the same binding a decorated service would publish (see
+ * docs/design.md, "The update card"), which is why this file carries no Cordis
+ * import: a plugin installed by path must not depend on the Host's module graph.
+ */
+
+import { join } from 'node:path'
+
+import { checkUpdate, downloadCore, installUpdate, localStatus } from './update.mjs'
+
+export const UPDATE_SERVICE_KEY = 'adgcUpdate'
+
+const METHODS = ['status', 'checkUpdate', 'downloadCore', 'installUpdate']
+
+/** A failed action is an answer, not an exception: the card renders the sentence. */
+function failure(error) {
+  return { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) }
+}
+
+class UpdateService {
+  constructor(ctx, options) {
+    this.ctx = ctx
+    this.options = options
+    this.typertRemote = Object.freeze({ service: this, serviceKey: UPDATE_SERVICE_KEY, namespace: UPDATE_SERVICE_KEY })
+  }
+
+  status() {
+    try {
+      return Object.assign(localStatus({ packageDir: this.options.packageDir, binDir: this.options.binDir }), {
+        binary: this.options.binary(),
+      })
+    } catch (error) {
+      return failure(error)
+    }
+  }
+
+  async checkUpdate() {
+    try {
+      return await checkUpdate({ packageDir: this.options.packageDir })
+    } catch (error) {
+      return failure(error)
+    }
+  }
+
+  async downloadCore() {
+    try {
+      const result = await downloadCore({
+        packageDir: this.options.packageDir,
+        binDir: this.options.binDir,
+        log: this.options.log,
+      })
+      return result
+    } catch (error) {
+      return failure(error)
+    }
+  }
+
+  async installUpdate() {
+    try {
+      const source = await this.source()
+      return await installUpdate({
+        packageDir: this.options.packageDir,
+        stateDir: this.options.stateDir,
+        source,
+        log: this.options.log,
+      })
+    } catch (error) {
+      return failure(error)
+    }
+  }
+
+  /** How this copy was installed, when the Host's plugin manager can say. */
+  async source() {
+    const manager = typeof this.ctx.get === 'function' ? this.ctx.get('pluginManager', false) : undefined
+    if (manager === undefined || manager === null || typeof manager.listBundles !== 'function') return undefined
+    try {
+      const bundles = await manager.listBundles()
+      const bundle = Array.isArray(bundles) ? bundles.find((item) => item && item.name === 'dsh-adg-compact') : undefined
+      return bundle && typeof bundle.source === 'string' ? bundle.source : undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
+// The Gateway reads this descriptor off the prototype's own property. Writing it
+// by hand keeps the service usable from a plain-JavaScript plugin, without the
+// decorator compiler the Host packages are built with.
+Object.defineProperty(UpdateService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
+  configurable: true,
+  value: Object.freeze({
+    version: 1,
+    methods: Object.freeze(METHODS.map((method) => Object.freeze({ method, invocation: Object.freeze({ kind: 'direct' }) }))),
+  }),
+})
+
+/**
+ * Register the service on this plugin's context.
+ *
+ * @returns a disposer; the service leaves with the plugin fiber.
+ */
+export function registerUpdateService(ctx, options) {
+  if (typeof ctx.provide !== 'function') return () => {}
+  const service = new UpdateService(ctx, Object.assign({ stateDir: join(options.binDir, '..') }, options))
+  try {
+    return ctx.provide(UPDATE_SERVICE_KEY, service)
+  } catch (error) {
+    options.log('update service not registered: ' + (error instanceof Error ? error.message : String(error)))
+    return () => {}
+  }
+}

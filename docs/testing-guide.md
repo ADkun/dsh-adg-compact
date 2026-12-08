@@ -13,7 +13,7 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 100 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 111 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 56 通过（2 + 48 + 6） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
@@ -141,6 +141,19 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
 | T-C08 | 总开关 | 关掉之后不碰任何东西 | — | `plugin.test`「a disabled plugin touches nothing」 |
 
+### 更新与内核下载
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-D01 | 版本 | 版本按数字比较，正式版高于预发布；四个发布目标都有三元组 | — | `update.test`「versions compare numerically and a release beats its prerelease」/「every release target this project builds has a mapping」 |
+| T-D02 | 压缩包 | 能从发布 zip 里读出内核，能从插件 tgz 里读出包内容 | — | `update.test`「a kernel is read out of the release zip」/「a plugin tarball is read back, package prefix and all」 |
+| T-D03 | 自更新 | 只替换旧版本发布过的文件，保留下载的内核等未发布文件 | I25 | `update.test`「installing over an old package replaces shipped files and keeps what it never shipped」 |
+| T-D04 | 自更新 | 开发链接与开发克隆被拒绝，绝不覆盖工作树 | I25 / R16 | `update.test`「a linked working copy is never overwritten by the update button」 |
+| T-D05 | 下载 | sha256 对得上才用；对不上就丢弃并报错 | I24 / R15 | `update.test`「a download is used only after its checksum agrees」 |
+| T-D06 | 状态 | 卡片能读到插件版本、平台与内核是否存在 | I27 | `update.test`「the card can say which version and platform it is looking at」 |
+| T-D07 | 服务 | 宿主服务发布四个零参方法，typertRemote 与服务描述符齐全 | I26 | `update.test`「the Host service publishes the four methods the card mounts」；`client.test` 的 UPDATE_CONTRIBUTION 契约用例 |
+| T-D08 | 服务 | 宿主没有 `ctx.provide` 时安静退场，不阻断插件 | I26 / R17 | `update.test`「the update service stays quiet where the host publishes none」 |
+
 ## FoldRun 迁移矩阵
 
 每条迁移都要有一个用例守着；没有用例的迁移等于没定义。
@@ -169,11 +182,12 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
 | 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04 |
+| 更新服务的四个方法与返回形状 | 设置页更新卡（`client.js` 的 `UPDATE_CONTRIBUTION`） | T-D07、`client.test` |
 | 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
 
 ## 人工 review 项
 
-机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R14 是两件事，别混。
+机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R17 是两件事，别混。
 
 | ID | 判据 | 判定人 |
 | --- | --- | --- |
@@ -184,6 +198,8 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | M-5 | 提醒文案通读一遍：只说"折"，不说"收工"；升级档才提 `unfold` / `recall` | 文案改动者 |
 | M-6 | 设置页每个 `?` 气泡的话与实际行为一致（尤其"只用于唤醒时那次折叠"这类范围限定） | 文案改动者 |
 | M-7 | 收尾标记写失败时，日志里有"folded, but the closing compaction/end could not be written"，且该会话仍能被平台读取器加载 | 发版人 |
+| M-8 | 设置页更新卡：能读到版本与内核状态；缺内核时点「下载核心」，重启后能折一次 | 发版人 |
+| M-9 | 非 link 安装上点「更新」，重启后版本号前进、配置与归档都还在；开发链接显示的是 git 更新提示 | 发版人 |
 
 ## 变更时要求
 
@@ -196,3 +212,4 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |
 | 发版流程 / CI / 版本字段 | docs/releasing.md 的版本表、产物表与排障表跟着改；`node scripts/check-version.mjs` 必须仍 exit 0 |
+| 更新 / 下载逻辑 | `update.test` 的校验、拒绝与替换用例；CI publish 的 tgz 资产；真机 M-8 / M-9 |

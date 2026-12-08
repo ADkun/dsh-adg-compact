@@ -26,8 +26,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
 import { detectLanguage, describeReason, idleMinutes, newCompactionId, planNodes, planPayload, readSurface, recentText, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
-import { binaryCandidates } from './lib/binary.mjs'
+import { binaryCandidates, binaryName } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
+import { registerUpdateService } from './lib/update-service.mjs'
 
 export const name = 'dsh-adg-compact'
 export const inject = ['tools']
@@ -330,9 +331,11 @@ export function apply(ctx, config) {
     .filter((key) => !(key in DEFAULTS))
   if (stale.length > 0) log('ignoring unknown config keys: ' + stale.join(', '))
 
+  const binDir = join(dshHome(), 'state', NS, 'bin')
+
   /** The binary can change under us (a download, a rebuild), so resolve per use. */
   function resolveBinary() {
-    const candidates = binaryCandidates(cfg.binary, packageDir)
+    const candidates = binaryCandidates(cfg.binary, packageDir, binDir)
     for (const candidate of candidates) {
       if (candidate.source === 'path') return candidate.path
       try {
@@ -346,13 +349,27 @@ export function apply(ctx, config) {
 
   // Run the kernel from a staged copy: a binary inside the session workspace is
   // launched with the workspace's sandbox token and cannot write the archive.
-  const binDir = join(dshHome(), 'state', NS, 'bin')
   const kernel = new Kernel({
     binary: () => stageBinary(resolveBinary(), { binDir, log }),
     archive: archiveDir,
     log,
   })
   ctx.effect(() => () => kernel.dispose(), NS + ': stop the kernel')
+
+  // The settings page's update card talks to this service; it is independent of
+  // the kernel, so a install with no binary can still download one.
+  const binaryInfo = () => {
+    for (const candidate of binaryCandidates(cfg.binary, packageDir, binDir)) {
+      if (candidate.source === 'path') continue
+      try {
+        if (existsSync(candidate.path)) return { present: true, path: candidate.path, source: candidate.source }
+      } catch {
+        // unreadable candidate, keep looking
+      }
+    }
+    return { present: false, path: join(binDir, binaryName()) }
+  }
+  ctx.effect(() => registerUpdateService(ctx, { packageDir, binDir, log, binary: binaryInfo }), NS + ': update service')
 
   const meter = () => ctx.get('tokenMeter')
   const llm = () => ctx.get('llm')

@@ -16,6 +16,7 @@ last_reviewed: 2026-12-09
 - 用一次模型请求写笔记，把原文写进本地归档：块号内容寻址，`unfold` 原样读回，`recall` 全文检索。
 - 三个自动动作：增长提醒、临界强制折叠、会话静默后醒来时的冷折叠。
 - 在 `tools/post-execute` 里削过大的工具结果，只改模型看到的文字。
+- 在设置页提供更新卡：检查插件版本、下载与当前版本匹配的内核、从 Releases 自更新插件；更新只替换安装副本的发布文件。
 - 一个只读视图 `budget`：占了多少、归档多少、这次能折多少。
 
 不负责：
@@ -23,6 +24,8 @@ last_reviewed: 2026-12-09
 - 不做请求级成本账（billion-context 的 `acp_cache` 属范围外，见 [roadmap](roadmap.md)）。
 - 不做消息号寻址（`mNNNNN`），见 roadmap。
 - 不改工具结果的规范值：`tools/post-execute` 只换 `content`，`value` 原样交给程序化调用方。
+- 不接管插件生命周期：自更新只替换安装副本的文件，不改 profile 依赖、不调用 pluginManager；何时重启 DSH 由人决定。
+- 不信任远端字节：核心 zip 与插件 tgz 都必须先过 Release 的 `SHA256SUMS.txt`，校验不过就不落盘。
 - 不判断任务是否做完。提醒只说"在哪里折"，从不说"该收工了"。
 - 不在折叠链路上做语义检索：`recall` 是字节级全文匹配，不调用模型。
 
@@ -138,11 +141,23 @@ stateDiagram-v2
   - I22 副本与源字节同哈希；源变了就换新副本。
   - I23 先写 `.part-<pid>` 再 rename，最多留 3 份旧副本。
 
+### UpdateService（句柄型）
+
+设置页那张更新卡背后的服务，宿主通过 Remote 通道调用；它只做版本检查、资产下载与安装副本替换，不碰会话。
+
+- 属性：`typertRemote` 的 `serviceKey` 与 `namespace` 都是 `adgcUpdate`；四个零参方法 `status` / `checkUpdate` / `downloadCore` / `installUpdate`。
+- 不变量：
+  - I24 任何下载的资产先按 `SHA256SUMS.txt` 校验，sha256 不符即失败、不落盘。
+  - I25 自更新只替换安装副本里发布过的文件：`bundle.source` 是 `link:` 或 `packageDir` 旁有 `.git` 时拒绝，开发树永不被覆盖。
+  - I26 服务是可选挂载：宿主没有 `ctx.provide` 时不注册，插件其余功能照常。
+  - I27 下载的核心只写进 `binDir`（`~/.dsh/state/dsh-adg-compact/bin`），在候选顺序里排在 `package/bin` 之后、`PATH` 之前。
+
 ## 对外接口
 
 - 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）。
 - 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `search` / `prompt.fold` / `stats`；失败统一 `{ok:false, code, message}`。
 - 配置 15 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。
+- 设置页更新卡的契约以 `package/lib/update-service.mjs` 为准：四个零参方法，失败一律收成 `{ok:false, reason, message}`；资产与版本规则以 `package/lib/update.mjs` 为准（仓库、镜像、目标三元组、校验和）。
 - 平台契约不复写，只指向：折叠四事件、`surfaceOp`、`sourceEventSeqs` 归 `@deepseek-ai/dsh-session@0.2.2-rc.5`；日志关系归 `assertReleasedV4Relationships`；工具结果改写归 `assertToolResultRewrite`。
 
 ## 非功能红线
@@ -163,6 +178,9 @@ stateDiagram-v2
 | R12 | 块不可删、id 不可复用 | [评] | 历史笔记里写着块号，删了就等于把 `unfold` 的把手打折 |
 | R13 | 内核严格串行，超时即杀进程 | [机检] kernel 的"停止应答的内核被杀掉"与"两个调用排队"用例 | 楔住的子进程会让之后的每一步都等 120 s |
 | R14 | 折叠失败不许阻断这一步 | [机检] plugin 的"强制折叠失败不拦步"用例 | 把满窗口变成停摆的会话是最坏结局 |
+| R15 | 更新资产必须先过 sha256 | [机检] update 的"a download is used only after its checksum agrees" | 直连与镜像都在链路上，未校验的字节不能进安装目录 |
+| R16 | 自更新绝不覆盖开发树 | [机检] update 的"a linked working copy is never overwritten by the update button" | 开发链接与含 `.git` 的克隆被拒绝，按钮只改安装副本 |
+| R17 | 更新服务缺席不影响插件 | [机检] update 的"the update service stays quiet where the host publishes none" | Remote 只是可选挂载，不能成为插件启动的前置条件 |
 
 ## For Agents
 
@@ -171,6 +189,7 @@ stateDiagram-v2
 - 二进制被占用时只按 PID 杀 `adgc.exe`；不要杀 `node.exe`（那是宿主）。
 - 事件顺序是硬契约，不是风格问题：动它之前读 FoldRun 的 I13–I17 与平台的 surface 校验。
 - 文案属于行为：提醒措辞会改变模型是否继续干活，改完要在真机上跑一次对照，不能只看单测。
+- 改更新/下载逻辑：资产只走 `downloadVerified`（sha256 必须核过），自更新只替换安装副本；`link:` 与含 `.git` 的开发树拒绝不可放宽。
 - 停下并升级人的场合：平台的校验与本文的不变量冲突、需要在会话里改 `system` 头或工具规范值、或者要引入新的日志事件类型。
 
 ## 测试与验证

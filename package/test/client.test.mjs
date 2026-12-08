@@ -145,3 +145,17 @@ test('it lands in all four places the UI can show it', () => {
   assert.equal(section.meta.id, client.NS)
   assert.equal(typeof section.component, 'function')
 })
+
+test('the update namespace is mounted with the four zero-argument calls the service answers', () => {
+  const client = loadClient()
+  const contribution = client.UPDATE_CONTRIBUTION
+  assert.equal(contribution.package, client.NS)
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate')
+  for (const descriptor of contribution.descriptors) {
+    assert.equal(descriptor.namespace, 'adgcUpdate')
+    assert.equal(descriptor.invocation.kind, 'direct')
+    assert.equal([...descriptor.parameters].length, 0)
+    // The client gateway refuses a descriptor whose codecs are not strict-marked.
+    assert.equal(descriptor.result.mode, 'strict')
+  }
+})

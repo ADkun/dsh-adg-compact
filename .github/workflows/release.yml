@@ -3,7 +3,7 @@
 #
 #   1. verify   one Linux runner: versions agree, kernel and plugin tests pass
 #   2. build    one native runner per target: build, selftest, upload the binary
-#   3. publish  one Linux runner: zip each binary, checksum, create the Release
+#   3. publish  one Linux runner: zip each binary, pack the plugin, checksum, release
 #
 # Why the zipping happens in one job: zip flags differ between Windows and Unix,
 # and one code path is easier to keep right than four.
@@ -105,6 +105,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pack the plugin tarball the update button installs
+        run: |
+          set -euo pipefail
+          npm ci --prefix package --no-audit --no-fund
+          mkdir -p dist
+          npm pack ./package --pack-destination dist
       - name: Zip one file per platform and checksum them
         run: |
           set -euo pipefail
@@ -121,7 +131,7 @@ jobs:
             (cd dist && zip -qr "adgc-${version}-${target}.zip" "$(basename "$stage")")
             rm -rf "$stage"
           done
-          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          (cd dist && sha256sum *.zip *.tgz > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
       - name: Publish the Release for this tag
         env:
@@ -134,7 +144,7 @@ jobs:
           case "$tag" in *-*) args+=(--prerelease) ;; esac
           # Re-running a half-finished publish must not die on an existing Release.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release upload "$tag" dist/*.zip dist/*.tgz dist/SHA256SUMS.txt --clobber
           else
-            gh release create "$tag" dist/*.zip dist/SHA256SUMS.txt "${args[@]}"
+            gh release create "$tag" dist/*.zip dist/*.tgz dist/SHA256SUMS.txt "${args[@]}"
           fi

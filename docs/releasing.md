@@ -7,7 +7,7 @@ last_reviewed: 2026-12-09
 
 # 发布与维护
 
-一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上。人只做三件事：改版本号、打 Tag、验收产出的四份 zip。
+一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上。人只做三件事：改版本号、打 Tag、验收产出的四份内核 zip 与一份插件 tgz。
 
 适用范围：发版、坏版本处置、依赖与平台维护。日常改动怎么验，见 [testing-guide](testing-guide.md)；插件是什么、怎么装，见 [README](../README.md)。
 
@@ -29,7 +29,7 @@ last_reviewed: 2026-12-09
 3. **打 Tag 并推**：
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
-5. **验收 Release**：四份 zip 与 `SHA256SUMS.txt` 齐全；任取一份解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
+5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz` 与 `SHA256SUMS.txt` 齐全；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
 6. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `package/bin/`），起一个 headless 会话折一次。
 
 ## CI 的三个阶段
@@ -38,7 +38,7 @@ last_reviewed: 2026-12-09
 | --- | --- | --- | --- |
 | verify | ubuntu-latest | 版本三方一致；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix package`；`node --test "package/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台原生机器 | `cargo build --release --locked --target …`，然后在本机跑 `selftest` | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip 与 `SHA256SUMS.txt`，`gh release create` | 资产命名或权限问题（`contents: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；`npm pack ./package` 产出插件 tgz；全部算进 `SHA256SUMS.txt`，`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
 
 插件用例只在 verify 跑一次（Linux）；四个平台各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。
 
@@ -56,6 +56,7 @@ last_reviewed: 2026-12-09
 | Linux x64 | `adgc-<version>-x86_64-unknown-linux-gnu.zip` | `adgc` |
 | macOS Intel | `adgc-<version>-x86_64-apple-darwin.zip` | `adgc` |
 | macOS Apple Silicon | `adgc-<version>-aarch64-apple-darwin.zip` | `adgc` |
+| 任意平台（插件本体） | `dsh-adg-compact-<version>.tgz` | 设置页「更新」按钮安装的 npm pack 包 |
 
 另有 `SHA256SUMS.txt`：下载后先校验再解压——Linux 用 `sha256sum -c SHA256SUMS.txt`，macOS 自带的是 `shasum -a 256 -c SHA256SUMS.txt`。
 
@@ -65,12 +66,13 @@ last_reviewed: 2026-12-09
 - 只有目标机没有本地 `target/` 时，放进 `package/bin/` 才会被选中（它排在 `target/debug` 之后、`PATH` 之前）。
 - macOS / Linux 解压后记得 `chmod +x`（CI 打包时已带上可执行位，个别解压工具会丢）。
 - 无论放哪，插件都会先把它 stage 到 `~/.dsh/state/dsh-adg-compact/bin` 再运行：工作区里的可执行文件会以受限身份被拉起，写 `~/.dsh` 一律"拒绝访问"（设计里的 I21）。
+- **设置页的两个按钮**：缺内核时「下载核心」会把匹配当前版本的 zip 校验后放进上述 `bin/`；「更新」会下载插件 tgz、替换安装副本，然后要求重启。开发者本地的 `link:` 安装与含 `.git` 的源码树会被拒绝，属预期行为。
 
 ## 版本号语义
 
 - 0.x 期间：有行为变化或破坏性改动 → 进 minor（`0.2.0`）；只修缺陷 → patch（`0.2.1`）。
 - 预发布：`v0.2.0-rc.1` 这种带横线的 Tag，CI 会自动标 Pre-release，不占「Latest」。`[workspace.package].version` 也要写成同一个 `0.2.0-rc.1`（含 `-rc.N`）再 `--sync`：Tag 与 Cargo 版本逐字比对，差一个后缀就是 MISMATCH。
-- 1.0 的判据写在 [roadmap](roadmap.md)：四个平台连续两次发布无需改动本工作流、M-4 在 Linux 与 macOS 各有留档、工具 schema / 配置 15 键 / 归档块格式稳定。
+- 1.0 的判据写在 [roadmap](roadmap.md)：四个平台连续两次发布无需改动本工作流、M-4 在 Linux 与 macOS 各有留档、工具 schema / 配置 15 键 / 归档块格式 / `adgcUpdate` 四方法契约稳定。
 
 ## 坏版本与回滚
 
@@ -89,10 +91,12 @@ last_reviewed: 2026-12-09
 | 加平台 | `release` 工作流的 matrix 加一行；[testing-guide](testing-guide.md) 的 M-4 补该平台留档 | 该平台资产出现在 Release |
 | 动归档格式 | 先读设计里的 Block 不变量：块 id 不可复用、只增不减；改变旧归档可读性属破坏性改动 | 旧归档仍能 `unfold` / `recall` |
 | 改文档 | 同步 design / roadmap / testing-guide / 本文与 [AGENTS](../AGENTS.md) | `check-docs` 退出码 0 |
+| 改更新 / 下载逻辑 | 保证 Release 仍带 tgz；跑 `update.test` 与真机 M-8 / M-9 | 设置页三个动作都在真机上走通 |
 
 ## 首发之后仍欠什么
 
 - **v0.1.0 已发布**（2026-12-09）：四平台 zip 与 `SHA256SUMS.txt` 齐备，校验和全部对得上；Windows 资产解压后 `adgc selftest` 14/14 通过，Unix 资产保留 0755 可执行位。这次踩过的两个坑已写进 CI：Node 22 不认 `node --test <目录>`（改文件 glob）、表单用例缺 `@deepseek-ai/schemastery`（verify 先 `npm ci --prefix package`）。
+- **v0.2.0 起**：Release 必须同时带插件 tgz，设置页才能自更新；`publish` 已加 `npm pack`，验收时把 tgz 也列入清单。
 - M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
 
@@ -106,3 +110,5 @@ last_reviewed: 2026-12-09
 | publish 重跑报 Release 已存在 | 已有兜底：存在则 `gh release upload --clobber`；若仍失败看 gh 鉴权与 tag 名 |
 | verify 卡在 `npm ci --prefix package` | registry 可达性与鉴权；版本锁在 `package-lock.json`，不要手改 |
 | 本地 Windows 构建报 LNK1104 | 只影响本地：把 `TMP` / `TEMP` 指进 `_tmp/`，CI 不需要 |
+| 设置页更新报 checksum mismatch | 下载的资产与 `SHA256SUMS.txt` 不一致：看是否镜像返回了旧内容，重试或临时设 `ADGC_GITHUB_MIRRORS` 为空只走直连 |
+| 「更新」按钮说 dev-link | 当前是 `link:` 安装或源码树：这是拒绝覆盖开发树的预期行为，用 `git` 更新 |

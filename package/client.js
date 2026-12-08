@@ -6,6 +6,22 @@ window.__ModuleLoader__.load({
     const NS = "dsh-adg-compact";
     const inject = ["slots", "locale", "configForms", "remote", "remote.session"];
 
+    // The Host service is plain JavaScript, so its client projection is declared
+    // here instead of arriving in a generated package: four zero-argument calls,
+    // strict-marked as the client gateway requires, with no schema to drift.
+    const UPDATE_CONTRIBUTION = {
+      package: NS,
+      descriptors: ["status", "checkUpdate", "downloadCore", "installUpdate"].map((method) => ({
+        id: NS + "#" + method,
+        service: "adgcUpdate",
+        namespace: "adgcUpdate",
+        method,
+        invocation: { kind: "direct" },
+        parameters: [],
+        result: { mode: "strict", typeSymbol: NS + "#update-result" },
+      })),
+    };
+
     const zh = {
       nav: "上下文折叠",
       title: "上下文折叠",
@@ -62,6 +78,26 @@ window.__ModuleLoader__.load({
       numberRequiredOff: "这一项不能留空；不想启用就填 0。",
       numberRequiredMin: "这一项不能留空；最小 {min}。",
       invalidPercent: "请填 {min} 到 {max} 之间的百分比。",
+      updateTitle: "更新与内核",
+      updatePlugin: "插件版本",
+      updateCheck: "检查更新",
+      updateChecking: "正在检查…",
+      updateUpToDate: "已是最新版本",
+      updateAvailable: "发现新版本 v{version}",
+      updateNow: "更新到 v{version}",
+      updateInstalling: "正在下载并安装…",
+      updateDone: "已更新到 v{version}，请重启 DSH 生效。",
+      updateDevHint: "当前是本地开发链接，请在源码目录用 git 更新。",
+      updateFailed: "检查更新失败：{reason}",
+      coreTitle: "内核",
+      coreReady: "内核已就绪",
+      coreMissing: "未检测到内核二进制",
+      coreDownload: "下载核心",
+      coreDownloading: "正在下载核心…",
+      coreDone: "核心已下载（v{version}），重启 DSH 生效。",
+      coreFailed: "下载失败：{reason}",
+      coreUnsupported: "当前平台没有预编译内核。",
+      updateRetry: "重试",
     };
     const en = {
       nav: "Context folding",
@@ -119,6 +155,26 @@ window.__ModuleLoader__.load({
       numberRequiredOff: "This one cannot be empty; enter 0 to turn it off.",
       numberRequiredMin: "This one cannot be empty; the minimum is {min}.",
       invalidPercent: "Enter a percentage between {min} and {max}.",
+      updateTitle: "Updates and kernel",
+      updatePlugin: "Plugin version",
+      updateCheck: "Check for updates",
+      updateChecking: "Checking…",
+      updateUpToDate: "Up to date",
+      updateAvailable: "Version v{version} is available",
+      updateNow: "Update to v{version}",
+      updateInstalling: "Downloading and installing…",
+      updateDone: "Updated to v{version}; restart DSH to use it.",
+      updateDevHint: "This profile links a local working copy; update it with git in that directory.",
+      updateFailed: "Could not check for updates: {reason}",
+      coreTitle: "Kernel",
+      coreReady: "Kernel ready",
+      coreMissing: "No kernel binary found",
+      coreDownload: "Download kernel",
+      coreDownloading: "Downloading the kernel…",
+      coreDone: "Kernel downloaded (v{version}); restart DSH to use it.",
+      coreFailed: "Download failed: {reason}",
+      coreUnsupported: "There is no prebuilt kernel for this platform.",
+      updateRetry: "Retry",
     };
 
     // The seven names the Host understands, least to greatest. Shown verbatim:
@@ -201,6 +257,10 @@ window.__ModuleLoader__.load({
       primary: { color: "var(--dsw-alias-label-primary-foreground)", background: "var(--dsw-alias-state-business-primary)" },
       ghost: { color: "var(--dsw-alias-label-secondary)", background: "transparent", border: "1px solid var(--dsw-alias-border-l4)" },
       note: { fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
+      row: { display: "flex", alignItems: "center", gap: "10px" },
+      ver: { fontSize: "12px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-secondary)" },
+      grow: { flex: 1, minWidth: 0 },
+      warn: { fontSize: "11px", color: "var(--dsw-alias-state-warning-primary)" },
       err: { fontSize: "11px", color: "var(--dsw-alias-state-error-primary)" },
       ok: { fontSize: "11px", color: "var(--dsw-alias-state-success-primary)" },
     };
@@ -427,6 +487,7 @@ window.__ModuleLoader__.load({
         group.fields.map((field) => h(Field, { key: field.key, t, field, snap, catalog, value: current(field), disabled, onEdit: edit }))));
 
       return h("div", { style: s.root },
+        props.ctx ? h(UpdateCard, { t, ctx: props.ctx }) : null,
         h("div", { style: s.field },
           h(Field, { t, field: FIELDS[0], snap, catalog, value: current(FIELDS[0]), disabled, onEdit: edit })),
         groups,
@@ -436,6 +497,131 @@ window.__ModuleLoader__.load({
           saved ? h("span", { style: s.ok }, t("saved")) : null,
           error ? h("span", { style: s.err }, error) : null,
           snap.writable ? null : h("span", { style: s.note }, t("readOnly"))));
+    }
+
+
+    /**
+     * The update card. It owns two separate questions - is the plugin newer, and
+     * is there a kernel - because a fresh install answers them differently.
+     */
+    function UpdateCard(props) {
+      const t = props.t || ((key) => key);
+      const ctx = props.ctx;
+      // The namespace is mounted by this plugin's own apply, so it cannot be a
+      // declared injection (that would wait on itself). Watch for it instead.
+      const [remote, setRemote] = React.useState(() => (ctx && ctx.remote ? ctx.remote.adgcUpdate : undefined));
+      const [stat, setStat] = React.useState(null);
+      const [checked, setChecked] = React.useState(null);
+      const [busy, setBusy] = React.useState("");
+      const [note, setNote] = React.useState(null);
+
+      const refreshStatus = () => {
+        if (!remote) return;
+        remote.status().then((answer) => {
+          if (answer && answer.ok) setStat(answer.value);
+        }).catch(() => {});
+      };
+      React.useEffect(() => {
+        if (remote || !ctx || !ctx.remote) return undefined;
+        let tries = 0;
+        const timer = setInterval(() => {
+          tries += 1;
+          const candidate = ctx.remote.adgcUpdate;
+          if (candidate) { setRemote(candidate); clearInterval(timer); return; }
+          if (tries >= 50) clearInterval(timer);
+        }, 200);
+        return () => clearInterval(timer);
+      }, [remote]);
+      React.useEffect(() => { if (remote) refreshStatus(); }, [remote]);
+
+      if (!remote) return null;
+
+      const reason = (value) => (value && (value.message || value.reason)) || t("saveFailed");
+      const run = async (kind, call) => {
+        setBusy(kind);
+        setNote(null);
+        try {
+          const answer = await call();
+          if (!answer || !answer.ok) throw (answer && answer.error) || new Error("request failed");
+          return answer.value;
+        } catch (error) {
+          setNote({ kind: "err", text: (error && error.message) || String(error) });
+          return null;
+        } finally {
+          setBusy("");
+        }
+      };
+
+      const check = async () => {
+        const value = await run("check", () => remote.checkUpdate());
+        if (!value) return;
+        if (value.ok === false) { setNote({ kind: "err", text: t("updateFailed").replace("{reason}", reason(value)) }); return; }
+        setChecked(value);
+      };
+      const update = async () => {
+        const value = await run("install", () => remote.installUpdate());
+        if (!value) return;
+        if (value.ok === false) {
+          setNote({ kind: "warn", text: value.reason === "dev-link" ? t("updateDevHint") : t("updateFailed").replace("{reason}", reason(value)) });
+          return;
+        }
+        if (value.hasUpdate === false) { setChecked(Object.assign({}, checked, { hasUpdate: false })); return; }
+        setChecked(Object.assign({}, checked, { hasUpdate: false }));
+        setNote({ kind: "ok", text: t("updateDone").replace("{version}", value.to) });
+        refreshStatus();
+      };
+      const download = async () => {
+        const value = await run("core", () => remote.downloadCore());
+        if (!value) return;
+        if (value.ok === false) {
+          setNote({ kind: "err", text: value.reason === "unsupported-platform" ? t("coreUnsupported") : t("coreFailed").replace("{reason}", reason(value)) });
+          return;
+        }
+        setNote({ kind: "ok", text: t("coreDone").replace("{version}", value.version) });
+        refreshStatus();
+      };
+
+      const disabled = busy !== "";
+      let action;
+      if (busy === "check") {
+        action = h("button", { type: "button", disabled: true, style: Object.assign({}, s.btn, s.ghost, { opacity: 0.5 }) }, t("updateChecking"));
+      } else if (checked && checked.hasUpdate) {
+        action = h("button", { type: "button", disabled: disabled, style: Object.assign({}, s.btn, s.primary, disabled ? { opacity: 0.5, cursor: "default" } : {}), onClick: update },
+          busy === "install" ? t("updateInstalling") : t("updateNow").replace("{version}", checked.latest));
+      } else {
+        action = h("button", { type: "button", disabled: disabled, style: Object.assign({}, s.btn, s.ghost, disabled ? { opacity: 0.5 } : {}), onClick: check }, t("updateCheck"));
+      }
+
+      const pluginRow = h("div", { style: s.field },
+        h("div", { style: s.row },
+          h("span", { style: s.label }, t("updatePlugin")),
+          h("span", { style: s.ver }, stat && stat.version ? "v" + stat.version : "…"),
+          h("span", { style: s.grow }),
+          action),
+        checked && checked.hasUpdate ? h("div", { style: s.note }, t("updateAvailable").replace("{version}", checked.latest)) : null,
+        checked && !checked.hasUpdate ? h("div", { style: s.note }, t("updateUpToDate")) : null);
+
+      let coreControl;
+      if (stat && stat.binary && stat.binary.present) {
+        coreControl = h("span", { style: s.note, title: stat.binary.path }, t("coreReady"));
+      } else if (stat && !stat.target) {
+        coreControl = h("span", { style: s.warn }, t("coreUnsupported"));
+      } else {
+        coreControl = h("button", { type: "button", disabled: disabled, style: Object.assign({}, s.btn, s.primary, disabled ? { opacity: 0.5, cursor: "default" } : {}), onClick: download },
+          busy === "core" ? t("coreDownloading") : t("coreDownload"));
+      }
+      const coreRow = h("div", { style: s.field },
+        h("div", { style: s.row },
+          h("span", { style: s.label }, t("coreTitle")),
+          h("span", { style: s.grow }),
+          coreControl),
+        !(stat && stat.binary && stat.binary.present) && stat && stat.target ? h("div", { style: s.note }, t("coreMissing")) : null);
+
+      return h("div", { style: s.group },
+        h("div", { style: s.groupTitle }, t("updateTitle")),
+        pluginRow,
+        coreRow,
+        note ? h("div", { style: note.kind === "ok" ? s.ok : note.kind === "warn" ? s.warn : s.err }, note.text) : null);
     }
 
     function SettingsPage(props) {
@@ -457,6 +643,27 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       const t = ctx.locale.bind(NS);
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), "dsh-adg-compact: dictionaries");
+      // Mount the update namespace; a Host without the client gateway simply has
+      // no update card, and the rest of the settings page is unaffected.
+      ctx.effect(() => {
+        let disposed = false;
+        let dispose;
+        try {
+          if (ctx.remote && typeof ctx.remote.$mount === "function") {
+            ctx.remote.$mount(UPDATE_CONTRIBUTION).then((result) => {
+              if (typeof result !== "function") return;
+              if (disposed) result();
+              else dispose = result;
+            }).catch((error) => console.error("dsh-adg-compact: update remote mount failed", error));
+          }
+        } catch (error) {
+          console.error("dsh-adg-compact: update remote mount failed", error);
+        }
+        return () => {
+          disposed = true;
+          if (typeof dispose === "function") dispose();
+        };
+      }, "dsh-adg-compact: mount update remote");
       const cfg = ctx.configForms.get(NS);
       // The plugin row in 内置插件: its title opens this form as a page.
       ctx.effect(
@@ -476,6 +683,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS };
+    return { NS, apply, inject, FIELDS, UPDATE_CONTRIBUTION };
   },
 });
