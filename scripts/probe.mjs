@@ -178,10 +178,11 @@ check("the second page starts after the cursor", () => {
 const fold = await conn.request({ id: 10, method: "prompt.fold", language: "Chinese", target_tokens: 400, focus: "keep the port" });
 check("prompt.fold returns a filled instruction and no payload", () => {
   assert(fold.header.ok === true, "not ok");
-  assert(fold.header.instruction.includes("Chinese"), "language missing");
-  assert(fold.header.instruction.includes("Aim for 400 tokens"), "budget missing");
-  assert(fold.header.instruction.includes("keep the port"), "focus missing");
-  assert(!fold.header.instruction.includes("{language}"), "placeholder survived");
+  const foldText = fold.header.rules + "\n\n" + fold.header.directive;
+  assert(foldText.includes("Chinese"), "language missing");
+  assert(foldText.includes("Aim for 400 tokens"), "budget missing");
+  assert(foldText.includes("keep the port"), "focus missing");
+  assert(!foldText.includes("{language}"), "placeholder survived");
   assert(fold.payload.length === 0, "unexpected payload");
 });
 
