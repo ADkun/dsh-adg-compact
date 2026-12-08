@@ -126,6 +126,13 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   assert.doesNotMatch(en.numberRequiredMin, /turn it off/i)
   assert.match(zh.forceFoldAtHint, /100/)
   assert.match(en.forceFoldAtHint, /100/)
+  // The reminder's tone is the same promise in both languages: firmer, but never
+  // "wrap up". The English side drifted here too (it still said "harder reminder").
+  assert.match(zh.noticeStepHint, /不会让你收工/)
+  assert.match(en.noticeStepHint, /asks you to stop working/)
+  for (const hint of [zh.noticeStepHint, en.noticeStepHint]) {
+    assert.doesNotMatch(hint, /更硬|更严厉|harder|sterner/i)
+  }
 })
 
 test('it lands in all four places the UI can show it', () => {

@@ -244,7 +244,7 @@ test('the reminder threshold scales with the window and stops at the ceiling', a
   assert.equal((await settle(other.handlers, { session })).messages.length, 1)
 })
 
-test('an unheeded notice repeats every step, harder each time', async (t) => {
+test('an unheeded notice repeats every step, plainer each time', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
   const { handlers } = mount(t, { noteLanguage: 'zh' }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }

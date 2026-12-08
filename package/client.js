@@ -84,7 +84,7 @@ window.__ModuleLoader__.load({
       growthCeiling: "Reminder ceiling (tokens)",
       growthCeilingHint: "The share above never exceeds this many tokens.",
       noticeStep: "Re-remind step while unfolded (tokens)",
-      noticeStepHint: "Each further step of growth earns another, harder reminder. 0 = one third of the threshold; anything larger is clamped to it.",
+      noticeStepHint: "Each further step of growth earns another, clearer reminder - none of them asks you to stop working. 0 = one third of the threshold; anything larger is clamped to it.",
       forceFoldAt: "Forced fold threshold (% of window)",
       forceFoldAtHint: "At this share the plugin stops asking and folds once itself (archive first, still reversible with unfold). Default 80%; 100 turns forced folding off, since usage never reaches the whole window.",
       coldCompactAfterMinutes: "Cache lifetime (minutes)",

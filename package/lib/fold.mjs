@@ -494,22 +494,27 @@ export function describeReason(reason, need, window, { advice = false } = {}) {
  * the note is not a loss, unfold and recall bring the text back.
  */
 export function renderGrowthNotice({ grown, total, window, threshold, notices, language }) {
-  const share = window > 0 ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')' : ''
+  const zh = language === 'zh'
+  // The share reads as one sentence in each language, not as a number with an
+  // English label stuck on it.
+  const share = window > 0
+    ? (zh ? '（占 ' + fmt(window) + ' 的 ' + Math.round((total / window) * 100) + '%）' : ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')')
+    : ''
   const over = Math.max(0, grown - threshold)
-  if (language === 'zh') {
+  if (zh) {
     if (notices <= 1) {
       return '上下文自上次折叠后增长了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share + '，提醒阈值 ' + fmt(threshold) + '。' +
-        '折叠是一个检查点，不是收工：把手头这一段做完——在调用 fold 之前不要开新的线——然后调用 fold，再接着往下做。'
+        '折叠是一个检查点，不是收工：把手头这一段做完——在调用 fold 之前不要开始新的活——然后立刻调用 fold，再接着往下做。'
     }
     return '第 ' + notices + ' 次提醒：上下文自上次折叠后增长了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share +
       '，已超出阈值 ' + fmt(over) + '。' +
-      '折叠是一个检查点，不是收工。手头这一段已经做完，就现在调用 fold；还要几步才能收尾，就把这几步做完、立刻调用 fold——然后才开下一段，不要提前。' +
+      '折叠是一个检查点，不是收工。手头这一段已经做完，就现在调用 fold；还要几步才能收尾，就把这几步做完、立刻调用 fold——折完再开下一段，别提前开。' +
       '折掉的内容都能用 unfold 和 recall 取回来，折了不会丢掉后面还要用的东西。'
   }
   if (notices <= 1) {
     return 'The context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share +
       ', against a ' + fmt(threshold) + '-token reminder threshold. ' +
-      'Folding is a checkpoint, not the end of the task: finish the stage you are on - start nothing new until you have called fold - then call fold and carry on with your work.'
+      'Folding is a checkpoint, not the end of the task: finish the stage you are on - start nothing new until you have called fold - then call fold immediately and carry on with your work.'
   }
   return 'Reminder ' + notices + ': the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share +
     ', over the threshold by ' + fmt(over) + '. ' +

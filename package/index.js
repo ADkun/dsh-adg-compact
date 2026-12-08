@@ -1368,7 +1368,7 @@ function noticeArming(cfg, window) {
  * What to say, or nothing.
  *
  * Growth is measured from the last fold, and it keeps growing: once it passes the
- * threshold every further `step` tokens earns another notice, harder than the one
+ * threshold every further `step` tokens earns another notice, plainer than the one
  * before. Silence comes back only when a fold resets the baseline - the notice is
  * deliberately not satisfied by being read.
  */

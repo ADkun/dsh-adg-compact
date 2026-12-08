@@ -152,22 +152,46 @@ test('the growth notice carries real numbers', () => {
 test('a reminder is a checkpoint, never an ending', () => {
   // "Do not start anything new" without an end date is read as "the task is over",
   // and a reminder that gets obeyed as an ending closes turns that should have gone
-  // on. Every voice has to leave the work open, and say so out loud.
-  const banned = /open nothing new|do not start anything new|do not wait for the next reminder|不要开始新的活|不要开新的线，也不要等下一次提醒/
+  // on. Every voice has to leave the work open, say so out loud, and keep the one
+  // constraint that stops a model from opening new work before it folds.
+  const banned = /open nothing new|do not start anything new|do not wait for the next reminder|不要开始新的活，也不要|不要开新的线，也不要等下一次提醒/
   for (const language of ['zh', 'en']) {
+    const zh = language === 'zh'
     for (const notices of [1, 2, 5]) {
       const where = language + ' reminded ' + notices + ' time(s)'
       const text = renderGrowthNotice({ grown: 45000, total: 80000, window: 300000, threshold: 45000, notices, language })
       assert.doesNotMatch(text, banned, where)
-      assert.match(text, language === 'zh' ? /检查点，不是收工/ : /checkpoint, not the end of the task/, where)
-      const keepGoing = notices > 1
-        ? (language === 'zh' ? /然后才开下一段/ : /then start the next stage/)
-        : (language === 'zh' ? /再接着往下做/ : /carry on with your work/)
-      assert.match(text, keepGoing, where)
+      assert.match(text, zh ? /检查点，不是收工/ : /checkpoint, not the end of the task/, where)
+
+      // Folding now, not eventually: the first ask is the cheapest one, so it is
+      // the last place to go soft.
+      const foldAt = text.indexOf(zh ? '立刻调用 fold' : 'call fold immediately')
+      assert.ok(foldAt > 0, where + ' says to fold immediately')
+
+      if (notices <= 1) {
+        // One ask, one stage: finish it, open nothing new until the fold, then
+        // carry on. The order matters - a fold that comes before the finishing
+        // step splits the stage it was supposed to close.
+        const finish = zh ? '把手头这一段做完' : 'finish the stage you are on'
+        const bound = zh ? '在调用 fold 之前不要开始新的活' : 'start nothing new until you have called fold'
+        const carryOn = zh ? '再接着往下做' : 'carry on with your work'
+        assert.ok(text.indexOf(finish) >= 0 && text.indexOf(finish) < foldAt, where + ' finishes before it folds')
+        assert.ok(text.indexOf(bound) > text.indexOf(finish) && text.indexOf(bound) < foldAt, where + ' bounds new work: ' + bound)
+        assert.ok(text.indexOf(carryOn) > foldAt, where + ' carries on after it folds')
+      } else {
+        // A repeat says the same thing with the count attached, and its bound is
+        // the same one moved to the other side of the fold.
+        const bound = zh ? '折完再开下一段，别提前开' : 'then start the next stage, not before'
+        assert.ok(text.indexOf(bound) > foldAt, where + ' continues after it folds')
+      }
+
+      // The reassurance earns its words on the second ask: by then the model has
+      // already decided that folding would cost it something. The first ask is a
+      // step short of that and stays short.
       if (notices > 1) {
-        // The reassurance earns its words on the second ask: by then the model has
-        // already decided that folding would cost it something.
-        assert.match(text, language === 'zh' ? /unfold 和 recall 取回来/ : /retrievable with unfold and recall/, where)
+        assert.match(text, zh ? /unfold 和 recall 取回来/ : /retrievable with unfold and recall/, where)
+      } else {
+        assert.doesNotMatch(text, /unfold|取回来|retrievable/, where)
       }
     }
   }
