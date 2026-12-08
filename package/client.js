@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
       growthCeiling: "提醒阈值上限（token）",
       growthCeilingHint: "比例算出来的数不会超过这个值。",
       noticeStep: "未折叠时的再提醒间隔（token）",
-      noticeStepHint: "一直不折，就每涨这么多再提醒一次，一次比一次硬。填 0 = 自动（阈值的 1/3）；填得再大也会被压到不超过阈值。",
+      noticeStepHint: "一直不折，就每涨这么多再提醒一次，一次比一次明确（但都不会让你收工）。填 0 = 自动（阈值的 1/3）；填得再大也会被压到不超过阈值。",
       forceFoldAt: "强制折叠阈值（占窗口 %）",
       forceFoldAtHint: "用量到了这个比例就不再问模型，插件自己折一次（先归档，仍可 unfold）。默认 80%；填 100 等于关掉强制折叠——窗口占用永远到不了 100%。",
       coldCompactAfterMinutes: "缓存过期时间（分钟）",

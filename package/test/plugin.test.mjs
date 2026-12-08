@@ -251,7 +251,7 @@ test('an unheeded notice repeats every step, harder each time', async (t) => {
   await settle(handlers, agent)
   readings.tokens = 46000 // 45k of growth: 15% of a 300k window
   const first = (await settle(handlers, agent)).messages[0].content[0].text
-  assert.match(first, /先判断手头这件事/)
+  assert.match(first, /检查点，不是收工/)
   assert.doesNotMatch(first, /第 \d+ 次提醒/)
 
   readings.tokens = 60999 // inside the 15k step
@@ -260,6 +260,7 @@ test('an unheeded notice repeats every step, harder each time', async (t) => {
   const second = (await settle(handlers, agent)).messages[0].content[0].text
   assert.match(second, /第 2 次提醒/)
   assert.match(second, /立刻调用 fold/)
+  assert.match(second, /取回来/)
 })
 
 test('a step wider than the threshold is clamped to it', async (t) => {

@@ -149,6 +149,30 @@ test('the growth notice carries real numbers', () => {
   assert.doesNotMatch(zh, /%/)
 })
 
+test('a reminder is a checkpoint, never an ending', () => {
+  // "Do not start anything new" without an end date is read as "the task is over",
+  // and a reminder that gets obeyed as an ending closes turns that should have gone
+  // on. Every voice has to leave the work open, and say so out loud.
+  const banned = /open nothing new|do not start anything new|do not wait for the next reminder|不要开始新的活|不要开新的线，也不要等下一次提醒/
+  for (const language of ['zh', 'en']) {
+    for (const notices of [1, 2, 5]) {
+      const where = language + ' reminded ' + notices + ' time(s)'
+      const text = renderGrowthNotice({ grown: 45000, total: 80000, window: 300000, threshold: 45000, notices, language })
+      assert.doesNotMatch(text, banned, where)
+      assert.match(text, language === 'zh' ? /检查点，不是收工/ : /checkpoint, not the end of the task/, where)
+      const keepGoing = notices > 1
+        ? (language === 'zh' ? /然后才开下一段/ : /then start the next stage/)
+        : (language === 'zh' ? /再接着往下做/ : /carry on with your work/)
+      assert.match(text, keepGoing, where)
+      if (notices > 1) {
+        // The reassurance earns its words on the second ask: by then the model has
+        // already decided that folding would cost it something.
+        assert.match(text, language === 'zh' ? /unfold 和 recall 取回来/ : /retrievable with unfold and recall/, where)
+      }
+    }
+  }
+})
+
 test('language follows the text, in the kernel\'s own words', () => {
   assert.equal(detectLanguage('这是一段中文对话，用来测试语言判断是否足够准确，字要够多才判得出来。'.repeat(4)), 'Chinese')
   assert.equal(detectLanguage('this is an English span with plenty of letters in it'.repeat(4)), 'English')

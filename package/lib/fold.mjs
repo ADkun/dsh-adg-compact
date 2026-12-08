@@ -486,10 +486,12 @@ export function describeReason(reason, need, window, { advice = false } = {}) {
 /**
  * The notice, in two voices.
  *
- * The first one states the facts and asks the only question that matters: is the
- * thing in your hands finished? The second one is the same message with the fact
- * that it has been asked before - growth kept coming and no fold followed - so it
- * stops describing the situation and starts ending it.
+ * Both ask the same narrow question - is the stage in your hands finished - which
+ * is the only checkpoint a model can answer honestly at a step boundary. Neither
+ * says "stop": a reminder that reads like an ending gets obeyed as one, and the
+ * fold is the cheap move here, not the exit. The second voice adds how often it
+ * has been said and the one reassurance that makes folding mid-task attractive -
+ * the note is not a loss, unfold and recall bring the text back.
  */
 export function renderGrowthNotice({ grown, total, window, threshold, notices, language }) {
   const share = window > 0 ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')' : ''
@@ -497,20 +499,22 @@ export function renderGrowthNotice({ grown, total, window, threshold, notices, l
   if (language === 'zh') {
     if (notices <= 1) {
       return '上下文自上次折叠后增长了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share + '，提醒阈值 ' + fmt(threshold) + '。' +
-        '先判断手头这件事：已经做完了，现在就调用 fold；还没做完，把它收尾之后立刻调用 fold——不要开始新的活。'
+        '折叠是一个检查点，不是收工：把手头这一段做完——在调用 fold 之前不要开新的线——然后调用 fold，再接着往下做。'
     }
-    return '第 ' + notices + ' 次提醒：自上次折叠以来又涨了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share +
+    return '第 ' + notices + ' 次提醒：上下文自上次折叠后增长了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share +
       '，已超出阈值 ' + fmt(over) + '。' +
-      '手头这件事做完就立刻调用 fold；还要几步才收尾，就先把这几步做完，然后立刻调用 fold——不要开新的线，也不要等下一次提醒。'
+      '折叠是一个检查点，不是收工。手头这一段已经做完，就现在调用 fold；还要几步才能收尾，就把这几步做完、立刻调用 fold——然后才开下一段，不要提前。' +
+      '折掉的内容都能用 unfold 和 recall 取回来，折了不会丢掉后面还要用的东西。'
   }
   if (notices <= 1) {
     return 'The context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share +
       ', against a ' + fmt(threshold) + '-token reminder threshold. ' +
-      'Decide first: is the work in your hands finished? If it is, call fold now; if it is not, finish it and call fold immediately after - do not start anything new.'
+      'Folding is a checkpoint, not the end of the task: finish the stage you are on - start nothing new until you have called fold - then call fold and carry on with your work.'
   }
-  return 'Reminder ' + notices + ': growth since the last fold has reached ' + fmt(grown) + ' tokens, now ' + fmt(total) + share +
+  return 'Reminder ' + notices + ': the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share +
     ', over the threshold by ' + fmt(over) + '. ' +
-    'If the work in your hands is finished, call fold now; if it needs a few more steps, finish those steps and then call fold immediately - open nothing new and do not wait for the next reminder.'
+    'Folding is a checkpoint, not the end of the task. If the stage you are on is finished, call fold now; if it needs a few more steps, take those steps and call fold immediately - then start the next stage, not before. ' +
+    'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
 function fmt(value) {
