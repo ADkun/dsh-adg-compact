@@ -96,6 +96,7 @@ last_reviewed: 2026-12-09
 ## 首发之后仍欠什么
 
 - **v0.1.0 已发布**（2026-12-09）：四平台 zip 与 `SHA256SUMS.txt` 齐备，校验和全部对得上；Windows 资产解压后 `adgc selftest` 14/14 通过，Unix 资产保留 0755 可执行位。这次踩过的两个坑已写进 CI：Node 22 不认 `node --test <目录>`（改文件 glob）、表单用例缺 `@deepseek-ai/schemastery`（verify 先 `npm ci --prefix package`）。
+- **v0.2.0 已发布**（2026-12-09）：四平台 zip、插件 `dsh-adg-compact-0.2.0.tgz` 与 `SHA256SUMS.txt` 齐全，校验和全对；Windows 资产 `selftest` 14/14，两个 macOS 产物经 Mach-O 头确认分别为 arm64 / x86_64，Linux 产物为 ELF。发布路径踩过两个坑：publish 先下载 artifacts 再 checkout 会被 `clean:true` 删掉，macOS arm runner 排队 15 分钟会被取消（改在 Intel runner 交叉编译并用 `lipo` 验架构）。
 - **v0.2.0 起**：Release 必须同时带插件 tgz，设置页才能自更新；`publish` 已加 `npm pack`，验收时把 tgz 也列入清单。
 - M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
