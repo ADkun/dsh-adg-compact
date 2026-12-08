@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -26,6 +26,25 @@ function fresh(t) {
 }
 
 const SPAN = '### user - turn 1\nhello there\n\n### assistant - turn 1\nworld\n'
+
+/** A stand-in kernel: answers after header.delay ms, and says how many frames were waiting. */
+const STUB = "// A stand-in kernel for the client's timeout and queueing rules: it answers each\n// frame after header.delay ms and reports how many frames were waiting when it\n// replied. A client that queues will never see more than one in flight.\nimport process from 'node:process'\n\nlet buffer = Buffer.alloc(0)\nlet inFlight = 0\n\nprocess.stdin.on('data', (chunk) => {\n  buffer = Buffer.concat([buffer, chunk])\n  for (;;) {\n    if (buffer.length < 6) return\n    const total = buffer.readUInt32BE(0)\n    if (buffer.length < 4 + total) return\n    const headerLen = buffer.readUInt16BE(4)\n    const header = JSON.parse(buffer.subarray(6, 6 + headerLen).toString('utf8'))\n    buffer = buffer.subarray(4 + total)\n    if (header.method === 'silent') continue\n    inFlight += 1\n    setTimeout(() => {\n      const body = Buffer.from(JSON.stringify({ id: header.id, ok: true, seen: header.tag ?? null, inFlight }), 'utf8')\n      const head = Buffer.alloc(6)\n      head.writeUInt32BE(2 + body.length, 0)\n      head.writeUInt16BE(body.length, 4)\n      process.stdout.write(Buffer.concat([head, body]))\n      inFlight -= 1\n    }, header.delay ?? 0)\n  }\n})\n"
+
+/** Run the stub instead of the real kernel; the test owns the argv. */
+function withStub(t, { timeoutMs }) {
+  const scratch = join(pkg, '_tmp')
+  mkdirSync(scratch, { recursive: true })
+  const dir = mkdtempSync(join(scratch, 'stub-'))
+  const stub = join(dir, 'stub.mjs')
+  writeFileSync(stub, STUB)
+  const kernel = new Kernel({ binary: process.execPath, args: [stub], archive: dir, timeoutMs })
+  t.after(async () => {
+    kernel.dispose()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  })
+  return kernel
+}
 
 test('hello names the protocol and where the archive lives', async (t) => {
   const { dir, kernel } = fresh(t)
@@ -223,6 +242,56 @@ test('an unknown method keeps its own code', async (t) => {
     assert.equal(error.code, 'unknown_method')
     return true
   })
+})
+
+test('the binary is looked up again for each spawn', async (t) => {
+  const scratch = join(pkg, '_tmp')
+  mkdirSync(scratch, { recursive: true })
+  const dir = mkdtempSync(join(scratch, 'kernel-'))
+  let looked = 0
+  // A staged copy can be replaced between calls, so the path must be asked for at
+  // each spawn instead of being remembered from the first one.
+  const kernel = new Kernel({ binary: () => { looked += 1; return binary }, archive: dir })
+  t.after(async () => {
+    kernel.dispose()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  })
+
+  await kernel.call('ping', {})
+  assert.equal(looked, 1)
+  kernel.child.kill()
+  await kernel.call('ping', {})
+  assert.equal(looked, 2)
+})
+
+test('a kernel that stops answering is killed, and the next call starts a new one', async (t) => {
+  // Room for the stand-in process to boot; it never answers anything anyway.
+  const kernel = withStub(t, { timeoutMs: 400 })
+  await assert.rejects(() => kernel.call('silent', {}), (error) => {
+    assert.ok(error instanceof KernelError)
+    assert.equal(error.code, 'TIMEOUT')
+    return true
+  })
+  // The wedge is gone, not merely reported: a fresh kernel answers the next call.
+  // Give that healthy call room for a process start on a slow machine - the 400 ms
+  // above only exists to make the silent call time out quickly.
+  kernel.timeoutMs = 5000
+  const again = await kernel.call('ping', { tag: 'after-timeout', delay: 0 })
+  assert.equal(again.body.seen, 'after-timeout')
+})
+
+test('two calls in flight are queued, not interleaved', async (t) => {
+  const kernel = withStub(t, { timeoutMs: 5000 })
+  const [first, second] = await Promise.all([
+    kernel.call('ping', { tag: 'first', delay: 80 }),
+    kernel.call('ping', { tag: 'second', delay: 10 }),
+  ])
+  assert.equal(first.body.seen, 'first')
+  assert.equal(second.body.seen, 'second')
+  // The stub counts frames waiting when it replies: a queued client never has two.
+  assert.equal(first.body.inFlight, 1)
+  assert.equal(second.body.inFlight, 1)
 })
 
 test('a dead kernel is replaced by the next call', async (t) => {

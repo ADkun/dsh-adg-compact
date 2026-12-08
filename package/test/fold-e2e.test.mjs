@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -133,6 +133,7 @@ function mount({ meter, llm, config }) {
   return {
     tools,
     handlers,
+    archive,
     close: async () => {
       for (const dispose of disposers.reverse()) dispose()
       // Windows holds the child's SQLite handle for a moment after the kill.
@@ -186,6 +187,9 @@ test('a fold prices its span, then replaces it', async (t) => {
     'user/message',
     'compaction/end',
   ])
+  // The system head is never rewritten: only a `system/message` may do that, and a
+  // fold writes none.
+  assert.equal(appends.some((event) => event.type === 'system/message'), false)
   const [start, summary, replacement, end] = appends
 
   assert.equal(start.data.compactionId, summary.data.compactionId)
@@ -291,6 +295,77 @@ test('nothing is written when the note would not be smaller', async (t) => {
   t.after(mount_.close)
 
   await assert.rejects(() => mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal }), /would not be smaller/)
+  assert.equal(appends.length, 0)
+  // The note has to carry its block id, so the span is archived before its size is
+  // judged: the refusal leaves one block behind, unreferenced and harmless.
+  assert.equal(blocksIn(mount_.archive), 1)
+})
+
+/** How many blocks the archive holds: the payload files are the archive. */
+function blocksIn(archive) {
+  const root = join(archive, 'payload')
+  if (!existsSync(root)) return 0
+  return readdirSync(root, { recursive: true }).filter((name) => String(name).endsWith('.zst')).length
+}
+
+test('a failed summary writes neither an event nor a block', async (t) => {
+  const { session, appends } = fakeSession()
+  const mount_ = mount({
+    meter: fakeMeter(),
+    llm: { async *stream() { throw new Error('the upstream went away') } },
+  })
+  t.after(mount_.close)
+
+  await assert.rejects(
+    () => mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal }),
+    /the upstream went away/,
+  )
+  // Nothing to unwind: the span is only archived after the note is in hand.
+  assert.equal(appends.length, 0)
+  assert.equal(blocksIn(mount_.archive), 0)
+})
+
+test('a replacement the log refuses still closes the bracket', async (t) => {
+  const { session, appends } = fakeSession()
+  const write = session.append
+  session.append = (type, data, options) => {
+    if (type === 'user/message') throw new Error('the log refused the replacement')
+    return write(type, data, options)
+  }
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm([]) })
+  t.after(mount_.close)
+
+  await assert.rejects(
+    () => mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal }),
+    /the log refused the replacement/,
+  )
+  // A start with no end is the compaction lock: the closing marker is written even
+  // when the replacement fails, and it carries the reason.
+  assert.deepEqual(appends.map((event) => event.type), ['compaction/start', 'compaction/summary', 'compaction/end'])
+  assert.match(appends[2].data.error, /the log refused the replacement/)
+})
+
+test('a span that moved while it was being folded is left alone', async (t) => {
+  const { session, appends } = fakeSession()
+  const mount_ = mount({
+    meter: fakeMeter(),
+    // The summary takes a while. A rewind lands in that window and one of the seqs
+    // this plan was made for is no longer on the surface: the range no longer means
+    // what it meant, so nothing may be written - not even a start.
+    llm: {
+      async *stream() {
+        session.surface.nodes = session.surface.nodes.filter((seq) => seq !== 4)
+        yield { type: 'text-delta', text: 'a shorter note' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    },
+  })
+  t.after(mount_.close)
+
+  await assert.rejects(
+    () => mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal }),
+    /changed while it was being folded/,
+  )
   assert.equal(appends.length, 0)
 })
 

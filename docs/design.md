@@ -1,0 +1,178 @@
+---
+title: dsh-adg-compact 模块设计
+owner: adg
+status: current
+last_reviewed: 2026-12-09
+---
+
+# dsh-adg-compact 设计
+
+这个插件把一段已经收工的对话折成一张笔记，原文进本地归档、随时可原样取回；顺带把过大的工具结果按形状削到模型读得动的大小。字节活在 Rust 进程里（`adgc`），判断活——折哪一段、发什么请求、什么时候提醒——留在 JS 插件里；两者只通过一条自定义帧协议通信。
+
+## 职责与边界
+
+负责：
+- 自己算"能折哪一段"，不把区间选择交给模型（模型只给 `focus`）。
+- 用一次模型请求写笔记，把原文写进本地归档：块号内容寻址，`unfold` 原样读回，`recall` 全文检索。
+- 三个自动动作：增长提醒、临界强制折叠、会话静默后醒来时的冷折叠。
+- 在 `tools/post-execute` 里削过大的工具结果，只改模型看到的文字。
+- 一个只读视图 `budget`：占了多少、归档多少、这次能折多少。
+
+不负责：
+- 不接管平台的自动压缩引擎 `ctx.compaction`。`compaction-basic` 仍挂着（`/compact` 命令还能用），但它的 `auto` 被本 bundle 关掉，强制折叠由本插件按自己的阈值做；`tool-result-pruner` 直接 `disabled: true`——同一段结果只该被一只手削、且只削一次。
+- 不做请求级成本账（billion-context 的 `acp_cache` 属范围外，见 [roadmap](roadmap.md)）。
+- 不做消息号寻址（`mNNNNN`），见 roadmap。
+- 不改工具结果的规范值：`tools/post-execute` 只换 `content`，`value` 原样交给程序化调用方。
+- 不判断任务是否做完。提醒只说"在哪里折"，从不说"该收工了"。
+- 不在折叠链路上做语义检索：`recall` 是字节级全文匹配，不调用模型。
+
+## 依赖关系
+
+平台包同一条版本线（`@deepseek-ai/dsh-*@0.2.2-rc.5`），都是跨仓库引用，按"包名 + 版本"指向，不复写其定义：
+
+| 依赖 | 用途 |
+| --- | --- |
+| `@deepseek-ai/dsh-session@0.2.2-rc.5` | surface 投影、日志 append、工具结果改写的校验；折叠四件套是否合法由它裁定 |
+| `@deepseek-ai/dsh-session-format-v3-to-v4@0.2.2-rc.5` | 日志关系校验 `assertReleasedV4Relationships`：折叠后会话能否再次加载由它说了算 |
+| `@deepseek-ai/dsh-token-meter@0.2.2-rc.5` | 占用读数 `measure` / `contextPressure`、`estimateMessage`；影子计价按 `compaction/summary` 的 claim 折叠 |
+| `@deepseek-ai/dsh-agent-loop@0.2.2-rc.5` | `agent/pre-step` 的时机（turn / step）与请求装配的形状 |
+| `@deepseek-ai/dsh-llm@0.2.2-rc.5` | `generate` 流；`usage` 里的 `cacheReadTokens` 是"热路真的命中缓存"的唯一证据 |
+| `@deepseek-ai/dsh-tools@0.2.2-rc.5` | 工具注册与 `PostToolDecision` 瀑布 |
+
+被依赖：无。本插件是叶子，宿主按 `package/package.json` 的 bundle 与 package 字段挂载。
+
+跨模块改动路由：要改日志事件顺序，先读本文件的 FoldRun 状态机与 `@deepseek-ai/dsh-session@0.2.2-rc.5` 的 surface 校验；要改工具结果改写方式，先读它的 `assertToolResultRewrite`。两份平台的校验都只接受本插件现在这种写法，读它是为了知道墙在哪。
+
+## 核心数据模型
+
+### Block（不可变值对象）
+
+归档里的一截原文，写进去就不再变。
+
+- 属性：`id`、`sha256`（列名沿用历史，里面存的是 blake3 摘要，别拿 `sha256sum` 去校验）、`raw_bytes`、`stored_bytes`、`line_count`、`first_line`、`created_at`、`session_hash`
+- 不变量：
+  - I1 内容寻址：`id` = `b` + blake3(压缩前字节) 前 10 位十六进制。同一字节序列永远同一个 id，重放同一段不会产生第二块。
+  - I2 id 写入后不改写、不复用；块只增不减（本版没有删除路径）。复用没有入口：内容寻址下同一段字节永远得到同一个 id，旧 id 也就永远指着同一次写入——判据见 testing-guide 的 M-3。
+  - I3 取回不依赖索引：`fetch` 解压后按行起点重算偏移，索引受损也能读回原文。
+  - I4 存储形态固定：SQLite 索引（`meta` / `sessions` / `blocks`）+ `payload/<id 去掉开头 b 之后的前两位十六进制>/<id>.zst`（`b0ab…` 落在 `payload/0a/`）。
+
+### Note（折叠笔记，不可变值对象）
+
+折叠后留在会话里的那一条消息：既是给人看的摘要，也是给规划器的路标。
+
+- 属性：正文（模型写的）、头（轮区间、消息条数、块号、行数）、`source.kind = compact-checkpoint`
+- 不变量：
+  - I5 笔记恒为 surface 上的一条 `user/message`，`source.kind` 恒为 `compact-checkpoint`；规划器据此识别已有笔记，永不跨过、永不重折。
+  - I6 笔记必须比被折区间小：估价 `after >= before` 就拒绝落地——为零收益付一次请求是纯亏。
+  - I7 正文语言由区间文本判定，中文占比够高才写中文；语言不对的笔记会让之后每一步多付一次理解成本。
+
+### FoldPlan（值对象）
+
+一次规划的结果，或者拒绝的理由。
+
+- 属性：`lower`（含）、`upper`（不含）、`tokens`、`bytes`、`reason`
+- 不变量：
+  - I8 起点只能落在 `user` 或 `assistant` 上：从工具结果开始会让它的调用留在区间外。
+  - I9 区间不跨 `system` / `developer` 消息：撞上就在它之前收口，再从它之后另起一段。
+  - I10 工具调用与结果必须配平：绝不把一对劈开；并行批次要按全部 call id 判。
+  - I11 硬保护不随 `relax` 放开——system 头、`developer` 消息、最新一条真人 `user` 消息、已有笔记、工具配对；软保护只有"最新 N 条消息"，强制折叠时放开。
+  - I12 低于 `minFoldTokens` 不折：一次模型调用换不回这个体积就不值得。
+
+### FoldRun（生命周期型）
+
+一次折叠从开始到收尾的完整过程，唯一入口是 `foldSpan()`。
+
+```mermaid
+stateDiagram-v2
+    [*] --> Planning
+    Planning --> Refused: 规划器拒绝
+    Planning --> Summarising: 有合法区间
+    Summarising --> Archived: 笔记到手，块已落盘（尺寸与区间校验还没做）
+    Summarising --> Aborted: 请求失败、超时、回空或归档失败
+    Archived --> Aborted: 区间已变，或笔记不比区间小（还没写任何事件）
+    Archived --> Aborted: 替换被平台拒绝（start 与 summary 已写，补 end）
+    Archived --> Applied: start、summary、替换三件写成功
+    Applied --> Closed: 收尾标记写成功
+    note right of Applied
+        收尾标记写失败时停在 Applied：
+        只记日志，折叠仍算完成
+    end note
+    Refused --> [*]
+    Closed --> [*]
+    Aborted --> [*]
+```
+
+每个状态"不是什么"：
+
+- Planning 不是"决定要不要省钱"，只是算区间；折不折由调用者决定。
+- Summarising 的产物只有笔记文本，此时会话一个字都没改。
+- Archived 是"块已在盘上、surface 还没动"：这一段里失败会留下一个没人引用的块；替换被拒之前也只走到这里——此时 start 与 summary 是已写下的日志事件（不动 surface），必须补 end。
+- Applied 是"start、summary、替换三件都已写下、surface 已改"：撤回只能靠 `unfold`；还差一条收尾标记。
+- Closed 与 Applied 的唯一差别是收尾标记是否写成功：折叠已经是真的，缺标记只记日志。
+
+不变量：
+
+- I13 四件套成对且相邻：`compaction/start` → `compaction/summary` → `user/message`（带 `surfaceOp: replace`）→ `compaction/end`。只有 summary 没有 start，平台会判日志损坏，会话下次打不开。
+- I14 顺序固定：先摘要、再归档、最后替换。摘要失败不得留孤儿块。
+- I15 **start 已写下之后**的任何失败必须再写一次带 `error` 的 `compaction/end`；悬挂的 start 会锁住之后所有折叠。start 之前就失败的（摘要失败、笔记不更小、区间已变）一个事件都不写——给没有 start 的日志补 end，平台会判"日志损坏"。
+- I16 替换前校验区间每条 seq 仍在 surface 上，否则整次放弃、会话不动（此时归档可能已落块、没人引用；内容寻址下重折同一段会得到同一个块，不产生垃圾语义）。
+- I17 `shadowedTokenCount` 必须用平台同一套启发式估值，不能用路由价：用路由价会让压力表系统性少算，一张图就差近千 token。
+
+### KernelProcess（句柄型）
+
+一个 stdio 子进程，答完一次请求就等下一次。
+
+- 状态机：`open → answered / failed`；failed 的码固定为 `SPAWN_FAILED` / `EXITED` / `TIMEOUT` / `BAD_FRAME` / `ABORTED`。
+- 不变量：
+  - I18 严格串行：一帧进、一帧出、按序；并发调用在客户端排队。
+  - I19 超时（默认 120 s）或中断必须杀子进程，下一次调用重新拉起，不留楔子。
+  - I20 二进制路径每次 spawn 重新解析：staging 可能刚换到新哈希的副本。
+
+### StagedBinary（句柄型）
+
+内核二进制的运行副本。
+
+- 属性：源路径、`sha256` 前 12 位、目标目录
+- 不变量：
+  - I21 内核必须从会话工作区之外运行：工作区里的可执行文件会以工作区受限身份被拉起，写 `~/.dsh` 一律"拒绝访问"，与代码无关。
+  - I22 副本与源字节同哈希；源变了就换新副本。
+  - I23 先写 `.part-<pid>` 再 rename，最多留 3 份旧副本。
+
+## 对外接口
+
+- 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）。
+- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `search` / `prompt.fold` / `stats`；失败统一 `{ok:false, code, message}`。
+- 配置 15 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。
+- 平台契约不复写，只指向：折叠四事件、`surfaceOp`、`sourceEventSeqs` 归 `@deepseek-ai/dsh-session@0.2.2-rc.5`；日志关系归 `assertReleasedV4Relationships`；工具结果改写归 `assertToolResultRewrite`。
+
+## 非功能红线
+
+| 编号 | 结论 | 载体 | 来源 |
+| --- | --- | --- | --- |
+| R1 | 折叠必须写全四件套，顺序不可换 | [机检] fold-e2e 的「the log this plugin writes is a log the platform can load」 | 真机上翻过一次：只写 summary 不写 start，会话第二次打不开 |
+| R2 | 先摘要、再归档、后替换 | [机检] fold-e2e 的「a failed summary writes neither an event nor a block」 | 早期先归档后摘要，失败留下无人引用的孤儿块 |
+| R3 | 影子计价用启发式，不用路由价 | [机检] fold-e2e 对 `shadowedTokenCount` 的断言 | 用路由价时压力表少算，一张图差近 950 token |
+| R4 | 工具结果只改 `content`，`value` 不动 | [机检] plugin 的削结果用例 + 平台断言 | `assertToolResultRewrite`：程序化调用方要拿完整值 |
+| R5 | 摘要请求 120 s 上限，超时不动会话 | [机检] summarise 的超时用例 | 真机一次 fold 卡 5 分钟：上游 ECONNRESET、摘要继承了会话的高思考强度、还要重放 8.5 万 token |
+| R6 | 内核必须 stage 到工作区外再运行 | [机检] stage 的四个用例 | 真机 EXITED「拒绝访问」：同一份字节放工作区外就正常 |
+| R7 | 提醒只指位置，不说收工 | [机检] fold 的"检查点不是收工"用例 | 用户指出旧文案会让模型提前收尾；两版文案各跑一次真机对照 |
+| R8 | 热路必须原样重放会话前缀 | [机检] summarise 的"用自己的请求"用例 | 前缀缓存只在请求前缀逐字节相同时命中，差一个工具表就全价 |
+| R9 | 冷路只带三样（规则、区间、指令）；热路只加一条新消息，绝不掺入别的插件的注入 | [机检] summarise 的注入过滤与热路形状用例 | 用户要求：系统提示词曾被别的插件注入污染；冷路多带工具、热路多一点前缀差别，都会打掉缓存 |
+| R10 | 减重永不碰报错、非零退出、检索类工具 | [机检] plugin 的"失败命令保留输出"用例 | 模型正要读的东西不该被削 |
+| R11 | 不改 system 头、不改工具规范值 | [机检] 平台断言 | 平台契约：system 头只能被 `system/message` 覆盖 |
+| R12 | 块不可删、id 不可复用 | [评] | 历史笔记里写着块号，删了就等于把 `unfold` 的把手打折 |
+| R13 | 内核严格串行，超时即杀进程 | [机检] kernel 的"停止应答的内核被杀掉"与"两个调用排队"用例 | 楔住的子进程会让之后的每一步都等 120 s |
+| R14 | 折叠失败不许阻断这一步 | [机检] plugin 的"强制折叠失败不拦步"用例 | 把满窗口变成停摆的会话是最坏结局 |
+
+## For Agents
+
+- 改 Rust 之后必须先 `cargo build --release`：Node 测试跑的是 `target/release/adgc.exe`，不重建就会拿旧行为判新代码。
+- 构建时 `TMP` 与 `TEMP` 指到仓库内的 `_tmp/cctemp`，否则 zstd-sys 的链接步骤报 LNK1104。
+- 二进制被占用时只按 PID 杀 `adgc.exe`；不要杀 `node.exe`（那是宿主）。
+- 事件顺序是硬契约，不是风格问题：动它之前读 FoldRun 的 I13–I17 与平台的 surface 校验。
+- 文案属于行为：提醒措辞会改变模型是否继续干活，改完要在真机上跑一次对照，不能只看单测。
+- 停下并升级人的场合：平台的校验与本文的不变量冲突、需要在会话里改 `system` 头或工具规范值、或者要引入新的日志事件类型。
+
+## 测试与验证
+
+三层：Node 单测（插件侧）、cargo 单测与 `adgc selftest`（内核侧）、真机 profile（端到端）。用例、迁移矩阵与人工 review 项见 [testing-guide](testing-guide.md)。

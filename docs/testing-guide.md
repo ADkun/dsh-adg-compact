@@ -1,0 +1,196 @@
+---
+title: dsh-adg-compact 测试与验证
+owner: adg
+status: current
+last_reviewed: 2026-12-09
+---
+
+# 测试与验证
+
+三层证据，各管一段：单元用例钉住规则，平台校验器钉住"这份日志下次还打得开"，真机会话钉住"它在真实会话里跑得动"。三条证据缺一条都不算验过。
+
+## 怎么跑
+
+| 层 | 命令 | 期望 |
+| --- | --- | --- |
+| Node 单测 | `node --test package/test/` | 100 通过、0 失败 |
+| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 56 通过（2 + 48 + 6） |
+| 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
+| 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
+
+两条前置：
+
+- **改过 Rust 就先 build**。Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码——这一坑实际吃过一次，误判成内核用例坏了。`TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。
+- **平台校验器不 vendored**。`fold-e2e` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`；找不到就静默跳过那条。开发机上它必须真的跑起来，跳过等于没验。
+
+所有临时目录都落在 `_tmp/`（已 gitignore）。Windows 上删除归档要在 kill 之后等一拍（`setTimeout` 50 ms）并用 `maxRetries`，SQLite 句柄不是立刻放的。
+
+## 用例总表
+
+ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。
+
+### 归档与块
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-B01 | Block | 同一字节两次写入是同一块，块数不增 | I1 | `kernel.test`「the same bytes are one block, whoever sends them」 |
+| T-B02 | Block | 全量读、行读、字节读都还原原文 | I3 | `kernel.test`「stores a span, reads it back by line and by byte」 |
+| T-B03 | Block | 缺块报具名错误，不给空答案 | — | `kernel.test`「a missing block is a named failure, not an empty answer」 |
+| T-B04 | Block | 检索大小写不敏感、行号不漂、可翻页 | I3 | `adgc-store` 的 `search_ignores_ascii_case_and_keeps_line_numbers` / `search_returns_context_and_cursor` |
+| T-B05 | Block | 写入取出字节相同；会话键可安全落盘 | I4 | `adgc-store` 的 `put_and_fetch_round_trips` / `session_keys_are_filesystem_safe` |
+
+### 笔记
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-N01 | Note | 笔记带 `compact-checkpoint` 源标记 | I5 | `fold.test`「marks a checkpoint note」 |
+| T-N02 | Note | 规划器从最后一条笔记之后起算 | I5 | `adgc-core` 的 `plan::tests::starts_after_the_last_checkpoint` |
+| T-N03 | Note | 笔记不比区间小就整次拒绝：零事件；归档里只留那块没人引用的原文 | I6 / I14 | `fold-e2e`「nothing is written when the note would not be smaller」 |
+| T-N04 | Note | 头与正文语言随区间文本 | I7 | `fold.test`「a note is framed in its own language」；模板占位符由 `adgc-core` 的 `prompt::tests::substitutes_without_leaving_placeholders` 钉住 |
+| T-N05 | Note | 笔记不顶替"最新真人 user" | I11 | `adgc-core` 的 `plan::tests::refuses_when_only_the_goal_and_its_note_are_left` |
+
+### 规划
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-P01 | FoldPlan | 起点落在 user/assistant；没有调用的结果不单独入区间 | I8 / I10 | `adgc-core` 的 `plan::tests::refuses_when_a_result_has_no_call_inside_the_span` |
+| T-P02 | FoldPlan | 撞 developer 只收口，不整段拒 | I9 | `adgc-core` 的 `plan::tests::stops_before_a_developer_message_instead_of_refusing` |
+| T-P03 | FoldPlan | 墙在中间只切一段 | I9 | `fold-e2e`「a developer message in the middle of a turn only splits the stretch」 |
+| T-P04 | FoldPlan | 工具对与并行批次不劈开 | I10 | `adgc-core` 的 `a_boundary_never_splits_a_tool_call_from_its_result` / `a_parallel_batch_counts_as_answered_only_together` |
+| T-P05 | FoldPlan | 强制折叠只放开条数窗口，最新真人消息仍在保护内 | I11 | `adgc-core` 的 `a_forced_fold_drops_the_soft_window_but_keeps_the_goal` / `keeps_the_newest_user_message_out_of_the_span` |
+| T-P06 | FoldPlan | 0 条窗口 = 不按条数保护，其余硬规则照旧 | I11 | `adgc-core` 的 `a_zero_window_means_no_message_protection` |
+| T-P07 | FoldPlan | 注入消息不顶替"最新真人 user" | I11 | `adgc-core` 的 `a_synthetic_user_message_does_not_stand_in_for_the_goal`；`fold-e2e`「a time stamp appended by the harness is not the newest user message」 |
+| T-P08 | FoldPlan | 低于地板拒，理由带"差多少" | I12 | `adgc-core` 的 `refuses_small_ranges`；`fold-e2e`「nothing is written when the span is too small」 |
+| T-P09 | FoldPlan | 单轮会话从 goal 之后折，且折完还能再折 | I11 | `adgc-core` 的 `a_single_turn_session_can_still_fold_after_its_goal` / `a_second_fold_after_a_mid_turn_note_still_has_something_to_fold`；`fold-e2e`「a session that never hands the turn back is still foldable」 |
+| T-P10 | FoldPlan | 胖尾巴不拓宽窗口 | I11 | `adgc-core` 的 `a_fat_tail_does_not_widen_the_window` |
+
+### 折叠落地
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-R01 | FoldRun | 四事件齐全、相邻、id 一致、轮号一致；全程不写 `system/message` | I13 / R11 | `fold-e2e`「a fold prices its span, then replaces it」 |
+| T-R02 | FoldRun | 平台自家的读取器接受这份日志 | I13 | `fold-e2e`「the log this plugin writes is a log the platform can load」 |
+| T-R03 | FoldRun | `shadowedSeqs` 覆盖整段且不含被保护者；`shadowedTokenCount` 是启发式价 | I13 / I17 | `fold-e2e`「a fold prices its span, then replaces it」 |
+| T-R04 | FoldRun | 摘要失败不写事件、不落块 | I14 | `fold-e2e`「a failed summary writes neither an event nor a block」 |
+| T-R05 | FoldRun | 替换被拒也要写带原因的收尾标记 | I15 | `fold-e2e`「a replacement the log refuses still closes the bracket」 |
+| T-R06 | FoldRun | 区间在摘要期间变了就整次放弃，连 start 都不写 | I16 | `fold-e2e`「a span that moved while it was being folded is left alone」 |
+
+### 内核与二进制
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-K01 | KernelProcess | 握手报版本、协议号、归档位置 | I18 | `kernel.test`「hello names the protocol and where the archive lives」 |
+| T-K02 | KernelProcess | 未知方法保留自己的错误码 | I18 | `kernel.test`「an unknown method keeps its own code」 |
+| T-K03 | KernelProcess | 死掉的内核由下一次调用换掉 | I19 | `kernel.test`「a dead kernel is replaced by the next call」 |
+| T-K04 | KernelProcess | 每次 spawn 重新解析二进制路径 | I20 | `kernel.test`「the binary is looked up again for each spawn」 |
+| T-K08 | KernelProcess | 停止应答的内核被杀掉，下一次调用能拉起新的 | I19 | `kernel.test`「a kernel that stops answering is killed, and the next call starts a new one」 |
+| T-K09 | KernelProcess | 两个调用排队不交错：应答时最多只有一个在路上 | I18 | `kernel.test`「two calls in flight are queued, not interleaved」 |
+| T-K05 | KernelProcess | 头里的超长字段与畸形 UTF-8 都被安全处理 | — | `adgc` 的 `frame::tests` 三条 |
+| T-K06 | StagedBinary | 副本被运行；换源得新副本并淘汰旧份 | I21 / I22 / I23 | `stage.test`「the kernel is copied out of the workspace and run from the copy」/「a rebuilt kernel gets its own copy and the old ones are pruned」 |
+| T-K07 | StagedBinary | 裸名、缺失文件、不可写缓存都不致命 | I21 | `stage.test`「a missing or bare name is left alone」/「an unwritable cache keeps the original path and says so」 |
+
+### 工具结果减重
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-S01 | Slim | 宽结果被削、头尾保留、其余字段原样 | — | `plugin.test`「slims a large text result and keeps the rest of the decision」 |
+| T-S02 | Slim | 小结果、失败结果、本插件自己的输出不动 | R10 | `plugin.test`「leaves small results, failures and its own output alone」/「a failed command keeps its output, and a search result is never cut」 |
+| T-S03 | Slim | 门槛以 token 计，调大就放行更多 | — | `plugin.test`「the threshold is in tokens, and a bigger setting lets more through」 |
+| T-S04 | Slim | 多块结果逐块判断，只削宽的那些 | — | `plugin.test`「a multi-block result keeps its blocks and only shortens the wide ones」 |
+| T-S05 | Slim | 报错、非零退出、检索类不削；进度条与 ANSI 无损；坏 UTF-8 不 panic | R10 | `adgc` 的 `slim::tests` 八条 |
+
+### 触发时机（冷路 / 强制折叠 / 提醒）
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-T01 | 唤醒折叠 | 静默够久就在这一步之前折；短静默、非首步、设 0 都不折 | — | `plugin.test`「a session that wakes up after the cache expired folds before the step runs」/「a short silence, a later step and a zero setting all leave the cache alone」 |
+| T-T02 | 唤醒折叠 | 自定义缓存寿命移动触发点 | — | `plugin.test`「a custom cache lifetime moves the trigger」 |
+| T-T03 | 静默计量 | 静默从上一轮结束量到本轮开始；本轮自己认领的消息不遮蔽它 | — | `fold.test`「a silence is measured from the end of the last turn to the start of this one」/「what the turn claimed after its own start does not hide the silence」 |
+| T-T04 | 静默计量 | 唤醒期的记账、装载时间戳、重启写入的空消息都不算活动 | — | `fold.test`「bookkeeping stamped at the wake-up does not count as activity」/「a load-time stamp inside an interrupted turn is not activity」/「the empty message a rewind writes is not work」 |
+| T-T05 | 静默计量 | 被打断的轮从最后一次真活动量起；审批、工具派发算活动 | — | `fold.test`「an interrupted turn is measured from its last activity, not its start」/「an approval asked inside an interrupted turn is work」 |
+| T-T06 | 静默计量 | 扫不到边界就答"不知道"，不猜 | — | `fold.test`「a turn start further back than the scan reaches answers nothing」/「a log too short to hold a turn, or with no clock, answers nothing」 |
+| T-T07 | 提醒 | 阈值随窗口缩放并止于上限 | — | `plugin.test`「the reminder threshold scales with the window and stops at the ceiling」 |
+| T-T08 | 提醒 | 未理睬则逐步升级、语气更直白；第一档只谈检查点 | — | `plugin.test`「an unheeded notice repeats every step, plainer each time」；`fold.test`「a reminder is a checkpoint, never an ending」 |
+| T-T09 | 提醒 | 步长过宽被钳到阈值；无读数时不发 | — | `plugin.test`「a step wider than the threshold is clamped to it」/「the growth notice stays silent without a meter」 |
+| T-T10 | 强制折叠 | 到点自己折；折不动只记日志，不拦这一步 | R14 | `plugin.test`「a forced fold that cannot run leaves the step alone」 |
+
+### 摘要请求
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-U01 | 摘要 | 冷路重放丢掉 harness 注入，保留真人消息与模型答复 | — | `summarise.test`「the replay holds the conversation and drops what the harness injected」/「a model turn is replayed whatever its source is called」 |
+| T-U02 | 摘要 | 推理块不重放；只含推理的消息不留成空消息 | — | `summarise.test`「reasoning is not replayed: it is a draft, not what the session did」/「a message that held only reasoning is not sent as an empty one」 |
+| T-U03 | 摘要 | 热路用会话自己的请求加一条新消息；代价被报出来 | — | `summarise.test`「a warm fold asks with the session's own request, plus one new message」/「a summary reports what it cost, so a warm fold can be proved warm」 |
+| T-U04 | 摘要 | 区间末是工具调用时把答复一并带上 | I10 | `summarise.test`「a stretch that ends on a tool call takes its answers along」 |
+| T-U05 | 摘要 | 引导句数的是请求真正携带的条数；形状由调用者定 | — | `summarise.test`「the guide counts the messages the request actually carries」/「the shape the caller decided is the shape that is sent」 |
+| T-U06 | 摘要 | 两分钟不回话就失败，不留悬挂 | R13 | `summarise.test`「a summary that never answers gives up instead of hanging」/「a summary that answers in time comes back as text」 |
+| T-U07 | 摘要 | 传输错误不带调试散文；模型缺服务商被具名拒绝 | — | `summarise.test`「a broken transport is reported without its debugging essay」/「a summariser model without a provider is refused by name」 |
+| T-U08 | 摘要 | 只填模型不填档位时从最低档起；无路由回退冷路 | — | `summarise.test`「a chosen model with no chosen effort starts at the bottom rung」/「a session with no route falls back to a cold request instead of failing」 |
+
+### 设置与消费方契约
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-C01 | 配置 | 设置页字段集 == 插件真读的键，不多不少 | — | `client.test`「the form shows every setting the plugin reads, and no key it would ignore」 |
+| T-C02 | 配置 | 中英词条齐全；表单拒绝的与 schema 拒绝的一致 | — | `client.test`「it offers both languages for every label it renders」/「the form refuses exactly what the schema refuses」 |
+| T-C03 | 配置 | 会话中途改值下一次调用即生效 | — | `plugin.test`「a setting saved mid-session is already in force on the next call」 |
+| T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
+| T-C05 | 界面 | 四个槽位都注册；客户端与宿主同名 | — | `client.test`「it lands in all four places the UI can show it」/「the client names the same plugin the server does」 |
+| T-C06 | 工具 | 四个工具的 schema 与输出契约完整 | — | `plugin.test`「registers four tools with complete output contracts」/「the fold tool says why it needs a session」 |
+| T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
+| T-C08 | 总开关 | 关掉之后不碰任何东西 | — | `plugin.test`「a disabled plugin touches nothing」 |
+
+## FoldRun 迁移矩阵
+
+每条迁移都要有一个用例守着；没有用例的迁移等于没定义。
+
+| 迁移 | 触发 | 应发生 | 守卫用例 |
+| --- | --- | --- | --- |
+| 起点 → Planning | 规划器算出合法区间 / 算出拒绝理由 | 只算，不改会话 | T-P01–T-P10 |
+| Planning → Refused | 太短、只有 goal 与笔记、工具对不配平、区间在保护窗口内 | 返回 `deferred` 与原因，零写入 | T-P08、T-N05、T-P04 |
+| Planning → Summarising | 有合法区间 | 发一次模型请求，会话仍未动 | T-U01–T-U08 |
+| Summarising → Aborted | 请求报错、超时、模型回空、归档失败 | 抛错，零事件、零块 | T-R04、T-U06 |
+| Summarising → Archived | 笔记到手 | 归档落块；尺寸与区间还没校验 | T-B01、T-R01 |
+| Archived → Aborted（start 之前） | 笔记不比区间小；区间在摘要期间变了 | 抛错，零事件；归档里会留一个没人引用的块 | T-N03、T-R06 |
+| Archived → Aborted（start 之后） | 平台拒绝 `user/message` | 补写带原因的 end 再抛出；start 与 summary 已在日志里 | T-R05 |
+| Archived → Applied | start、summary、替换三件写成功 | surface 已改，还差收尾标记 | T-R01、T-R02 |
+| Applied → Closed | 收尾标记写成功 | 四事件齐、会话下次能加载 | T-R01、T-R02 |
+| Applied（收尾失败，停在 Applied） | `compaction/end` 写失败 | 只记日志，折叠仍算成功 | 人工项 M-7 |
+
+## 消费方契约
+
+改动这些地方之前，先确认下游谁在读：
+
+| 契约 | 谁在读 | 守卫 |
+| --- | --- | --- |
+| 四事件顺序与 `shadowedSeqs` | 平台的日志读取器（下次加载会话时） | T-R01、T-R02 |
+| `shadowedTokenCount` 的口径 | `dsh-token-meter` 的影子计价 | T-R03 |
+| 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | T-S01 |
+| `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
+| 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04 |
+| 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
+
+## 人工 review 项
+
+机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R14 是两件事，别混。
+
+| ID | 判据 | 判定人 |
+| --- | --- | --- |
+| M-1 | 真机会话跑一次折叠后，用平台的日志读取器重开该会话，能正常续接 | 发版人 |
+| M-2 | 热路日志里 `cacheReadTokens > 0`：说"复用了前缀"就必须有命中证据，为 0 就是冷路伪装成热路 | 发版人 |
+| M-3 | 归档只增不减、id 不复用：存储层没有任何删除语句，也没有删除工具暴露出去；内容寻址下同一段字节永远同一个 id，因而没有"复用"的入口 | 发版人 |
+| M-4 | 受限会话（工作区可写）默认配置下能折：日志不出现"拒绝访问"；Linux / macOS 尚未验过，首次在别的平台跑要留档 | 发版人 |
+| M-5 | 提醒文案通读一遍：只说"折"，不说"收工"；升级档才提 `unfold` / `recall` | 文案改动者 |
+| M-6 | 设置页每个 `?` 气泡的话与实际行为一致（尤其"只用于唤醒时那次折叠"这类范围限定） | 文案改动者 |
+| M-7 | 收尾标记写失败时，日志里有"folded, but the closing compaction/end could not be written"，且该会话仍能被平台读取器加载 | 发版人 |
+
+## 变更时要求
+
+| 改什么 | 必须补什么 |
+| --- | --- |
+| 规划规则 | `adgc-core` 的 `plan` 用例，外加一条 `fold-e2e` 端到端 |
+| 提示词模板 | `adgc-core` 的 `prompt` 用例（冷热各一），外加 `fold-e2e` 的 focus 用例 |
+| 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
+| 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条、README 配置表，四处同改；T-C01 会自动抓到漏改 |
+| 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
+| 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |

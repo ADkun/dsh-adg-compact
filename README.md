@@ -3,6 +3,8 @@
 把"对话折叠"做成一件事：**把已经告一段落的一段对话，压成一条自己看得懂的笔记，原文留在本地随时可查**。
 
 Rust 负责字节（压缩、行偏移、全文检索、切工具输出），Node 负责说话（什么时候动手、说什么、怎么失败）。
+
+这份 README 讲怎么装、怎么用、行为是什么样。**约束与判据不在这一层**：当前真相在 [docs/design.md](./docs/design.md)，未来意图在 [docs/roadmap.md](./docs/roadmap.md)，验收方式在 [docs/testing-guide.md](./docs/testing-guide.md)；三者与本文冲突时以它们为准。
 两边各有各的边界：内核不认识"会话"，客户端也不碰一个字节的压缩，所以这套内核能给第二个客户端复用，不必重写任何一条规则。
 
 ## 四个工具
@@ -185,7 +187,7 @@ compaction/end        { compactionId, turn }          合上
 | `summaryModel` | 空 | **只用于冷路**。`provider/model`；空 = 跟会话同款。设置页是两级下拉，模型清单来自宿主，列出真实的可用模型 |
 | `summaryEffort` | 空 | **只用于冷路**。思考档位；空 = 选了摘要模型就用最低档（思考常比模型更贵），没选模型才跟会话。可选 `none/minimal/low/medium/high/xhigh/max`，实际取模型支持的最接近档、平手取低 |
 | `noteLanguage` | 空 | `zh`/`en`；空 = 按被折内容自动判断 |
-| `binary` | 空 | 二进制路径；空 = 自动找 `../target/{release,debug}`、`bin/`、`PATH` |
+| `binary` | 空 | 内核二进制路径；空 = 依次找 `package/` 旁边的 `target/release`、`target/debug`、`package/bin`，都没有就走 `PATH` |
 | `archive` | 空 | 归档目录；空 = `~/.dsh/state/dsh-adg-compact/archive` |
 
 ## 一个真实的坑：装在工作区里的内核是"受限身份"

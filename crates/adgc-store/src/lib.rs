@@ -119,10 +119,7 @@ impl Store {
                 created_at INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL,
                 sha256 TEXT NOT NULL, first_line INTEGER NOT NULL, line_count INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS blocks_session ON blocks(session_hash, created_at);
-             CREATE INDEX IF NOT EXISTS blocks_created ON blocks(created_at, block_id);
-             CREATE TABLE IF NOT EXISTS lines(
-                block_id TEXT NOT NULL, line_no INTEGER NOT NULL, byte_off INTEGER NOT NULL,
-                PRIMARY KEY(block_id, line_no)) WITHOUT ROWID;",
+             CREATE INDEX IF NOT EXISTS blocks_created ON blocks(created_at, block_id);",
         )
         .context("create archive schema")?;
         conn.execute(
@@ -388,6 +385,11 @@ mod tests {
         assert_eq!(all.bytes, payload);
         let slice = store.fetch(&put.block_id, Mode::Lines, 2, 1).unwrap();
         assert_eq!(slice.bytes, b"beta\n");
+        // The documented layout: payload/<two hex digits after the "b">/<id>.zst.
+        // It is not the first two characters of the id: those start with the "b".
+        let shard: String = put.block_id.chars().skip(1).take(2).collect();
+        let file = root.join("payload").join(&shard).join(format!("{}.zst", put.block_id));
+        assert!(file.is_file(), "a block lives at payload/<id after its b>/<id>.zst");
         let _ = fs::remove_dir_all(&root);
     }
 

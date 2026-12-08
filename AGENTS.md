@@ -1,0 +1,64 @@
+# dsh-adg-compact — 治理域入口
+
+DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成一条笔记**，原文进本地归档，随时用 `unfold` / `recall` 原样取回。Rust 内核做字节活（压缩、行偏移、全文检索、削工具输出），Node 插件管说话（何时动手、说什么、失败怎么讲）。四个工具：`fold` / `unfold` / `recall` / `budget`。
+
+阅读顺序（非施工步骤）：想懂它是什么 → `docs/design.md`；想知下一步做什么 → `docs/roadmap.md`；想知道怎么算没改坏 → `docs/testing-guide.md`；只想知道怎么装怎么用 → `README.md`。
+
+## 命令
+
+```sh
+export TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp   # 缺了它 zstd 的链接器会失败
+cargo build --release                               # 内核；改过 Rust 必须先跑，再跑 Node 用例
+node --test package/test/                           # 插件用例（跑的就是上面那个 exe）
+cargo test --release                                # Rust 用例
+target/release/adgc.exe selftest                    # 内核自检
+node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（技能装在哪里就换哪里）
+```
+
+## 关键红线
+
+编号沿用 `docs/design.md` 的红线（R）与不变量（I），这里只挑必须在入口就看见的几条：
+
+1. **R1 · 折叠必须写全四件套**：`compaction/start` → `compaction/summary` → 带 `surfaceOp: replace` 的 `user/message` → `compaction/end`，顺序不可换。只有 summary 没有 start，平台会判日志损坏，会话下次打不开。—— 载体 [机检] `fold-e2e` 的「the log this plugin writes is a log the platform can load」。
+2. **I15 · 只有 start 写下去之后的失败，才补写带 `error` 的 `compaction/end`**：悬挂的 start 是压缩锁。start 之前就失败的（摘要失败、笔记不更小、区间已变）一个事件都不写——给没有 start 的日志补 end，平台同样判日志损坏。—— 载体 [机检] `fold-e2e` 的两条失败路径用例。
+3. **R2 · 先摘要、再归档、最后替换**，摘要失败不得留孤儿块。—— 载体 [机检] `fold-e2e` 的「a failed summary writes neither an event nor a block」。
+4. **R6 · 内核必须从会话工作区之外运行**：工作区里的可执行文件会以工作区受限身份被拉起，写 `~/.dsh` 一律"拒绝访问"，与代码无关。发行副本落在 `~/.dsh/state/dsh-adg-compact/bin`。—— 载体 [机检] `stage.test` 四条；[评] `docs/testing-guide.md` 的 M-4。
+5. **R3 · `shadowedTokenCount` 用平台的启发式估值，不用路由价**：用路由价会让压力表系统性少算。—— 载体 [机检] `fold-e2e` 的计价断言。
+6. **R4 / R11 · 工具结果只改模型看到的 `content`**，规范 `value` 与 system 头都不动；报错、非零退出、检索类结果一律不削。—— 载体 [机检] `plugin.test`、`slim::tests`、`fold-e2e` 的"不写 `system/message`"断言。
+7. **文档引用不写行号、不写本机绝对路径**：锚点用「文件 + 符号名」。—— 载体 [机检] `check-docs`。
+
+## 生效方式
+
+| 改什么 | 怎么生效 | 怎么复核 |
+| --- | --- | --- |
+| `package/index.js` `lib/` | 宿主重新加载插件（新会话或重启 dsh） | `node --test package/test/`；真机折一次看日志 |
+| 配置项（schema 里的键） | 即时生效：插件每次读配置都现取，不用重启 | 同一会话里改一次值，再让一次调用经过它 |
+| `crates/**` | `cargo build --release`；内核按 `sha256` 前 12 位 stage 成新副本，下次 spawn 自动换 | `cargo test --release`、`selftest`；真机日志里的副本哈希 |
+| `package/client.js` | web GUI 刷新页面即生效 | `client.test`；设置页点开看一遍 |
+| `docs/**` | 无需发布 | `check-docs` 退出码 0 |
+
+配置改动是唯一不需要重载的一类：`resolveConfig` 返回的是 getter，读的是宿主当下的值。`binary` 与 `archive` 例外——它们是内核启动参数，改完要重新加载插件。
+
+## Quality Gates
+
+| 检查项 | 载体 | 期望结果 |
+| --- | --- | --- |
+| 插件用例 | [机检] `node --test package/test/` | 100 通过、0 失败 |
+| 内核用例 | [机检] `cargo test --release` | 56 通过 |
+| 内核自检 | [机检] `adgc selftest` | 14 通过 |
+| 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
+| 文档机检 | [机检] `check-docs.mjs .` | exit 0 |
+| 变更后对抗评审 | [评] 零上下文子代理，按 `docs/testing-guide.md` 的判据逐条挑错 | 无阻断、无严重，一般/建议逐条处置或说明不改的理由 |
+| 冷启动三问 | [评] 只读本文件 60 秒：做什么 / 改 X 读哪份 / 怎么算没改坏 | 三问都答得出 |
+
+## 能力边界
+
+- 不接管 `ctx.compaction`：宿主自带的压缩引擎只被关掉自动触发，实现不被顶替。
+- 不做请求级成本账（`acp_cache` 那类）；`budget` 只回答占用、归档与保护窗口。
+- 不改工具的规范 `value`，只改模型读到的那段文字。
+- 不判断任务做完没做完：何时折由模型或调用者决定。
+- 不做 `mNNNNN` 消息号寻址：块号 + 行号已经能精确取回原文。
+
+## 过程件
+
+临时文件、试跑探针、真机会话校验脚本、profile 备份一律放 `_tmp/`（已 gitignore，`git check-ignore` 可验）；不进版本控制，也不当文档用。

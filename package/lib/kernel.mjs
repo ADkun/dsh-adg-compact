@@ -33,13 +33,15 @@ export class KernelError extends Error {
 }
 
 export class Kernel {
-  constructor({ binary, archive, log, timeoutMs = 120000 }) {
+  constructor({ binary, archive, log, timeoutMs = 120000, args }) {
     // A string, or a resolver called at each spawn: a binary that appears (or is
     // rebuilt) mid-session is picked up by the next call instead of a restart.
     this.binary = binary
     this.archive = archive
     this.log = log || (() => {})
     this.timeoutMs = timeoutMs
+    // Overridable only so a test can put a stand-in in front of the real kernel.
+    this.args = args || ['serve', '--archive', archive]
     this.child = undefined
     this.pending = new Map()
     this.buffer = Buffer.alloc(0)
@@ -121,7 +123,7 @@ export class Kernel {
     const binary = typeof this.binary === 'function' ? this.binary() : this.binary
     let child
     try {
-      child = spawn(binary, ['serve', '--archive', this.archive], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+      child = spawn(binary, this.args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     } catch (error) {
       throw new KernelError('SPAWN_FAILED', 'could not start ' + binary + ': ' + error.message)
     }
