@@ -88,8 +88,8 @@ last_reviewed: 2026-12-09
 
 ## 首次发版前还缺什么
 
-- 仓库里没有 `LICENSE` 文件，而 `Cargo.toml` 声明 MIT：首次发布前补上，法律文本与声明必须一致。
 - M-4（受限会话下能折）目前只有 Windows 真机记录；Linux / macOS 的首次留档随第一版 Release 一起补。
+- 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
 
 ## 排障
 

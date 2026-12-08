@@ -248,3 +248,7 @@ Windows 上构建若被沙箱挡住 `%TEMP%`，把 `TMP`/`TEMP` 指到工作区�
 把它加进 `dsh.profile.bundles`，并在 `node_modules` 里建同名软链（Windows 用 `mklink /J`）。
 
 卸下：从 `bundles` 里删掉那一行即可（工具与钩子随之消失，归档文件留在磁盘上）。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。
