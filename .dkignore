@@ -5,6 +5,7 @@ target/
 node_modules/
 package/_tmp/
 Cargo.lock
+dist/
 
 # dk:proposed
 .gitignore

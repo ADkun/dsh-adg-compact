@@ -194,3 +194,4 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条、README 配置表，四处同改；T-C01 会自动抓到漏改 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |
+| 发版流程 / CI / 版本字段 | docs/releasing.md 的版本表、产物表与排障表跟着改；`node scripts/check-version.mjs` 必须仍 exit 0 |

@@ -239,6 +239,8 @@ node --test package/test/*.test.mjs   # 内核协议、散文、插件接线、�
 Windows 上构建若被沙箱挡住 `%TEMP%`，把 `TMP`/`TEMP` 指到工作区内：
 `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo build --release`。
 
+发版、预编译二进制与版本号规则见 [docs/releasing.md](docs/releasing.md)。
+
 ## 挂载与卸下
 
 挂载：profile 的 `package.json` 里加依赖

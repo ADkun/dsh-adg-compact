@@ -1,0 +1,101 @@
+---
+title: dsh-adg-compact 发布与维护
+owner: adg
+status: current
+last_reviewed: 2026-12-09
+---
+
+# 发布与维护
+
+一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上。人只做三件事：改版本号、打 Tag、验收产出的四份 zip。
+
+适用范围：发版、坏版本处置、依赖与平台维护。日常改动怎么验，见 [testing-guide](testing-guide.md)；插件是什么、怎么装，见 [README](../README.md)。
+
+## 版本号只有一处可改
+
+| 位置 | 谁写 | 谁校验 |
+| --- | --- | --- |
+| `Cargo.toml` 的 `[workspace.package].version` | 人，唯一的真相源 | `scripts/check-version.mjs`，CI 第一道 |
+| `package/package.json` 的 `version` | `node scripts/check-version.mjs --sync` 生成，不手改 | 同一个脚本 |
+| git Tag `vX.Y.Z` | 人打 | CI 的 verify 阶段拿它和上面两处比对 |
+
+每个 `crates/*/Cargo.toml` 必须写 `version.workspace = true`——脚本会遍历 `crates/` 逐个检查，拒绝任何硬编码的 crate 版本。这样一次发布不可能发出两个版本号。
+
+## 一次发布
+
+1. **预检**：跑 [AGENTS](../AGENTS.md) Quality Gates 里可执行的那几行（插件用例、内核用例、`selftest`、版本一致性、`check-docs`）与人工项 M-1；[评] 类的「对抗评审」「冷启动三问」只在发布流程本身改过时补做。M-4 按 [testing-guide](testing-guide.md) 的人工 review 表执行。
+2. **改版本**：编辑 `Cargo.toml` 的版本，然后
+   `node scripts/check-version.mjs --sync`，提交 `release: vX.Y.Z`。
+3. **打 Tag 并推**：
+   `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
+4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
+5. **验收 Release**：四份 zip 与 `SHA256SUMS.txt` 齐全；任取一份解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
+6. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `package/bin/`），起一个 headless 会话折一次。
+
+## CI 的三个阶段
+
+| 阶段 | 机器 | 做什么 | 失败通常意味着 |
+| --- | --- | --- | --- |
+| verify | ubuntu-latest | 版本三方一致；`cargo test --release --locked`；`adgc selftest`；`node --test package/test/`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
+| build | 每个目标一台原生机器 | `cargo build --release --locked --target …`，然后在本机跑 `selftest` | 某个平台的编译链或平台相关代码坏了 |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip 与 `SHA256SUMS.txt`，`gh release create` | 资产命名或权限问题（`contents: write`） |
+
+插件用例只在 verify 跑一次（Linux）；四个平台各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。
+
+**平台契约那条用例在 CI 会 skip**：`fold-e2e` 里「平台能加载这份日志」需要宿主安装包 `@deepseek-ai/dsh-session-format-v3-to-v4`，Linux runner 上没有，用例自动跳过、`node --test` 仍然 exit 0。所以 R1 在 CI 是「未执行」而不是「已通过」——发版必须真机跑 M-1，别把 CI 绿当成 R1 的证明。
+
+## 产物长什么样
+
+| 目标 | 资产名 | 里面 |
+| --- | --- | --- |
+| Windows x64 | `adgc-<version>-x86_64-pc-windows-msvc.zip` | `adgc.exe` |
+| Linux x64 | `adgc-<version>-x86_64-unknown-linux-gnu.zip` | `adgc` |
+| macOS Intel | `adgc-<version>-x86_64-apple-darwin.zip` | `adgc` |
+| macOS Apple Silicon | `adgc-<version>-aarch64-apple-darwin.zip` | `adgc` |
+
+另有 `SHA256SUMS.txt`：下载后先校验再解压——Linux 用 `sha256sum -c SHA256SUMS.txt`，macOS 自带的是 `shasum -a 256 -c SHA256SUMS.txt`。
+
+## 安装一份发布二进制
+
+- **验收发布二进制**：把配置项 `binary` 指向解压出的绝对路径——它是候选顺序的第一位。别只看 `package/bin/`：同一台机器上若存在本地 `target/release/`，那一档会抢先，你测到的其实是自己刚编的版本。
+- 只有目标机没有本地 `target/` 时，放进 `package/bin/` 才会被选中（它排在 `target/debug` 之后、`PATH` 之前）。
+- macOS / Linux 解压后记得 `chmod +x`（CI 打包时已带上可执行位，个别解压工具会丢）。
+- 无论放哪，插件都会先把它 stage 到 `~/.dsh/state/dsh-adg-compact/bin` 再运行：工作区里的可执行文件会以受限身份被拉起，写 `~/.dsh` 一律"拒绝访问"（设计里的 I21）。
+
+## 版本号语义
+
+- 0.x 期间：有行为变化或破坏性改动 → 进 minor（`0.2.0`）；只修缺陷 → patch（`0.2.1`）。
+- 预发布：`v0.2.0-rc.1` 这种带横线的 Tag，CI 会自动标 Pre-release，不占「Latest」。`[workspace.package].version` 也要写成同一个 `0.2.0-rc.1`（含 `-rc.N`）再 `--sync`：Tag 与 Cargo 版本逐字比对，差一个后缀就是 MISMATCH。
+- 1.0 的判据写在 [roadmap](roadmap.md)：四个平台连续两次发布无需改动本工作流、M-4 在 Linux 与 macOS 各有留档、工具 schema / 配置 15 键 / 归档块格式稳定。
+
+## 坏版本与回滚
+
+- **已发布的 Tag 不移动、不重打**：删 Tag 只对本地有效，已经下载的人手里仍留着那个版本号，重打只会让同名 Tag 指向不同内容。
+- 坏版本的处理是**发下一个 patch**，并在旧 Release 的说明里写清「建议升级到 x.y.z+1」；需要时把它改成 Pre-release 或编辑说明，资产与 Tag 都保留。
+- **CI 红了、Release 没建出来**：此时还没有任何人下载过这一版，先试 Actions 的「Re-run failed jobs」（瞬时故障、镜像抽风）；只有确定要改内容时才删远端与本地 Tag 重打同一版。
+- **任一平台构建失败，publish 不会运行**：`publish` 依赖整个 `build` 矩阵，矩阵里一条腿红了，整个 build 判失败，Release 一个资产都不会产出——不会出现「其余平台照常发布」或半套资产。好在这时按上一条走重跑或重打即可，不必为此进一个 patch。
+
+## 维护例行
+
+| 何时 | 做什么 | 算通过 |
+| --- | --- | --- |
+| 每次发版 | 上面的发布流程 | Release 四资产 + 校验和齐全 |
+| 依赖升级 | `cargo update`，必要时调 `workspace.dependencies` | Quality Gates 全绿；发版流程照常 |
+| 升 Rust 底线 | 改 `Cargo.toml` 的 `rust-version` 与 [README](../README.md) 的构建说明 | 四个平台都能编译 |
+| 加平台 | `release` 工作流的 matrix 加一行；[testing-guide](testing-guide.md) 的 M-4 补该平台留档 | 该平台资产出现在 Release |
+| 动归档格式 | 先读设计里的 Block 不变量：块 id 不可复用、只增不减；改变旧归档可读性属破坏性改动 | 旧归档仍能 `unfold` / `recall` |
+| 改文档 | 同步 design / roadmap / testing-guide / 本文与 [AGENTS](../AGENTS.md) | `check-docs` 退出码 0 |
+
+## 首次发版前还缺什么
+
+- 仓库里没有 `LICENSE` 文件，而 `Cargo.toml` 声明 MIT：首次发布前补上，法律文本与声明必须一致。
+- M-4（受限会话下能折）目前只有 Windows 真机记录；Linux / macOS 的首次留档随第一版 Release 一起补。
+
+## 排障
+
+| 症状 | 先看哪里 |
+| --- | --- |
+| verify 报 `MISMATCH` | `node scripts/check-version.mjs vX.Y.Z` 的输出；缺的通常是 `--sync` 那一步 |
+| 某平台编译失败，其余绿 | 该死平台的 build job 日志；常见是缺系统库（`rusqlite` 用 bundled，`zstd` 自带源码）或 runner 镜像过期 |
+| Release 没有资产 | publish job：`gh release create` 的权限（`contents: write`）与资产路径 |
+| 本地 Windows 构建报 LNK1104 | 只影响本地：把 `TMP` / `TEMP` 指进 `_tmp/`，CI 不需要 |

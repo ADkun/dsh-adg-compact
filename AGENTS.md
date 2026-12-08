@@ -2,7 +2,7 @@
 
 DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成一条笔记**，原文进本地归档，随时用 `unfold` / `recall` 原样取回。Rust 内核做字节活（压缩、行偏移、全文检索、削工具输出），Node 插件管说话（何时动手、说什么、失败怎么讲）。四个工具：`fold` / `unfold` / `recall` / `budget`。
 
-阅读顺序（非施工步骤）：想懂它是什么 → `docs/design.md`；想知下一步做什么 → `docs/roadmap.md`；想知道怎么算没改坏 → `docs/testing-guide.md`；只想知道怎么装怎么用 → `README.md`。
+阅读顺序（非施工步骤）：想懂它是什么 → `docs/design.md`；想知下一步做什么 → `docs/roadmap.md`；想知道怎么算没改坏 → `docs/testing-guide.md`；只想知道怎么装怎么用 → `README.md`；要发版或维护版本 → `docs/releasing.md`。
 
 ## 命令
 
@@ -13,6 +13,7 @@ node --test package/test/                           # 插件用例（跑的就�
 cargo test --release                                # Rust 用例
 target/release/adgc.exe selftest                    # 内核自检
 node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（技能装在哪里就换哪里）
+node scripts/check-version.mjs v0.1.0               # 发布前：Tag / Cargo / package.json 三方版本一致
 ```
 
 ## 关键红线
@@ -48,6 +49,8 @@ node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
 | 文档机检 | [机检] `check-docs.mjs .` | exit 0 |
+| 版本一致性 | [机检] `node scripts/check-version.mjs vX.Y.Z` | exit 0 |
+| 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
 | 变更后对抗评审 | [评] 零上下文子代理，按 `docs/testing-guide.md` 的判据逐条挑错 | 无阻断、无严重，一般/建议逐条处置或说明不改的理由 |
 | 冷启动三问 | [评] 只读本文件 60 秒：做什么 / 改 X 读哪份 / 怎么算没改坏 | 三问都答得出 |
 
