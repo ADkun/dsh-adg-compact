@@ -10,3 +10,4 @@ dist/
 # dk:proposed
 .gitignore
 LICENSE
+package-lock.json

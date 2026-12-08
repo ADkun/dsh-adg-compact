@@ -88,9 +88,10 @@ last_reviewed: 2026-12-09
 | 动归档格式 | 先读设计里的 Block 不变量：块 id 不可复用、只增不减；改变旧归档可读性属破坏性改动 | 旧归档仍能 `unfold` / `recall` |
 | 改文档 | 同步 design / roadmap / testing-guide / 本文与 [AGENTS](../AGENTS.md) | `check-docs` 退出码 0 |
 
-## 首次发版前还缺什么
+## 首发之后仍欠什么
 
-- M-4（受限会话下能折）目前只有 Windows 真机记录；Linux / macOS 的首次留档随第一版 Release 一起补。
+- **v0.1.0 已发布**（2026-12-09）：四平台 zip 与 `SHA256SUMS.txt` 齐备，校验和全部对得上；Windows 资产解压后 `adgc selftest` 14/14 通过，Unix 资产保留 0755 可执行位。这次踩过的两个坑已写进 CI：Node 22 不认 `node --test <目录>`（改文件 glob）、表单用例缺 `@deepseek-ai/schemastery`（verify 先 `npm ci --prefix package`）。
+- M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
 
 ## 排障
