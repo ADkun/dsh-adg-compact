@@ -62,3 +62,10 @@ node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（
 ## 过程件
 
 临时文件、试跑探针、真机会话校验脚本、profile 备份一律放 `_tmp/`（已 gitignore，`git check-ignore` 可验）；不进版本控制，也不当文档用。
+
+<!-- dk:begin -->
+本仓库有 dk 索引（一行一文件：职责 / 关系 / 契约 / 约束）。
+· 找该读的文件：dk_map {task} 按任务查，已知路径就 dk_get {paths}；别搜完才动手。
+· 改某个文件前：先 dk_get 看 R（连带要看的文件）与新鲜度；卡 stale 就先重读源码再改。
+· 改完：dk_put 写回你改过的文件（F、R 必写；A、S 没有就省）。
+<!-- dk:end -->
