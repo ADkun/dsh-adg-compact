@@ -7,8 +7,8 @@ window.__ModuleLoader__.load({
     const inject = ["slots", "locale", "configForms", "remote", "remote.session"];
 
     // The Host service is plain JavaScript, so its client projection is declared
-    // here instead of arriving in a generated package: four zero-argument calls,
-    // strict-marked as the client gateway requires, with no schema to drift.
+    // here instead of arriving in a generated package: four zero-argument calls
+    // with src-json results, so there is no schema to drift.
     const UPDATE_CONTRIBUTION = {
       package: NS,
       descriptors: ["status", "checkUpdate", "downloadCore", "installUpdate"].map((method) => ({
