@@ -36,7 +36,13 @@ jobs:
         with:
           node-version: '22'
       - name: Tag, Cargo.toml and package.json must agree
-        run: node scripts/check-version.mjs "${GITHUB_REF_NAME}"
+        run: |
+          # A dispatch run has a branch name where a tag release has a version.
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            node scripts/check-version.mjs "${GITHUB_REF_NAME}"
+          else
+            node scripts/check-version.mjs
+          fi
       - name: Install what the form tests need
         run: npm ci --prefix package --no-audit --no-fund
       - uses: dtolnay/rust-toolchain@stable
