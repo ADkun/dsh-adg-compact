@@ -9,7 +9,7 @@ DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成�
 ```sh
 export TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp   # 缺了它 zstd 的链接器会失败
 cargo build --release                               # 内核；改过 Rust 必须先跑，再跑 Node 用例
-node --test package/test/                           # 插件用例（跑的就是上面那个 exe）
+node --test package/test/*.test.mjs                 # 插件用例（跑的就是上面那个 exe）
 cargo test --release                                # Rust 用例
 target/release/adgc.exe selftest                    # 内核自检
 node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（技能装在哪里就换哪里）
@@ -32,7 +32,7 @@ node scripts/check-version.mjs v0.1.0               # 发布前：Tag / Cargo / 
 
 | 改什么 | 怎么生效 | 怎么复核 |
 | --- | --- | --- |
-| `package/index.js` `lib/` | 宿主重新加载插件（新会话或重启 dsh） | `node --test package/test/`；真机折一次看日志 |
+| `package/index.js` `lib/` | 宿主重新加载插件（新会话或重启 dsh） | `node --test package/test/*.test.mjs`；真机折一次看日志 |
 | 配置项（schema 里的键） | 即时生效：插件每次读配置都现取，不用重启 | 同一会话里改一次值，再让一次调用经过它 |
 | `crates/**` | `cargo build --release`；内核按 `sha256` 前 12 位 stage 成新副本，下次 spawn 自动换 | `cargo test --release`、`selftest`；真机日志里的副本哈希 |
 | `package/client.js` | web GUI 刷新页面即生效 | `client.test`；设置页点开看一遍 |
@@ -44,7 +44,7 @@ node scripts/check-version.mjs v0.1.0               # 发布前：Tag / Cargo / 
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/` | 100 通过、0 失败 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 100 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 56 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |

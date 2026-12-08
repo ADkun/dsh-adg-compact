@@ -46,7 +46,7 @@ jobs:
       - name: Kernel self-check
         run: ./target/release/adgc selftest
       - name: Plugin tests (they run the binary this job just built)
-        run: node --test package/test/
+        run: node --test "package/test/*.test.mjs"
 
   build:
     needs: verify
