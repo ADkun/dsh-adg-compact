@@ -226,6 +226,8 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 
 说明：为在短会话里可观测 M-10 / M-12 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `noteFoldRatio` / `minFoldTokens` 并置 `summaryEffort: low`；被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立。
 
+版本沿用：v0.4.0 只改工具输出减重与暂存（`slim.rs`、`shape.rs`、store 的 `tool_spill`、server 的 `spill.put`），折叠决策与写日志路径（`fold.mjs`、`kernel.mjs`、`plan.rs`、`prompt.rs`）零改动，归档写入仅等价重构（`Store::put` 委托 `insert_block`，blocks 表与 payload 目录语义不变）。故上表 v0.3.1 的 M-1 / M-10 / M-12 真机结论对本版继续适用，不因本次发版重跑；若要给某个版本单独留真机戳，按上表判据补跑即可。
+
 ## 变更时要求
 
 | 改什么 | 必须补什么 |
