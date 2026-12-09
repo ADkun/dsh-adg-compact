@@ -45,7 +45,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 135 通过、0 失败 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 156 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 92 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
@@ -55,6 +55,13 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 | 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + 插件 tgz + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
 | 变更后对抗评审 | [评] 零上下文子代理，按 `docs/testing-guide.md` 的判据逐条挑错 | 无阻断、无严重，一般/建议逐条处置或说明不改的理由 |
 | 冷启动三问 | [评] 只读本文件 60 秒：做什么 / 改 X 读哪份 / 怎么算没改坏 | 三问都答得出 |
+
+## 值班细节
+
+- 二进制被占用时只按 PID 杀 `adgc.exe`；不要杀 `node.exe`（那是宿主）。
+- 事件顺序是硬契约，不是风格问题：动它之前读 `docs/design.md` 的 FoldRun 状态机与 I13–I17，以及平台的 surface 校验。
+- 文案属于行为：提醒措辞会改变模型是否继续干活，改完要在真机上跑一次对照，不能只看单测。
+- 停下并升级人的场合：平台的校验与 design 的不变量冲突、需要在会话里改 `system` 头或工具规范值、或者要引入新的日志事件类型。
 
 ## 能力边界
 

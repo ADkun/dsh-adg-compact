@@ -13,7 +13,7 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 135 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 156 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 92 通过（2 + 83 + 7） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
@@ -158,10 +158,14 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-C02 | 配置 | 中英词条齐全；表单拒绝的与 schema 拒绝的一致 | — | `client.test`「it offers both languages for every label it renders」/「the form refuses exactly what the schema refuses」 |
 | T-C03 | 配置 | 会话中途改值下一次调用即生效 | — | `plugin.test`「a setting saved mid-session is already in force on the next call」 |
 | T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
-| T-C05 | 界面 | 四个槽位都注册；客户端与宿主同名 | — | `client.test`「it lands in all four places the UI can show it」/「the client names the same plugin the server does」 |
+| T-C05 | 界面 | 五个槽位都注册（含输入框上方的折叠状态条，id `adgc-fold`、order 10）；客户端与宿主同名 | — | `client.test`「it lands in all five places the UI can show it」/「the client names the same plugin the server does」 |
 | T-C06 | 工具 | 四个工具的 schema 与输出契约完整 | — | `plugin.test`「registers four tools with complete output contracts」/「the fold tool says why it needs a session」 |
 | T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
 | T-C08 | 总开关 | 关掉之后不碰任何东西 | — | `plugin.test`「a disabled plugin touches nothing」 |
+| T-C09 | 界面 | 折叠状态条只有三态：折叠中（带已等秒数）、已折叠（Xk → Yk + 命中率 chip）、没折成（原因 + 对话未改动）；缺 `after` / `usage` 时降级，绝不印 undefined | FoldNews·I33 | `client.test`「the banner says one of exactly three states, and never prints undefined」/「a fold that reported too little still renders」 |
+| T-C10 | 界面 | 命中率 = `cacheRead ÷ (input + cacheRead + cacheWrite)`，三项互斥；服务商没报 usage 就不显示 chip，绝不写成 0% | FoldNews·I34 | `client.test`「the cache share is cacheRead over the three exclusive buckets」 |
+| T-C11 | FoldNews | 一条记录从 working 走到 folded / unchanged，没算出来的字段留 null；每会话一条、最多 8 条、可丢 | FoldNews·I32 / ·I33 / ·I35 | `news.test`「a fold is one record that walks from working to folded」/「a fold that did not land keeps the reason and loses nothing else」/「only the newest eight sessions are kept」 |
+| T-C12 | FoldNews | `adgcNews.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；折后能读回同一块号与成本 | FoldNews·I35 / ·I36 | `news.test`「the service serves the table, and a broken store is still not an error」/「a host without a Gateway keeps the fold and registers nothing」；`fold-e2e`「the fold leaves its cost in the log and a record the banner can read」 |
 
 ### 更新与内核下载
 
@@ -173,7 +177,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-D04 | 自更新 | 开发链接与开发克隆被拒绝，绝不覆盖工作树 | I25 / R16 | `update.test`「a linked working copy is never overwritten by the update button」 |
 | T-D05 | 下载 | sha256 对得上才用；对不上就丢弃并报错 | I24 / R15 | `update.test`「a download is used only after its checksum agrees」 |
 | T-D06 | 状态 | 卡片能读到插件版本、平台与内核是否存在 | I27 | `update.test`「the card can say which version and platform it is looking at」 |
-| T-D07 | 服务 | 宿主服务发布四个零参方法，typertRemote 与服务描述符齐全 | I26 | `update.test`「the Host service publishes the four methods the card mounts」；`client.test` 的 UPDATE_CONTRIBUTION 契约用例 |
+| T-D07 | 服务 | 宿主服务发布四个零参方法，typertRemote 与服务描述符齐全 | I26 | `update.test`「the Host service publishes the four methods the card mounts」；`client.test` 的 REMOTE_CONTRIBUTION 契约用例 |
 | T-D08 | 服务 | 宿主没有 `ctx.provide` 时安静退场，不阻断插件 | I26 / R17 | `update.test`「the update service stays quiet where the host publishes none」 |
 | T-D09 | 检查/下载 | 给定 release 能比较版本；核心 zip 校验后解到 binDir；asset digest 可替代 SHA256SUMS | I24 / I27 | `update.test`「checkUpdate compares a supplied release to this package version」/「a kernel download is unzipped into binDir after its checksum agrees」/「an asset digest from GitHub is enough without a separate checksum file」 |
 | T-D10 | 界面 | 受保护 remote 代理（读 `remote.adgcUpdate` 即抛 "without inject"）下设置页仍渲染，不整段空白 | I28 | `client.test`「renders the settings section even when the guarded remote proxy throws on adgcUpdate」 |
@@ -206,7 +210,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
 | 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04 |
-| 更新服务的四个方法与返回形状 | 设置页更新卡（`client.js` 的 `UPDATE_CONTRIBUTION`） | T-D07、`client.test` |
+| 两个服务的方法与返回形状 | 设置页更新卡与折叠状态条（`client.js` 的 `REMOTE_CONTRIBUTION`，两个命名空间共用一次 `$mount`） | T-D07、T-C12、`client.test` |
 | 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
 
 ## 人工 review 项
@@ -227,6 +231,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | M-10 | 真机：一个会话积累到提醒之后重启 DSH，再开同一会话继续，增长从原基线续算而非从 0（提醒/日志体现） | 发版人 |
 | M-11 | 真机：从父会话「创建分支会话」，子会话首步增长从自身 token 起算（不继承父，符合平台约束）；父子之后各算各的 | 发版人 |
 | M-12 | 真机：一个会话反复折到积累出多张笔记后，下一次折叠把全部旧笔记并成一条更高层笔记（现在有笔记就并、无阈值）；新笔记头列出被吞各块号与「摘要于」时间，`unfold` 任一子块号仍取回原始字节；平台能重开该会话 | 发版人 |
+| M-13 | 真机：折一次时输入框上方出现「正在折叠对话 · … · 已 N 秒」，折成后显示「已折叠 N 条消息 · Xk → Yk」与命中率 chip，8 秒后自己消失；强制折到 90% 时按输入框「停止」，状态条 1 秒内消失；没折成时显示原因与「对话未改动」，20 秒后消失 | 发版人 |
 
 ## 真机验证留档
 
@@ -242,6 +247,15 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 
 版本沿用：v0.4.0 只改工具输出减重与暂存（`slim.rs`、`shape.rs`、store 的 `tool_spill`、server 的 `spill.put`），当时折叠决策未动，故 v0.3.1 的 M-1 / M-10 / M-12 结论对 v0.4.0 继续适用。**v0.4.1 起折叠决策有变**：规划器改由 `Tail` / `open_turn` 判定保护区间（`plan.rs`、`fold.mjs`、`index.js` 的 open_turn 接线），"折哪一段"与 M-1 / M-12 直接相关，发 v0.4.1 前应按上表判据重跑 M-1 与 M-12；作者已在另一真机会话中验证功能通过，但未留正式判据，发版时应补跑并记录。
 
+**v0.6.0 真机留档（本机 Windows，2026-12-10）**：本次只新增折叠状态条（`client.js` 的 `FoldNewsDock` 与 `lib/news-service.mjs`），不碰折叠决策本身，故 M-10 / M-12 的 v0.3.1 结论继续适用。
+
+| 项 | 结果（v0.6.0 · Windows） | 复核做法与判据 |
+| --- | --- | --- |
+| M-1 | 通过 | `dsh adgtry --json` 真会话读三份大文件后调 `fold`（9 条 → 1 条笔记，9,601 → 184 token，块 `bab8af96a12`）；日志四事件相邻有序（start → summary → 带 `surfaceOp: replace` 的 user/message → end），`compaction/summary.usage` 被平台校验器接受；`--session-id` resume 同会话，模型能看到那条笔记并继续 |
+| M-13 | 通过 | 真 web 实例折一次：出现「正在折叠对话 · 8 条消息 · 约 5.1k token / 已 4 秒」，折成后显示「已折叠 N 条消息 · Xk → Yk」+「缓存 97%」chip；与输入卡同宽同中线、一行 30px；8 秒后自行消失。芯片的 97% 来自真热路 usage（新输入 753 / 命中 21.1k / 输出 952），非猜测 |
+
+本次由真机 GUI 抓出两个单测漏掉的缺陷并已修：同一 package 二次 `$mount` 被 typert 注册表拒绝（两个命名空间改用一次 `$mount`）、Remote 返回是 `{ok, value}` 信封而原代码把信封当表读（状态条因此恒不可见）。对应机检是 `client.test` 的「it mounts exactly one Remote contribution…」与「a Remote answer is unwrapped only when it succeeded」。
+
 ## 变更时要求
 
 | 改什么 | 必须补什么 |
@@ -251,6 +265,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 提示词模板 | `adgc-core` 的 `prompt` 用例（冷热各一），外加 `fold-e2e` 的 focus 用例 |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条、README 配置表，四处同改；T-C01 会自动抓到漏改 |
+| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染，以及用假时钟驱动有状态外壳的轮询/切会话清空/8s·20s 自动消失/悬停暂停；`news.test` 的存储与降级；`fold-e2e` 的"折后能读回记录"一条；design 的 FoldNews 不变量与 R22 同步 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |

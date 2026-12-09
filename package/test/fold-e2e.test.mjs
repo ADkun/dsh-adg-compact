@@ -110,8 +110,13 @@ function mount({ meter, llm, config }) {
   const disposers = []
   const tools = new Map()
   const handlers = new Map()
+  const provided = {}
   const ctx = {
     logger: { debug() {} },
+    provide(key, service) {
+      provided[key] = service
+      return () => { delete provided[key] }
+    },
     effect(fn) {
       const disposer = fn()
       if (typeof disposer === 'function') disposers.push(disposer)
@@ -133,6 +138,7 @@ function mount({ meter, llm, config }) {
   return {
     tools,
     handlers,
+    provided,
     archive,
     close: async () => {
       for (const dispose of disposers.reverse()) dispose()
@@ -209,6 +215,9 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.equal(summary.data.model, 'deepseek-chat')
   assert.equal(summary.data.llmStreamCall, true)
   assert.deepEqual(summary.data.summary, [{ type: 'text', text: 'plan: a rust kernel does the bytes' }])
+  // This fake provider reports no usage, so the platform's optional field is simply
+  // absent - never a fabricated zero.
+  assert.equal('usage' in summary.data, false)
 
   assert.equal(replacement.type, 'user/message')
   assert.deepEqual(replacement.options.surfaceOp, { op: 'replace', startSeq: 3, endSeq: 4 })
@@ -248,6 +257,45 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.match(last.content[0].text, /\u201cwe need a rust kernel for folding\u201d/)
   assert.match(last.content[0].text, /Fold that stretch into the note your instructions describe\.$/)
   assert.doesNotMatch(last.content[0].text, /you are a tool/)
+})
+
+test('the fold leaves its cost in the log and a record the banner can read', async (t) => {
+  const { session, appends } = fakeSession()
+  const usage = { inputTokens: 120, cacheReadTokens: 11880, cacheWriteTokens: 0, outputTokens: 34 }
+  const llm = {
+    async *stream() {
+      yield { type: 'usage', usage }
+      yield { type: 'text-delta', text: 'plan: ' }
+      yield { type: 'text-delta', text: 'a rust kernel does the bytes' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const mount_ = mount({ meter: fakeMeter(), llm })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.status, 'folded')
+
+  // The platform's own usage field on compaction/summary: the request's cost
+  // belongs in the log, where the UI and the usage projection can find it.
+  const summary = appends.find((event) => event.type === 'compaction/summary')
+  assert.deepEqual(summary.data.usage, usage)
+
+  // And the banner reads back the same fold through the Remote method's shape.
+  const table = mount_.provided.adgcNews.latest()
+  assert.equal(typeof table, 'object')
+  const record = table.sessions['session-test']
+  assert.equal(record.phase, 'done')
+  assert.equal(record.outcome, 'folded')
+  assert.equal(record.messages, 2)
+  assert.equal(record.before, 12000)
+  assert.equal(record.after, 60)
+  assert.equal(record.block, value.block)
+  assert.equal(record.model, 'deepseek/deepseek-chat')
+  assert.equal(record.warm, true)
+  assert.deepEqual(record.usage, usage)
+  assert.deepEqual(record.turns, [1, 1])
+  assert.ok(record.endedAt >= record.startedAt)
 })
 
 test('a real fold persists the baseline, and a resumed session continues from it', async (t) => {
@@ -361,6 +409,11 @@ test('a failed summary writes neither an event nor a block', async (t) => {
   // Nothing to unwind: the span is only archived after the note is in hand.
   assert.equal(appends.length, 0)
   assert.equal(blocksIn(mount_.archive), 0)
+  // It waited, so the banner is told - with the reason, and that nothing changed.
+  const record = mount_.provided.adgcNews.latest().sessions['session-test']
+  assert.equal(record.phase, 'done')
+  assert.equal(record.outcome, 'unchanged')
+  assert.match(record.reason, /the upstream went away/)
 })
 
 test('a replacement the log refuses still closes the bracket', async (t) => {
@@ -381,6 +434,11 @@ test('a replacement the log refuses still closes the bracket', async (t) => {
   // when the replacement fails, and it carries the reason.
   assert.deepEqual(appends.map((event) => event.type), ['compaction/start', 'compaction/summary', 'compaction/end'])
   assert.match(appends[2].data.error, /the log refused the replacement/)
+  // The banner reads the same failure, and says the conversation is unchanged.
+  const record = mount_.provided.adgcNews.latest().sessions['session-test']
+  assert.equal(record.phase, 'done')
+  assert.equal(record.outcome, 'unchanged')
+  assert.match(record.reason, /the log refused the replacement/)
 })
 
 test('a span that moved while it was being folded is left alone', async (t) => {
@@ -405,6 +463,9 @@ test('a span that moved while it was being folded is left alone', async (t) => {
     /changed while it was being folded/,
   )
   assert.equal(appends.length, 0)
+  const record = mount_.provided.adgcNews.latest().sessions['session-test']
+  assert.equal(record.outcome, 'unchanged')
+  assert.match(record.reason, /changed while it was being folded/)
 })
 
 /**

@@ -29,6 +29,7 @@ import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompaction
 import { binaryCandidates, binaryName } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
+import { createFoldNews, registerNewsService } from './lib/news-service.mjs'
 
 export const name = 'dsh-adg-compact'
 export const inject = ['tools']
@@ -392,6 +393,11 @@ export function apply(ctx, config) {
   }
   ctx.effect(() => registerUpdateService(ctx, { packageDir, binDir, log, binary: binaryInfo }), NS + ': update service')
 
+  // What a fold is doing, for the banner above the input box. Memory only, one
+  // record per Session, gone with the plugin fiber like everything else here.
+  const news = createFoldNews()
+  ctx.effect(() => registerNewsService(ctx, { news, log }), NS + ': news service')
+
   const meter = () => ctx.get('tokenMeter')
   const llm = () => ctx.get('llm')
 
@@ -400,7 +406,7 @@ export function apply(ctx, config) {
   // instead of starting from zero. See ensureGrowthState / saveGrowthState.
   const baselines = new WeakMap()
 
-  ctx.effect(() => ctx.tools.register(foldTool({ cfg, kernel, meter, llm, log, baselines })), NS + ': register fold')
+  ctx.effect(() => ctx.tools.register(foldTool({ cfg, kernel, meter, llm, log, baselines, news })), NS + ': register fold')
   ctx.effect(() => ctx.tools.register(unfoldTool({ kernel })), NS + ': register unfold')
   ctx.effect(() => ctx.tools.register(recallTool({ cfg, kernel })), NS + ': register recall')
   ctx.effect(() => ctx.tools.register(budgetTool({ cfg, kernel, meter })), NS + ': register budget')
@@ -408,8 +414,8 @@ export function apply(ctx, config) {
   const slimmer = createSlimmer({ cfg, kernel, log })
   ctx.on('tools/post-execute', (exec, result, next) => slimmer(exec, result, next))
 
-  const forceFold = createForcedFold({ cfg, kernel, meter, llm, baselines, log })
-  const coldFold = createColdFolder({ cfg, kernel, meter, llm, baselines, log })
+  const forceFold = createForcedFold({ cfg, kernel, meter, llm, baselines, log, news })
+  const coldFold = createColdFolder({ cfg, kernel, meter, llm, baselines, log, news })
 
   // A notice rides the step it was computed for: appending after the inner
   // listener lets every other context source settle first.
@@ -504,7 +510,7 @@ function currentTokens(meter, session) {
 // ------------------------------------------------------------------ fold tool
 
 function foldTool(deps) {
-  const { cfg, kernel, meter, llm, log, baselines } = deps
+  const { cfg, kernel, meter, llm, log, baselines, news } = deps
   return {
     name: 'fold',
     description:
@@ -558,7 +564,7 @@ function foldTool(deps) {
     async execute(args, exec) {
       const session = sessionOf(exec)
       const focus = args && typeof args.focus === 'string' ? args.focus : undefined
-      const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal: exec.signal, log })
+      const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal: exec.signal, log, news })
       if (result.status === 'folded') {
         const settled = currentTokens(meter(), session)
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
@@ -582,7 +588,7 @@ function foldTool(deps) {
  * only irreversible act - the append - comes last, after the note is known to be
  * smaller than what it replaces.
  */
-async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, signal, log }) {
+async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, signal, log, news = null }) {
   const nodes = readSurface(session, meter)
   // An empty surface is not a kernel error: it is the ordinary answer for a
   // session that has barely started, and saying so beats a failed round trip.
@@ -665,133 +671,160 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   const rules = String(rendered.body.rules)
   const directive = String(rendered.body.directive)
   const frame = language === 'Chinese' ? 'zh' : 'en'
-  const summary = await summarise({
-    session,
-    span,
-    llm,
-    rules,
-    directive,
-    maxTokens: budget,
-    model: cfg.summaryModel,
-    effort: cfg.summaryEffort,
-    // The shape the prompt was rendered for, and the prefix that decision was made
-    // on: deciding again inside summarise would let the guide and the request drift
-    // apart in the one direction this guard does not cover, and it walks the whole
-    // surface a second time for nothing.
-    cold: shapeCold,
-    prefix,
-    signal,
-  })
-  // Whether the prefix was reused is the whole economics of a warm fold, and it
-  // is invisible unless it is said out loud.
-  log('summary on ' + summary.provider + '/' + summary.model + ' (' + (summary.warm ? 'warm' : 'cold') + '): ' +
-    describeUsage(summary.usage))
-  const note = summary.text.trim()
-  if (!note) throw new Error('the summariser returned nothing; the conversation was not changed')
-
-  // 2. Archive, once the note is known to exist. Doing it earlier would leave an
-  // orphan block behind every refused or truncated summary.
-  const put = await call(kernel, 'archive.put', { session: String(session.id), kind: 'fold' }, original, signal)
-  const block = String(put.body.block_id)
-
-  // 3. Append the pricing record and the replacement adjacently.
+  // Past this point the user is waiting on one model call - the only part of a
+  // fold that takes real time. Everything above answers in milliseconds and
+  // never reaches anyone, so it is not news. See lib/news-service.mjs.
   const compactionId = newCompactionId()
-  // Every earlier note the span swallowed keeps its own archived block; the merged
-  // note names them, so unfold still reaches each original through its child.
-  const mergedBlocks = span.filter((node) => node.checkpoint).map(blockOfNode).filter(Boolean)
-  const noteMessage = userMessage({
-    text: renderNote(note, {
-      language: frame,
-      at: formatStamp(Date.now()),
+  if (news) news.begin(session, { id: compactionId, messages: span.length, before })
+  try {
+    const summary = await summarise({
+      session,
+      span,
+      llm,
+      rules,
+      directive,
+      maxTokens: budget,
+      model: cfg.summaryModel,
+      effort: cfg.summaryEffort,
+      // The shape the prompt was rendered for, and the prefix that decision was made
+      // on: deciding again inside summarise would let the guide and the request drift
+      // apart in the one direction this guard does not cover, and it walks the whole
+      // surface a second time for nothing.
+      cold: shapeCold,
+      prefix,
+      signal,
+    })
+    // Whether the prefix was reused is the whole economics of a warm fold, and it
+    // is invisible unless it is said out loud.
+    log('summary on ' + summary.provider + '/' + summary.model + ' (' + (summary.warm ? 'warm' : 'cold') + '): ' +
+      describeUsage(summary.usage))
+    const note = summary.text.trim()
+    if (!note) throw new Error('the summariser returned nothing; the conversation was not changed')
+
+    // 2. Archive, once the note is known to exist. Doing it earlier would leave an
+    // orphan block behind every refused or truncated summary.
+    const put = await call(kernel, 'archive.put', { session: String(session.id), kind: 'fold' }, original, signal)
+    const block = String(put.body.block_id)
+
+    // 3. Append the pricing record and the replacement adjacently.
+    // Every earlier note the span swallowed keeps its own archived block; the merged
+    // note names them, so unfold still reaches each original through its child.
+    const mergedBlocks = span.filter((node) => node.checkpoint).map(blockOfNode).filter(Boolean)
+    const noteMessage = userMessage({
+      text: renderNote(note, {
+        language: frame,
+        at: formatStamp(Date.now()),
+        block,
+        lines: Number(put.body.lines) || 1,
+        messages: span.length,
+        fromTurn: span[0].turn,
+        toTurn: span[span.length - 1].turn,
+        ...(mergedBlocks.length ? { merged: mergedBlocks } : {}),
+      }),
+      source: { kind: 'compact-checkpoint', compactionId, block },
+    })
+
+    let after = 0
+    if (meter && typeof meter.estimateMessage === 'function') {
+      try {
+        after = Number(meter.estimateMessage(noteMessage)) || 0
+      } catch {
+        after = 0
+      }
+    }
+    if (after === 0) after = Math.max(1, Math.round(noteMessage.content[0].text.length / 3.6))
+
+    // A note that is not smaller is a note that costs money for nothing.
+    if (after >= before) {
+      throw new Error('the note would not be smaller than the span (' + after + ' >= ' + before + ' tokens); the conversation was not changed')
+    }
+
+    // The note exists, the block exists, and the note is smaller: this fold lands
+    // unless the surface moves under it, so the numbers are worth reporting now.
+    if (news) {
+      news.prepared(session, {
+        after, block,
+        model: summary.provider + '/' + summary.model,
+        warm: summary.warm,
+        usage: summary.usage,
+        turns: [span[0].turn, span[span.length - 1].turn],
+      })
+    }
+
+    const firstSeq = span[0].seq
+    const lastSeq = span[span.length - 1].seq
+    const shadowedSeqs = span.map((node) => node.seq)
+
+    // Every append must land on the surface this plan was made for. Anything else
+    // (a compaction, a rewind) means the range no longer means what it did.
+    const live = new Set(session.surface.nodes)
+    if (!shadowedSeqs.every((seq) => live.has(seq))) {
+      throw new Error('the conversation changed while it was being folded; nothing was replaced')
+    }
+
+    // The durable bracket. The platform reads an unmatched `compaction/start` as the
+    // compaction lock, and a `compaction/summary` with no start before it makes the
+    // whole session log unloadable - a fold that looks fine today and a session that
+    // will not open tomorrow.
+    const state = turnState(session)
+    const lifecycle = { compactionId, turn: state.openTurn !== undefined ? state.openTurn : state.lastTurn || null }
+    session.append('compaction/start', lifecycle)
+    try {
+      const summaryEvent = session.append('compaction/summary', {
+        compactionId,
+        summary: [{ type: 'text', text: note }],
+        shadowedRange: { start: firstSeq, end: lastSeq },
+        shadowedSeqs,
+        // The platform subtracts this from its own heuristic total, so it must be
+        // the same estimator's price - not the routed one the model was billed.
+        shadowedTokenCount: shadowedHeuristic,
+        provider: summary.provider,
+        model: summary.model,
+        maxTokens: summary.maxTokens,
+        // The platform's own field for this request's cost. Without it the fold's
+        // tokens are invisible in the UI and absent from the host's usage projection.
+        ...(summary.usage ? { usage: summary.usage } : {}),
+        rawOutput: [{ type: 'text', text: note }],
+        llmStreamCall: true,
+      })
+      session.append('user/message', noteMessage, {
+        surfaceOp: { op: 'replace', startSeq: firstSeq, endSeq: lastSeq },
+        sourceEventSeqs: [summaryEvent.seq, ...shadowedSeqs],
+      })
+    } catch (error) {
+      // One closing attempt: a dangling start would block every later compaction.
+      try {
+        session.append('compaction/end', { ...lifecycle, error: message(error) })
+      } catch {
+        // the log refused every write; nothing left to say
+      }
+      throw error
+    }
+    try {
+      session.append('compaction/end', lifecycle)
+    } catch (error) {
+      // The replacement already landed: the fold is real even if the closing
+      // marker is missing, so this is reported and not thrown.
+      log('folded, but the closing compaction/end could not be written: ' + message(error))
+    }
+
+    if (news) news.landed(session)
+
+    log('folded ' + span.length + ' messages into ' + block + ' (' + before + ' -> ' + after + ' tokens, ' +
+      (summary.warm ? 'warm prompt: the session prefix was reused' : 'cold prompt: rules, span and ask only') + ')')
+    return {
+      status: 'folded',
       block,
-      lines: Number(put.body.lines) || 1,
+      from_turn: span[0].turn,
+      to_turn: span[span.length - 1].turn,
       messages: span.length,
-      fromTurn: span[0].turn,
-      toTurn: span[span.length - 1].turn,
-      ...(mergedBlocks.length ? { merged: mergedBlocks } : {}),
-    }),
-    source: { kind: 'compact-checkpoint', compactionId, block },
-  })
-
-  let after = 0
-  if (meter && typeof meter.estimateMessage === 'function') {
-    try {
-      after = Number(meter.estimateMessage(noteMessage)) || 0
-    } catch {
-      after = 0
+      before,
+      after,
     }
-  }
-  if (after === 0) after = Math.max(1, Math.round(noteMessage.content[0].text.length / 3.6))
-
-  // A note that is not smaller is a note that costs money for nothing.
-  if (after >= before) {
-    throw new Error('the note would not be smaller than the span (' + after + ' >= ' + before + ' tokens); the conversation was not changed')
-  }
-
-  const firstSeq = span[0].seq
-  const lastSeq = span[span.length - 1].seq
-  const shadowedSeqs = span.map((node) => node.seq)
-
-  // Every append must land on the surface this plan was made for. Anything else
-  // (a compaction, a rewind) means the range no longer means what it did.
-  const live = new Set(session.surface.nodes)
-  if (!shadowedSeqs.every((seq) => live.has(seq))) {
-    throw new Error('the conversation changed while it was being folded; nothing was replaced')
-  }
-
-  // The durable bracket. The platform reads an unmatched `compaction/start` as the
-  // compaction lock, and a `compaction/summary` with no start before it makes the
-  // whole session log unloadable - a fold that looks fine today and a session that
-  // will not open tomorrow.
-  const state = turnState(session)
-  const lifecycle = { compactionId, turn: state.openTurn !== undefined ? state.openTurn : state.lastTurn || null }
-  session.append('compaction/start', lifecycle)
-  try {
-    const summaryEvent = session.append('compaction/summary', {
-      compactionId,
-      summary: [{ type: 'text', text: note }],
-      shadowedRange: { start: firstSeq, end: lastSeq },
-      shadowedSeqs,
-      // The platform subtracts this from its own heuristic total, so it must be
-      // the same estimator's price - not the routed one the model was billed.
-      shadowedTokenCount: shadowedHeuristic,
-      provider: summary.provider,
-      model: summary.model,
-      maxTokens: summary.maxTokens,
-      rawOutput: [{ type: 'text', text: note }],
-      llmStreamCall: true,
-    })
-    session.append('user/message', noteMessage, {
-      surfaceOp: { op: 'replace', startSeq: firstSeq, endSeq: lastSeq },
-      sourceEventSeqs: [summaryEvent.seq, ...shadowedSeqs],
-    })
   } catch (error) {
-    // One closing attempt: a dangling start would block every later compaction.
-    try {
-      session.append('compaction/end', { ...lifecycle, error: message(error) })
-    } catch {
-      // the log refused every write; nothing left to say
-    }
+    // It waited, then did not land: the conversation is exactly as it was.
+    if (news) news.refused(session, message(error))
     throw error
-  }
-  try {
-    session.append('compaction/end', lifecycle)
-  } catch (error) {
-    // The replacement already landed: the fold is real even if the closing
-    // marker is missing, so this is reported and not thrown.
-    log('folded, but the closing compaction/end could not be written: ' + message(error))
-  }
-
-  log('folded ' + span.length + ' messages into ' + block + ' (' + before + ' -> ' + after + ' tokens, ' +
-    (summary.warm ? 'warm prompt: the session prefix was reused' : 'cold prompt: rules, span and ask only') + ')')
-  return {
-    status: 'folded',
-    block,
-    from_turn: span[0].turn,
-    to_turn: span[span.length - 1].turn,
-    messages: span.length,
-    before,
-    after,
   }
 }
 
@@ -1603,7 +1636,7 @@ function growthText({ cfg, meter, baselines }, session) {
  * fails leaves the conversation untouched and lets the step proceed - an
  * exception here would turn a full window into a stopped session.
  */
-function createForcedFold({ cfg, kernel, meter, llm, baselines, log }) {
+function createForcedFold({ cfg, kernel, meter, llm, baselines, log, news }) {
   const running = new WeakSet()
   return async function forceFold(session, signal) {
     if (!cfg.enabled || !session) return undefined
@@ -1618,7 +1651,7 @@ function createForcedFold({ cfg, kernel, meter, llm, baselines, log }) {
     try {
       // A forced fold drops the soft window: at the ceiling the choice is folding
       // or overflowing, and the newest user message is still protected.
-      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, relax: true, signal, log })
+      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, relax: true, signal, log, news })
       if (result.status === 'folded') {
         const settled = currentTokens(service, session)
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
@@ -1649,7 +1682,7 @@ function createForcedFold({ cfg, kernel, meter, llm, baselines, log }) {
  * It fires at the first step of a turn and nowhere else: mid-turn the cache is
  * warm by definition, and the ordinary forced fold owns that decision.
  */
-function createColdFolder({ cfg, kernel, meter, llm, baselines, log }) {
+function createColdFolder({ cfg, kernel, meter, llm, baselines, log, news }) {
   const running = new WeakSet()
   return async function coldFold(session, payload) {
     if (!cfg.enabled || !session || !payload) return false
@@ -1666,7 +1699,7 @@ function createColdFolder({ cfg, kernel, meter, llm, baselines, log }) {
     const quiet = Math.round(idle)
     try {
       const service = meter()
-      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, cold: true, signal: payload.signal, log })
+      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, cold: true, signal: payload.signal, log, news })
       if (result.status === 'folded') {
         const settled = currentTokens(service, session)
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })

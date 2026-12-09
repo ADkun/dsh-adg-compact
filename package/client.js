@@ -6,10 +6,13 @@ window.__ModuleLoader__.load({
     const NS = "dsh-adg-compact";
     const inject = ["slots", "locale", "configForms", "remote", "remote.session"];
 
-    // The Host service is plain JavaScript, so its client projection is declared
-    // here instead of arriving in a generated package: four zero-argument calls
-    // with src-json results, so there is no schema to drift.
-    const UPDATE_CONTRIBUTION = {
+    // The Host services are plain JavaScript, so their client projection is
+    // declared here instead of arriving in a generated package: zero-argument
+    // calls with src-json results, so there is no schema to drift. One package,
+    // one mount: the registry keys a Remote contribution by its package name and
+    // refuses a second registration of the same package, so both namespaces ship
+    // in this single descriptor list.
+    const REMOTE_CONTRIBUTION = {
       package: NS,
       descriptors: ["status", "checkUpdate", "downloadCore", "installUpdate"].map((method) => ({
         id: NS + "#" + method,
@@ -21,7 +24,19 @@ window.__ModuleLoader__.load({
         // src-json is the codec the Gateway's source service uses itself: a
         // zero-argument call with a JSON result needs no schema to decode.
         result: { mode: "src-json" },
-      })),
+      })).concat([{
+        // The fold banner's channel: one call that serves every Session at once.
+        // The Gateway derives a method's arguments from its own signature, so a
+        // call with no parameters is the one shape that cannot drift; the banner
+        // picks its own Session out of the returned table.
+        id: NS + "#latest",
+        service: "adgcNews",
+        namespace: "adgcNews",
+        method: "latest",
+        invocation: { kind: "direct" },
+        parameters: [],
+        result: { mode: "src-json" },
+      }]),
     };
 
     const zh = {
@@ -84,6 +99,24 @@ window.__ModuleLoader__.load({
       numberRequiredOff: "这一项不能留空；不想启用就填 0。",
       numberRequiredMin: "这一项不能留空；最小 {min}。",
       invalidPercent: "请填 {min} 到 {max} 之间的百分比。",
+      newsWorking: "正在折叠对话",
+      newsMessages: "{messages} 条消息",
+      newsAbout: "约 {tokens} token",
+      newsFolded: "已折叠 {messages} 条消息",
+      newsTokens: "{before} → {after} token",
+      newsNothing: "这次没折成",
+      newsReason: "：{reason}",
+      newsUnchanged: "对话未改动",
+      newsElapsed: "已 {sec} 秒",
+      newsCacheHit: "缓存 {rate}%",
+      newsCacheMiss: "未命中缓存",
+      newsDismiss: "关闭",
+      newsCost: "新输入 {input} · 命中 {cache} · 写出 {write} · 输出 {out}",
+      newsRouteWarm: "热路：前缀原样重放",
+      newsRouteCold: "冷路：只发规则、被折段与要求",
+      newsTook: "耗时 {sec} 秒",
+      newsBlock: "块 {block}，unfold 可取回原文",
+      newsTurns: "第 {from}–{to} 轮",
       updateTitle: "更新与内核",
       updatePlugin: "插件版本",
       updateCheck: "检查更新",
@@ -165,6 +198,24 @@ window.__ModuleLoader__.load({
       numberRequiredOff: "This one cannot be empty; enter 0 to turn it off.",
       numberRequiredMin: "This one cannot be empty; the minimum is {min}.",
       invalidPercent: "Enter a percentage between {min} and {max}.",
+      newsWorking: "Folding this conversation",
+      newsMessages: "{messages} messages",
+      newsAbout: "about {tokens} tokens",
+      newsFolded: "Folded {messages} messages",
+      newsTokens: "{before} → {after} tokens",
+      newsNothing: "Nothing folded this time",
+      newsReason: ": {reason}",
+      newsUnchanged: "the conversation is unchanged",
+      newsElapsed: "{sec}s",
+      newsCacheHit: "cache {rate}%",
+      newsCacheMiss: "no cache hit",
+      newsDismiss: "Dismiss",
+      newsCost: "new input {input} · cache read {cache} · cache write {write} · output {out}",
+      newsRouteWarm: "warm: the prefix was replayed as it was",
+      newsRouteCold: "cold: rules, the folded stretch and the ask only",
+      newsTook: "took {sec}s",
+      newsBlock: "block {block}; unfold brings the original back",
+      newsTurns: "turns {from}–{to}",
       updateTitle: "Updates and kernel",
       updatePlugin: "Plugin version",
       updateCheck: "Check for updates",
@@ -655,6 +706,293 @@ window.__ModuleLoader__.load({
         h("path", { d: "M16 16l2.6 2.6L21 15.4" }));
     }
 
+    // ------------------------------------------------------------- fold news
+    // The banner above the composer: what a fold is doing, then what it did.
+    // This file only decides how it reads; the numbers come from the Host
+    // (lib/news-service.mjs) and nothing here writes to the conversation.
+
+    const n = {
+      // One line, the width of the composer card: the same width idiom the
+      // shipped status strips use, so it lines up with the input box exactly.
+      // The shipped dock entries' geometry: the composer stack is full width, so
+      // the clearance and the dock inset are subtracted here and the row centred.
+      root: { boxSizing: "border-box", flex: "none", width: "calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))", maxWidth: "calc(var(--dsh-composer-card-max-width, 760px) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))", margin: "0 auto", height: "30px", display: "flex", alignItems: "center", gap: "8px", padding: "0 8px 0 7px", overflow: "hidden", border: "1px solid var(--dsw-alias-border-l1)", borderLeftWidth: "2px", borderLeftStyle: "solid", borderRadius: "8px", background: "var(--dsw-alias-bg-layer-2)", color: "var(--dsw-alias-label-primary)", fontSize: "12px", lineHeight: "1.4", fontFamily: "var(--dsw-font-family)" },
+      icon: { display: "inline-flex", flex: "none", alignItems: "center" },
+      text: { flex: "1", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+      tick: { flex: "none", color: "var(--dsw-alias-label-tertiary)" },
+      chip: { flex: "none", padding: "0 6px", borderRadius: "999px", border: "1px solid var(--dsw-alias-border-l1)", fontSize: "11px", lineHeight: "18px" },
+      close: { flex: "none", width: "18px", height: "18px", padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "14px", lineHeight: "1", cursor: "pointer", color: "var(--dsw-alias-label-tertiary)", background: "transparent", border: 0, borderRadius: "4px" },
+    };
+
+    /** 34k / 1.2M: a token count read in one glance. */
+    function fmtTokens(value) {
+      const total = Number(value) || 0;
+      if (total < 1000) return String(total);
+      if (total < 1000000) {
+        const k = Math.round(total / 100) / 10;
+        return (Number.isInteger(k) ? String(k) : k.toFixed(1)) + "k";
+      }
+      const m = Math.round(total / 100000) / 10;
+      return (Number.isInteger(m) ? String(m) : m.toFixed(1)) + "M";
+    }
+
+    /**
+     * The share of this request served from cache, in whole percent.
+     *
+     * The three buckets are mutually exclusive: inputTokens is the *uncached* new
+     * input, and the billed input is their sum. No usage reported -> null, which
+     * renders as no chip at all; a provider that says nothing has not said "no hit".
+     */
+    function cacheRate(usage) {
+      if (!usage || typeof usage !== "object") return null;
+      const bucket = (value) => {
+        const size = Number(value);
+        return Number.isFinite(size) && size > 0 ? size : 0;
+      };
+      const billed = bucket(usage.inputTokens) + bucket(usage.cacheReadTokens) + bucket(usage.cacheWriteTokens);
+      if (billed <= 0) return null;
+      return Math.round((bucket(usage.cacheReadTokens) / billed) * 100);
+    }
+
+    /** Whether this Session is mid-run: the only signal the banner polls on. */
+    function selectRunning(snapshot) {
+      return !!(snapshot && snapshot.running);
+    }
+
+    /** A Remote answer's payload, or null for a failure (the envelope is {ok,value|error}). */
+    function newsTableOf(answer) {
+      if (!answer || answer.ok !== true) return null;
+      const value = answer.value;
+      return value && typeof value === "object" && value.sessions ? value : null;
+    }
+
+    /**
+     * The cache share as a chip: the one number that tells a warm fold from a cold
+     * one. Two branches, exactly as specified: 60% and up reads "cache N%", anything
+     * lower reads "no cache hit". The exact read/write buckets stay in the hover
+     * bill, so the dismissed middle band still has its real number one hover away.
+     * No usage reported -> no chip at all (never a fabricated 0%).
+     */
+    function cacheChip(record, t) {
+      const rate = cacheRate(record && record.usage);
+      if (rate === null) return null;
+      if (rate >= 60) return { text: t("newsCacheHit").replace("{rate}", String(rate)), tone: "hit" };
+      return { text: t("newsCacheMiss"), tone: "miss" };
+    }
+
+    /** The full bill, on hover only: the banner states the outcome, not the invoice. */
+    function billTitle(record, t) {
+      const parts = [];
+      const usage = record.usage;
+      if (usage) {
+        parts.push(t("newsCost")
+          .replace("{input}", fmtTokens(usage.inputTokens))
+          .replace("{cache}", fmtTokens(usage.cacheReadTokens))
+          .replace("{write}", fmtTokens(usage.cacheWriteTokens))
+          .replace("{out}", fmtTokens(usage.outputTokens)));
+      }
+      if (record.warm === true) parts.push(t("newsRouteWarm"));
+      else if (record.warm === false) parts.push(t("newsRouteCold"));
+      if (record.startedAt && record.endedAt) {
+        parts.push(t("newsTook").replace("{sec}", String(Math.max(0, Math.round((record.endedAt - record.startedAt) / 100) / 10))));
+      }
+      if (record.model) parts.push(record.model);
+      if (record.block) parts.push(t("newsBlock").replace("{block}", record.block));
+      if (Array.isArray(record.turns) && record.turns.length === 2) {
+        parts.push(t("newsTurns").replace("{from}", String(record.turns[0])).replace("{to}", String(record.turns[1])));
+      }
+      return parts.join(" · ");
+    }
+
+    /**
+     * What the banner says, as data - three states and nothing else: a fold in
+     * flight (with the seconds it has taken), a fold that landed (with the cache
+     * share), a fold that did not land (with the reason). Null: nothing to show.
+     */
+    function describeNews(record, t, now) {
+      if (!record || !record.phase || record.phase === "idle") return null;
+      const clock = typeof now === "number" ? now : Date.now();
+      if (record.phase === "working") {
+        const parts = [t("newsWorking")];
+        if (record.messages) parts.push(t("newsMessages").replace("{messages}", String(record.messages)));
+        if (record.before) parts.push(t("newsAbout").replace("{tokens}", fmtTokens(record.before)));
+        return {
+          tone: "working",
+          text: parts.join(" · "),
+          chip: null,
+          elapsed: Math.max(0, Math.round((clock - (Number(record.startedAt) || clock)) / 1000)),
+          title: "",
+        };
+      }
+      if (record.outcome === "folded") {
+        let text = t("newsFolded").replace("{messages}", String(record.messages || 0));
+        if (record.before && record.after) {
+          text += " · " + t("newsTokens").replace("{before}", fmtTokens(record.before)).replace("{after}", fmtTokens(record.after));
+        }
+        return { tone: "folded", text, chip: cacheChip(record, t), elapsed: null, title: billTitle(record, t) };
+      }
+      // The server's reasons often end with their own "the conversation was not
+      // changed"; the sentence already says that, so the tail is dropped.
+      const reason = record.reason ? String(record.reason).replace(/[;,]?\s*(the conversation (was not changed|is unchanged)\.?)$/i, "") : "";
+      const head = reason ? t("newsNothing") + t("newsReason").replace("{reason}", reason) : t("newsNothing");
+      return { tone: "unchanged", text: head + " · " + t("newsUnchanged"), chip: null, elapsed: null, title: "" };
+    }
+
+    /**
+     * The dock entry. It polls only while this Session is running, then twice
+     * more - the fold lands inside the step it began, and the last answer can
+     * arrive after the run ends. Idle Sessions cost nothing.
+     */
+    /** The banner's visible state: one record plus where that record is in its own short life. */
+    function createNewsState() {
+      return { seeded: false, shown: "", record: null, expired: "", closed: "" };
+    }
+
+    /**
+     * Fold one poll into the banner state. Pure, so the rules that matter are
+     * testable in isolation: a fold that already finished before the first look is
+     * history and is never replayed; a fold still in flight is a live fact and is
+     * shown at once; the same id updates in place (working -> done); a new id
+     * replaces the old one and clears its dismissal. A session with nothing to say
+     * yields no record - so a switched-to idle session shows nothing, never the
+     * previous session's fold.
+     */
+    function newsNext(state, table, sessionId) {
+      const next = table && table.sessions ? table.sessions[sessionId] : null;
+      if (!next || !next.phase || next.phase === "idle") {
+        return state.seeded ? state : Object.assign({}, state, { seeded: true });
+      }
+      const id = next.id || "";
+      if (!state.seeded) {
+        return Object.assign({}, state, { seeded: true, shown: id, record: next.phase === "working" ? next : null });
+      }
+      if (id !== state.shown) {
+        return { seeded: true, shown: id, record: next, expired: "", closed: "" };
+      }
+      return Object.assign({}, state, { record: next });
+    }
+
+    /**
+     * The banner as a row. Pure: given a view and a fade it renders, or returns
+     * null. Everything that depends on time lives in the dock below.
+     */
+    function FoldNewsView(props) {
+      const view = props.view;
+      if (!view) return null;
+      const t = props.t;
+      const tint = view.tone === "working"
+        ? "var(--dsw-alias-state-business-primary)"
+        : view.tone === "folded"
+          ? "var(--dsw-alias-state-success-primary)"
+          : "var(--dsw-alias-state-warning-primary)";
+      const chipTint = view.chip && view.chip.tone === "hit"
+        ? "var(--dsw-alias-state-success-primary)"
+        : "var(--dsw-alias-label-tertiary)";
+      return h("div", {
+        role: "status",
+        "aria-live": "polite",
+        "data-adgc-news": view.tone,
+        title: view.title || undefined,
+        onMouseEnter: props.onEnter,
+        onMouseLeave: props.onLeave,
+        style: Object.assign({}, n.root, { borderLeftColor: tint, opacity: props.opacity, transition: props.transition }),
+      },
+        h("span", { style: Object.assign({}, n.icon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
+        h("span", { style: n.text }, view.text),
+        view.chip ? h("span", { style: Object.assign({}, n.chip, { color: chipTint }) }, view.chip.text) : null,
+        view.elapsed === null ? null : h("span", { style: n.tick, "aria-hidden": true }, t("newsElapsed").replace("{sec}", String(view.elapsed))),
+        h("button", { type: "button", "aria-label": t("newsDismiss"), title: t("newsDismiss"), onClick: props.onDismiss, style: n.close }, "×"));
+    }
+
+    /**
+     * The dock entry. It polls while a run is in flight (once a second), then once
+     * more after the run ends - the fold lands inside the step it began, and the
+     * answer can arrive after `running` goes false. An idle session costs two calls
+     * in total, at mount, and nothing after.
+     */
+    function FoldNewsDock(props) {
+      const t = typeof props.t === "function" ? props.t : ((key) => key);
+      const sessionId = typeof props.sessionId === "string" ? props.sessionId : "";
+      const latest = typeof props.latest === "function" ? props.latest : null;
+      // One stable selector, not a fresh closure per render; the guard keeps the
+      // unit-test mount (no hook runtime) able to render this entry.
+      const running = typeof props.useSession === "function" ? props.useSession(selectRunning) : false;
+      const [news, setNews] = React.useState(createNewsState);
+      const [held, setHeld] = React.useState(false);
+      const [entered, setEntered] = React.useState(false);
+      const [, setClock] = React.useState(0);
+      // A paused countdown, tagged with the record it belongs to ({id, ms}), so a
+      // leftover pause from the previous fold can never shorten the next one.
+      const pause = React.useRef(null);
+      const reduceMotion = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      // A different session never inherits the previous one's banner: the panel is
+      // reused across switches, so this cannot be left to unmount.
+      React.useEffect(() => { setNews(createNewsState()); setHeld(false); }, [sessionId]);
+
+      React.useEffect(() => {
+        if (!latest || !sessionId) return undefined;
+        let live = true;
+        let timer = null;
+        let followup = running ? 0 : 1;
+        const schedule = () => { if (live) timer = setTimeout(tick, 1000); };
+        const tick = async () => {
+          timer = null;
+          if (!live) return;
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") { schedule(); return; }
+          let table = null;
+          try { table = await latest(); } catch (error) { table = null; }
+          if (!live) return;
+          setNews((prev) => newsNext(prev, table, sessionId));
+          if (running) { schedule(); return; }
+          // Not running: this poll plus one more, then stop.
+          if (followup > 0) { followup -= 1; schedule(); }
+        };
+        tick();
+        return () => { live = false; if (timer !== null) clearTimeout(timer); };
+      }, [latest, sessionId, running]);
+
+      // The seconds on the working line tick once a second, and stop when it lands.
+      React.useEffect(() => {
+        if (!news.record || news.record.phase !== "working") return undefined;
+        const id = setInterval(() => setClock((value) => value + 1), 1000);
+        return () => clearInterval(id);
+      }, [news.record && news.record.id, news.record && news.record.phase]);
+
+      // A finished fold clears itself: 8s when it landed, 20s when it did not.
+      // Hover pauses the countdown (the remainder is kept); close drops it at once.
+      React.useEffect(() => {
+        const record = news.record;
+        if (!record || record.phase !== "done" || held) return undefined;
+        const total = record.outcome === "folded" ? 8000 : 20000;
+        const paused = pause.current && pause.current.id === record.id ? pause.current.ms : null;
+        const wait = typeof paused === "number" ? paused : total;
+        const began = Date.now();
+        const id = setTimeout(() => setNews((prev) => (prev.record && prev.record.id === record.id ? Object.assign({}, prev, { expired: record.id }) : prev)), wait);
+        return () => { clearTimeout(id); pause.current = { id: record.id, ms: Math.max(0, wait - (Date.now() - began)) }; };
+      }, [news.record && news.record.id, news.record && news.record.phase, news.record && news.record.outcome, held]);
+
+      // A fresh record fades in over 140ms, and does not when the OS asks for less motion.
+      React.useEffect(() => {
+        setEntered(reduceMotion);
+        if (reduceMotion) return undefined;
+        const id = setTimeout(() => setEntered(true), 16);
+        return () => clearTimeout(id);
+      }, [news.record && news.record.id]);
+
+      const view = describeNews(news.record, t, Date.now());
+      if (!view || !news.record) return null;
+      if (news.record.id && (news.record.id === news.expired || news.record.id === news.closed)) return null;
+      return h(FoldNewsView, {
+        view, t,
+        opacity: entered ? 1 : 0,
+        transition: reduceMotion ? "none" : "opacity 140ms ease-out",
+        onEnter: () => setHeld(true),
+        onLeave: () => setHeld(false),
+        onDismiss: () => setNews((prev) => Object.assign({}, prev, { closed: prev.record ? prev.record.id : "" })),
+      });
+    }
+
     function apply(ctx) {
       const t = ctx.locale.bind(NS);
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), "dsh-adg-compact: dictionaries");
@@ -674,23 +1012,45 @@ window.__ModuleLoader__.load({
         get: () => updateRemote,
         subscribe: (listener) => { updateListeners.add(listener); return () => updateListeners.delete(listener); },
       };
+      // The banner's channel, read off the same handle the card follows. A read
+      // before the namespace exists throws "without inject" and would blank the
+      // composer row, so it stays empty until the mount resolves.
+      let newsRemote;
+      // A Remote call answers with an envelope: {ok:true, value} or {ok:false, error}.
+      // The table lives in .value - reading it one level too high is how the banner
+      // first shipped invisible.
+      const latest = async () => {
+        if (!newsRemote || typeof newsRemote.latest !== "function") return null;
+        try { return newsTableOf(await newsRemote.latest()); } catch (error) { return null; }
+      };
       ctx.effect(() => {
         let disposed = false;
         let teardown;
         const mount = async () => {
           if (!ctx.remote || typeof ctx.remote.$mount !== "function") return;
-          const unmount = await ctx.remote.$mount(UPDATE_CONTRIBUTION);
+          const unmount = await ctx.remote.$mount(REMOTE_CONTRIBUTION);
           if (disposed) { unmount(); return; }
           if (typeof ctx.inject !== "function") return;
-          const follow = ctx.inject(["remote.adgcUpdate"], (scope) => {
+          // Two injects, not one: a namespace the Host cannot serve must not hold
+          // the other one back.
+          const followUpdate = ctx.inject(["remote.adgcUpdate"], (scope) => {
             publishUpdateRemote(scope.remote.adgcUpdate);
             return () => publishUpdateRemote(undefined);
           });
-          teardown = () => { try { follow.dispose(); } catch (error) { void error; } unmount(); };
+          const followNews = ctx.inject(["remote.adgcNews"], (scope) => {
+            newsRemote = scope.remote.adgcNews;
+            return () => { newsRemote = undefined; };
+          });
+          teardown = () => {
+            for (const follow of [followUpdate, followNews]) {
+              try { if (follow && typeof follow.dispose === "function") follow.dispose(); } catch (error) { void error; }
+            }
+            unmount();
+          };
         };
-        mount().catch((error) => console.error("dsh-adg-compact: update remote mount failed", error));
+        mount().catch((error) => console.error("dsh-adg-compact: remote mount failed", error));
         return () => { disposed = true; if (typeof teardown === "function") teardown(); };
-      }, "dsh-adg-compact: mount update remote");
+      }, "dsh-adg-compact: mount remotes");
       const cfg = ctx.configForms.get(NS);
       // The plugin row in 内置插件: its title opens this form as a page.
       ctx.effect(
@@ -707,9 +1067,14 @@ window.__ModuleLoader__.load({
       ctx.effect(
         () => ctx.slots.inject("settings.section.icon", () => ctx.slots.register({ name: "settings.section.icon", id: NS }, CompactIcon)),
         "dsh-adg-compact: settings icon");
+      // The fold banner: full width, directly above the composer card. It renders
+      // nothing until this Session has a fold to talk about.
+      ctx.effect(
+        () => ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-fold", order: 10, locale: NS, inject: () => ({ latest }) }, FoldNewsDock)),
+        "dsh-adg-compact: fold news dock");
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, UPDATE_CONTRIBUTION };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, newsTableOf, createNewsState, newsNext, FoldNewsView, FoldNewsDock };
   },
 });

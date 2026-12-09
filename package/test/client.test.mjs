@@ -18,6 +18,7 @@ function loadClient() {
     createElement: (type, props, ...children) => ({ type, props, children }),
     useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
     useEffect: () => {},
+    useRef: (initial) => ({ current: initial }),
   }
   const require_ = createRequire(import.meta.url)
   const sandbox = {
@@ -135,30 +136,43 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   }
 })
 
-test('it lands in all four places the UI can show it', () => {
+test('it lands in all five places the UI can show it', () => {
   const client = loadClient()
   const { ctx, registered } = fakeContext()
   client.apply(ctx)
   const names = registered.map((entry) => entry.meta.name).sort()
-  assert.deepEqual(names, ['plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
+  assert.deepEqual(names, ['conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
   const section = registered.find((entry) => entry.meta.name === 'settings.section')
   assert.equal(section.meta.id, client.NS)
   assert.equal(typeof section.component, 'function')
+  // The fold banner sits above the composer, in its own cell, behind the shipped
+  // todo dock (order 0) and ahead of anything appended later.
+  const dock = registered.find((entry) => entry.meta.name === 'conversation.input.dock')
+  assert.equal(dock.meta.id, 'adgc-fold')
+  assert.equal(dock.meta.order, 10)
+  assert.equal(dock.meta.locale, client.NS)
+  assert.equal(typeof dock.component, 'function')
 })
 
-test('the update namespace is mounted with the four zero-argument calls the service answers', () => {
+test('one mounted contribution carries every zero-argument call the Host services answer', () => {
+  // The registry keys a Remote contribution by package and refuses a second
+  // registration of the same name, so both namespaces must ship together.
   const client = loadClient()
-  const contribution = client.UPDATE_CONTRIBUTION
+  const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest')
   for (const descriptor of contribution.descriptors) {
-    assert.equal(descriptor.namespace, 'adgcUpdate')
     assert.equal(descriptor.invocation.kind, 'direct')
     assert.equal([...descriptor.parameters].length, 0)
     // A src-json result is what a plain-JavaScript source service publishes;
     // a strict result would need a create() factory the registry can call.
     assert.equal(descriptor.result.mode, 'src-json')
+    assert.equal(descriptor.service, descriptor.namespace)
   }
+  const update = contribution.descriptors.filter((entry) => entry.namespace === 'adgcUpdate')
+  const news = contribution.descriptors.filter((entry) => entry.namespace === 'adgcNews')
+  assert.equal(update.length, 4)
+  assert.equal(news.length, 1)
 })
 
 
@@ -201,6 +215,377 @@ test('renders the settings section even when the guarded remote proxy throws on 
   assert.match(text, /title/, 'the section still renders its heading')
   // The guarded read is gone: the only remaining adgcUpdate access is the safe one inside ctx.inject.
   assert.doesNotMatch(source, /ctx\.remote\.adgcUpdate/)
+})
+
+test('the fold banner reads the one zero-argument call the news service answers', () => {
+  const client = loadClient()
+  const descriptor = client.REMOTE_CONTRIBUTION.descriptors.find((entry) => entry.namespace === 'adgcNews')
+  assert.ok(descriptor)
+  assert.equal(descriptor.method, 'latest')
+  assert.equal(descriptor.invocation.kind, 'direct')
+  // Zero parameters: the Gateway derives a source method's arguments from its own
+  // signature, and a call with none is the one shape that cannot drift.
+  assert.equal([...descriptor.parameters].length, 0)
+  assert.equal(descriptor.result.mode, 'src-json')
+})
+
+test('the cache chip has two branches: 60% and up reads the share, below reads no hit', () => {
+  // The requirement is explicit: >=60% shows "cache N%", anything else "no cache
+  // hit". The exact buckets stay in the hover bill.
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const t = (key) => ctx.dictionaries.zh[key]
+  const view = (usage) => client.describeNews({ phase: 'done', outcome: 'folded', messages: 1, usage }, t)
+  assert.equal(view({ inputTokens: 4, cacheReadTokens: 96 }).chip.text, '缓存 96%')
+  assert.equal(view({ inputTokens: 4, cacheReadTokens: 96 }).chip.tone, 'hit')
+  assert.equal(view({ inputTokens: 40, cacheReadTokens: 10 }).chip.text, '未命中缓存')
+  assert.equal(view({ inputTokens: 40, cacheReadTokens: 10 }).chip.tone, 'miss')
+  assert.equal(view({ inputTokens: 50, outputTokens: 5 }).chip.text, '未命中缓存')
+  // No usage reported at all -> no chip (never a fabricated 0%).
+  assert.equal(view(undefined).chip, null)
+})
+
+test('the cache share is cacheRead over the three exclusive buckets', () => {
+  const client = loadClient()
+  // inputTokens is the *uncached* new input; the billed input is the sum of all three.
+  assert.equal(client.cacheRate({ inputTokens: 120, cacheReadTokens: 11880, cacheWriteTokens: 0, outputTokens: 34 }), 99)
+  assert.equal(client.cacheRate({ inputTokens: 100, cacheReadTokens: 100, cacheWriteTokens: 0 }), 50)
+  assert.equal(client.cacheRate({ inputTokens: 100, cacheWriteTokens: 100 }), 0)
+  // Nothing reported is not the same as "no hit": no chip at all.
+  assert.equal(client.cacheRate(undefined), null)
+  assert.equal(client.cacheRate({}), null)
+  assert.equal(client.cacheRate({ inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }), null)
+  // A provider that folds the hit into prompt_tokens leaves no separate read bucket.
+  assert.equal(client.cacheRate({ outputTokens: 40 }), null)
+})
+
+test('token counts read short', () => {
+  const client = loadClient()
+  assert.equal(client.fmtTokens(999), '999')
+  assert.equal(client.fmtTokens(1000), '1k')
+  assert.equal(client.fmtTokens(3100), '3.1k')
+  assert.equal(client.fmtTokens(34000), '34k')
+  assert.equal(client.fmtTokens(1200000), '1.2M')
+})
+
+test('the banner says one of exactly three states, and never prints undefined', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const t = (key) => ctx.dictionaries.zh[key]
+
+  assert.equal(client.describeNews(null, t), null)
+  assert.equal(client.describeNews({ phase: 'idle' }, t), null)
+
+  const working = client.describeNews({ phase: 'working', messages: 42, before: 34000, startedAt: 1000 }, t, 4200)
+  assert.equal(working.tone, 'working')
+  assert.equal(working.text, '正在折叠对话 · 42 条消息 · 约 34k token')
+  assert.equal(working.elapsed, 3)
+  assert.equal(working.chip, null)
+
+  const folded = client.describeNews({
+    phase: 'done', outcome: 'folded', messages: 42, before: 34000, after: 3100,
+    block: 'b0123456789', model: 'deepseek/deepseek-chat', warm: true,
+    usage: { inputTokens: 120, cacheReadTokens: 11880, cacheWriteTokens: 0, outputTokens: 34 },
+    startedAt: 1000, endedAt: 18400, turns: [3, 11],
+  }, t)
+  assert.equal(folded.tone, 'folded')
+  assert.equal(folded.text, '已折叠 42 条消息 · 34k → 3.1k token')
+  assert.equal(folded.chip.text, '缓存 99%')
+  assert.match(folded.title, /新输入 120 · 命中 11.9k · 写出 0 · 输出 34/)
+  assert.match(folded.title, /热路/)
+  assert.match(folded.title, /耗时 17.4 秒/)
+  assert.match(folded.title, /b0123456789/)
+  assert.match(folded.title, /第 3–11 轮/)
+  assert.doesNotMatch(folded.title, /undefined/)
+
+  const unchanged = client.describeNews({ phase: 'done', outcome: 'unchanged', messages: 4, before: 9000, reason: 'the note would not be smaller' }, t)
+  assert.equal(unchanged.tone, 'unchanged')
+  assert.equal(unchanged.text, '这次没折成：the note would not be smaller · 对话未改动')
+})
+
+test('a fold that reported too little still renders', () => {
+  // No usage, no after, no block, no model: the banner degrades to the sentence
+  // it can prove instead of printing holes.
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const t = (key) => ctx.dictionaries.en[key]
+  const view = client.describeNews({ phase: 'done', outcome: 'folded', messages: 3 }, t)
+  assert.equal(view.text, 'Folded 3 messages')
+  assert.equal(view.chip, null)
+  assert.doesNotMatch(view.text, /undefined|null|NaN/)
+  assert.doesNotMatch(view.title, /undefined|null|NaN/)
+  const miss = client.describeNews({ phase: 'done', outcome: 'folded', messages: 3, usage: { inputTokens: 50, outputTokens: 5 } }, t)
+  assert.equal(miss.chip.text, 'no cache hit')
+})
+
+test('a Remote answer is unwrapped only when it succeeded', () => {
+  // The client proxy answers {ok:true, value} / {ok:false, error}. Reading the
+  // table off the envelope itself (instead of .value) is how the banner first
+  // shipped invisible: every poll saw "no sessions" and rendered nothing.
+  const client = loadClient()
+  assert.equal(client.newsTableOf({ ok: true, value: { sessions: { a: { id: 'c1' } } } }).sessions.a.id, 'c1')
+  assert.equal(client.newsTableOf({ ok: false, error: { message: 'boom' } }), null)
+  assert.equal(client.newsTableOf(null), null)
+  assert.equal(client.newsTableOf({ ok: true, value: {} }), null)
+})
+
+test('a poll folds into the banner state without replaying history', () => {
+  const client = loadClient()
+  const fresh = client.createNewsState()
+  const working = { id: 'c1', phase: 'working', messages: 3, before: 1000, startedAt: 1 }
+  const folded = { id: 'c1', phase: 'done', outcome: 'folded', messages: 3, before: 1000, after: 10 }
+  // Nothing for this session yet: seeded, and no banner.
+  let state = client.newsNext(fresh, { sessions: {} }, 'a')
+  assert.equal(state.seeded, true)
+  assert.equal(state.record, null)
+  // A fold that already finished before the first look is history, not news.
+  assert.equal(client.newsNext(fresh, { sessions: { a: folded } }, 'a').record, null)
+  // A fold still in flight is a live fact and is shown at once.
+  state = client.newsNext(fresh, { sessions: { a: working } }, 'a')
+  assert.equal(state.record.phase, 'working')
+  // The same id updates in place (working -> done).
+  state = client.newsNext(state, { sessions: { a: folded } }, 'a')
+  assert.equal(state.record.outcome, 'folded')
+  assert.equal(state.shown, 'c1')
+  // A new id replaces the old one and clears its dismissal.
+  state = client.newsNext(Object.assign({}, state, { closed: 'c1' }), { sessions: { a: { id: 'c2', phase: 'working' } } }, 'a')
+  assert.equal(state.record.id, 'c2')
+  assert.equal(state.closed, '')
+})
+
+test('a switched-to session with no news shows nothing, never the last one', () => {
+  // The dock resets on a session change; this pins the reset shape and that an
+  // empty table for the new session yields no record.
+  const client = loadClient()
+  // The object comes from another realm, so compare it as text.
+  assert.equal(JSON.stringify(client.createNewsState()), JSON.stringify({ seeded: false, shown: '', record: null, expired: '', closed: '' }))
+  const state = client.newsNext(client.createNewsState(), { sessions: { a: { id: 'c1', phase: 'done', outcome: 'folded' } } }, 'b')
+  assert.equal(state.record, null)
+})
+
+test('the row renders each state with role=status, and says nothing when empty', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const t = (key) => ctx.dictionaries.zh[key]
+  assert.equal(client.FoldNewsView({ view: null, t }), null)
+
+  const working = client.describeNews({ phase: 'working', messages: 3, before: 1000, startedAt: 0 }, t, 2500)
+  const row = client.FoldNewsView({ view: working, t, opacity: 1, transition: 'none', onEnter: () => {}, onLeave: () => {}, onDismiss: () => {} })
+  assert.equal(row.props.role, 'status')
+  assert.equal(row.props['aria-live'], 'polite')
+  assert.equal(row.props['data-adgc-news'], 'working')
+  assert.match(renderToText(row).join(''), /正在折叠对话 · 3 条消息 · 约 1k token/)
+  // The ticking seconds are for the eye only, on an aria-hidden span.
+  const seconds = row.children.find((child) => child && child.props && child.props['aria-hidden'] === true && /秒/.test(renderToText(child).join('')))
+  assert.ok(seconds, 'the elapsed seconds ride an aria-hidden span')
+
+  const folded = client.describeNews({ phase: 'done', outcome: 'folded', messages: 2, before: 3400, after: 200, usage: { inputTokens: 10, cacheReadTokens: 90 } }, t)
+  const view = client.FoldNewsView({ view: folded, t, opacity: 1, transition: 'none' })
+  const text = renderToText(view).join('')
+  assert.match(text, /已折叠 2 条消息/)
+  assert.match(text, /缓存 90%/)
+  const close = view.children.find((child) => child && child.type === 'button')
+  assert.equal(close.props['aria-label'], '关闭')
+})
+
+test('the dock renders nothing at all until there is news', () => {
+  const client = loadClient()
+  const t = (key) => key
+  // No record yet: the whole row is absent, not an empty one.
+  assert.equal(client.FoldNewsDock({ t, sessionId: 'sess-a', latest: async () => null, useSession: () => false }), null)
+  assert.equal(client.FoldNewsDock({ t }), null)
+})
+
+test('it mounts exactly one Remote contribution, never a second for the same package', async () => {
+  // The client registry keys a contribution by package and refuses a reuse of the
+  // name, so a second $mount for a second namespace silently breaks that
+  // namespace. Found in the browser: the banner's mount failed with "Remote
+  // package is already registered" while every unit test was green.
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  const mounts = []
+  ctx.remote = { $mount: async (contribution) => { mounts.push(contribution); return () => {} } }
+  ctx.inject = () => ({ dispose: () => {} })
+  client.apply(ctx)
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(mounts.length, 1)
+  assert.equal(mounts[0].package, client.NS)
+  assert.equal(mounts[0].descriptors.some((entry) => entry.namespace === 'adgcNews'), true)
+})
+
+
+/** A synchronous clock: timers fire only when the test advances time. */
+function fakeClock() {
+  let now = 0
+  let seq = 1
+  const timers = new Map()
+  const api = {
+    get now() { return now },
+    setTimeout(fn, ms) { const id = seq++; timers.set(id, { fn, at: now + (Number(ms) || 0), every: 0 }); return id },
+    clearTimeout(id) { timers.delete(id) },
+    setInterval(fn, ms) { const id = seq++; timers.set(id, { fn, at: now + (Number(ms) || 1), every: Number(ms) || 1 }); return id },
+    clearInterval(id) { timers.delete(id) },
+    advance(ms) {
+      const target = now + ms
+      let guard = 0
+      while (guard++ < 10000) {
+        let pick = null
+        for (const entry of timers) if (entry[1].at <= target && (!pick || entry[1].at < pick[1].at)) pick = entry
+        if (!pick) break
+        now = pick[1].at
+        if (pick[1].every) pick[1].at += pick[1].every
+        else timers.delete(pick[0])
+        pick[1].fn()
+      }
+      now = target
+    },
+  }
+  return api
+}
+
+/** Load client.js with a small hook runtime, so the dock's effects actually run. */
+function loadWithHooks() {
+  const clock = fakeClock()
+  let exports
+  let state = null
+  let pass = () => {}
+  const react = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useState(init) {
+      const i = state.idx++
+      if (i >= state.hooks.length) state.hooks[i] = { value: typeof init === 'function' ? init() : init }
+      const hook = state.hooks[i]
+      return [hook.value, (next) => { hook.value = typeof next === 'function' ? next(hook.value) : next; state.dirty = true; if (!state.rendering) pass() }]
+    },
+    useRef(init) {
+      const i = state.idx++
+      if (i >= state.hooks.length) state.hooks[i] = { current: init }
+      return state.hooks[i]
+    },
+    useEffect(fn, deps) {
+      const i = state.idx++
+      const prev = state.hooks[i]
+      const changed = !prev || !deps || !prev.deps || deps.length !== prev.deps.length || deps.some((d, j) => d !== prev.deps[j])
+      if (!prev) state.hooks[i] = { deps: deps ? deps.slice() : null, cleanup: undefined, fn }
+      else { prev.deps = deps ? deps.slice() : null; prev.fn = fn }
+      // A changed effect must run its OLD cleanup before its new body.
+      if (changed) state.pending.push({ index: i, cleanup: prev ? prev.cleanup : undefined })
+    },
+  }
+  const require_ = createRequire(import.meta.url)
+  const sandbox = {
+    window: { __ModuleLoader__: { load: ({ factory }) => { exports = factory((id) => (id === 'react' ? react : require_(id))) } } },
+    console,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    setInterval: clock.setInterval,
+    clearInterval: clock.clearInterval,
+    document: { visibilityState: 'visible' },
+    Date: { now: () => clock.now },
+  }
+  vm.runInNewContext(source, sandbox, { filename: 'client.js' })
+  function render(component, props) {
+    state = { hooks: [], idx: 0, pending: [], rendering: false, dirty: false }
+    const host = state
+    let tree = null
+    pass = () => {
+      if (host.rendering) { host.dirty = true; return tree }
+      host.rendering = true
+      try {
+        let guard = 0
+        do {
+          host.dirty = false
+          host.pending = []
+          host.idx = 0
+          tree = component(props)
+          const effects = host.pending
+          host.pending = []
+          for (const effect of effects) {
+            const hook = host.hooks[effect.index]
+            if (typeof effect.cleanup === 'function') effect.cleanup()
+            hook.cleanup = undefined
+            const ret = hook.fn()
+            hook.cleanup = typeof ret === 'function' ? ret : undefined
+          }
+        } while (host.dirty && guard++ < 50)
+        return tree
+      } finally {
+        host.rendering = false
+      }
+    }
+    pass()
+    return { get tree() { return tree }, rerender: () => pass(), clock, props }
+  }
+  return { client: exports, clock, render }
+}
+
+/** The banner's <div> inside the component tree (FoldNewsView is a stateless function). */
+function findNews(node) {
+  if (!node) return null
+  if (typeof node.type === 'function') return findNews(node.type(node.props))
+  if (node.props && node.props['data-adgc-news']) return node
+  for (const child of node.children || []) { const found = findNews(child); if (found) return found }
+  return null
+}
+
+/** Let the async poll (a resolved promise) settle. */
+async function flush() { for (let i = 0; i < 8; i += 1) await Promise.resolve() }
+
+test('the dock polls a running session, clears on a session change, and expires a finished fold', async () => {
+  const { client, render, clock } = loadWithHooks()
+  let table = { a: { id: 'c1', phase: 'working', messages: 2, before: 1000, startedAt: 0 } }
+  const props = { t: (key) => key, sessionId: 'a', useSession: () => true, latest: async () => ({ sessions: table }) }
+  const mount = render(client.FoldNewsDock, props)
+  await flush()
+  assert.ok(findNews(mount.tree), 'the working banner is rendered')
+  assert.equal(findNews(mount.tree).props['data-adgc-news'], 'working')
+
+  // Switching to a session with nothing to say drops the banner at once.
+  props.sessionId = 'b'
+  mount.rerender()
+  await flush()
+  assert.equal(findNews(mount.tree), null, 'no banner after switching to a session with no news')
+
+  // A fold lands in that session: working, then done, then it expires by itself.
+  table = { b: { id: 'c2', phase: 'working', messages: 3, before: 2000, startedAt: 0 } }
+  clock.advance(1000)
+  await flush()
+  assert.equal(findNews(mount.tree).props['data-adgc-news'], 'working')
+  table = { b: { id: 'c2', phase: 'done', outcome: 'folded', messages: 3, before: 2000, after: 100, usage: { inputTokens: 4, cacheReadTokens: 96 } } }
+  clock.advance(1000)
+  await flush()
+  assert.equal(findNews(mount.tree).props['data-adgc-news'], 'folded')
+  clock.advance(8000)
+  await flush()
+  assert.equal(findNews(mount.tree), null, 'a landed fold clears itself after 8 seconds')
+})
+
+test('hovering pauses the countdown and resuming keeps the remainder', async () => {
+  const { client, render, clock } = loadWithHooks()
+  let table = { s: { id: 'c9', phase: 'working', messages: 1, before: 100, startedAt: 0 } }
+  const props = { t: (key) => key, sessionId: 's', useSession: () => true, latest: async () => ({ sessions: table }) }
+  const mount = render(client.FoldNewsDock, props)
+  await flush()
+  table = { s: { id: 'c9', phase: 'done', outcome: 'folded', messages: 1, before: 100, after: 10 } }
+  clock.advance(1000)
+  await flush()
+  assert.equal(findNews(mount.tree).props['data-adgc-news'], 'folded')
+  clock.advance(3000)
+  await flush()
+  assert.ok(findNews(mount.tree), 'still shown 3s in')
+  findNews(mount.tree).props.onMouseEnter()
+  clock.advance(20000)
+  await flush()
+  assert.ok(findNews(mount.tree), 'a hovered banner does not expire')
+  findNews(mount.tree).props.onMouseLeave()
+  clock.advance(5001)
+  await flush()
+  assert.equal(findNews(mount.tree), null, 'released, it clears after the remaining ~5s')
 })
 
 test('no setting turns an empty box into zero silently', () => {
