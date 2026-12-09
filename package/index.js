@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
-import { detectLanguage, describeReason, idleMinutes, newCompactionId, planNodes, planPayload, readSurface, recentText, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { detectLanguage, describeReason, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, recentText, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
 import { binaryCandidates, binaryName } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
@@ -615,6 +615,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     min_fold_tokens: cfg.minFoldTokens,
     relax,
     merge_notes: mergeNotes,
+    ...planTail(session),
   }, planPayload(planNodes(nodes)), signal)
 
   const plan = planned.body
@@ -1386,6 +1387,7 @@ function budgetTool({ cfg, kernel, meter }) {
       const planned = await call(kernel, 'plan', {
         protect_messages: cfg.protectMessages,
         min_fold_tokens: cfg.minFoldTokens,
+        ...planTail(session),
       }, planPayload(planNodes(nodes)), exec.signal)
       const plan = planned.body || {}
       const foldable = Number(plan.tokens) || 0

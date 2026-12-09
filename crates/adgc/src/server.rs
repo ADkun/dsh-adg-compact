@@ -176,6 +176,16 @@ fn plan_call(map: &Map<String, Value>, payload: &[u8]) -> Reply {
         min_fold_tokens: number(map, "min_fold_tokens", 8000),
         relax: map.get("relax").and_then(Value::as_bool).unwrap_or(false),
         merge_notes: map.get("merge_notes").and_then(Value::as_bool).unwrap_or(false),
+        // open_turn absent => the caller cannot say (unknown, keep the safe default);
+        // null => no turn is open (settled); a number => that turn's goal is kept.
+        tail: match map.get("open_turn") {
+            Some(Value::Null) => plan::Tail::Settled,
+            Some(value) => match value.as_u64() {
+                Some(turn) => plan::Tail::Open(turn as u32),
+                None => plan::Tail::Unknown,
+            },
+            None => plan::Tail::Unknown,
+        },
     };
     let result = plan::compute(&nodes, &limits);
     Ok((

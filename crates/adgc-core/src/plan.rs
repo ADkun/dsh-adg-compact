@@ -44,6 +44,25 @@ pub struct Node {
     pub source: String,
 }
 
+/// Which turn, if any, is still open. A fold removes settled history; it must
+/// never fold away the task the fold is being asked inside of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tail {
+    /// This turn is open: its user goal stays verbatim.
+    Open(u32),
+    /// No turn is open: every message is settled and foldable.
+    Settled,
+    /// The caller did not say. Fall back to keeping the newest task message - the
+    /// pre-turn-aware safe default.
+    Unknown,
+}
+
+impl Default for Tail {
+    fn default() -> Self {
+        Tail::Unknown
+    }
+}
+
 /// How much of the tail stays out of reach, and how big a fold has to be.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -58,11 +77,13 @@ pub struct Limits {
     /// its own threshold: the span then begins at the first note instead of after the
     /// last, so this one fold merges every prior note into a single higher-level note.
     pub merge_notes: bool,
+    /// Whether a turn is still open, so the goal it protects is known.
+    pub tail: Tail,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { protect_messages: 3, min_fold_tokens: 8_000, relax: false, merge_notes: false }
+        Limits { protect_messages: 3, min_fold_tokens: 8_000, relax: false, merge_notes: false, tail: Tail::Unknown }
     }
 }
 
@@ -285,13 +306,24 @@ fn compute_inner(nodes: &[Node], limits: &Limits) -> Plan {
     }
 
     // The newest user message is what the whole session is for; a fold that eats
-    // it leaves the model working on a summary of its own instructions.
-    let goal = nodes
-        .iter()
-        .rposition(is_task_message)
-        // A session whose every user message is an injection still gets the newest
-        // one kept verbatim - failing towards protection.
-        .or_else(|| nodes.iter().rposition(|node| node.role == "user" && !node.checkpoint));
+    // it leaves the model working on a summary of its own instructions. But only a
+    // message of the still-open turn is protected: a turn that has already ended is
+    // settled history and may be folded. Protecting a finished turn's goal leaves its
+    // resolution outside the span while the note (appended last) lands after it, which
+    // reads as "done, yet the summary says not done".
+    let goal = match limits.tail {
+        Tail::Settled => None,
+        Tail::Open(open) => nodes
+            .iter()
+            .rposition(|node| node.turn == open && is_task_message(node))
+            // An open turn whose every user message is an injection still gets its
+            // latest user message kept verbatim - failing towards protection.
+            .or_else(|| nodes.iter().rposition(|node| node.turn == open && node.role == "user" && !node.checkpoint)),
+        Tail::Unknown => nodes
+            .iter()
+            .rposition(is_task_message)
+            .or_else(|| nodes.iter().rposition(|node| node.role == "user" && !node.checkpoint)),
+    };
 
     let candidate = if limits.relax { nodes.len() } else { soft_start(nodes, limits) };
 
@@ -360,7 +392,7 @@ mod tests {
         node
     }
     fn limits(protect_messages: u32, min_fold_tokens: u64) -> Limits {
-        Limits { protect_messages, min_fold_tokens, relax: false, merge_notes: false }
+        Limits { protect_messages, min_fold_tokens, ..Default::default() }
     }
 
     #[test]
@@ -412,6 +444,41 @@ mod tests {
         let plan = compute(&nodes, &limits(0, 100));
         assert_eq!((plan.lower, plan.upper), (1, 3));
         assert_eq!(plan.reason, None);
+    }
+
+    #[test]
+    fn a_finished_turn_is_folded_not_protected() {
+        // The bug: a fold at the start of the next turn used to protect the
+        // already-answered goal, so the span stopped before it and the note (appended
+        // last) landed after the resolution, reading as stale. A settled tail folds it.
+        let nodes = vec![user("goal", 1), assistant("answer", 1)];
+        let plan = compute(&nodes, &Limits { tail: Tail::Settled, ..limits(0, 100) });
+        assert_eq!((plan.lower, plan.upper), (0, 2));
+        assert_eq!(plan.reason, None);
+    }
+
+    #[test]
+    fn an_open_turn_keeps_its_goal() {
+        let nodes = vec![user("goal", 1), assistant("b", 1), assistant("c", 1)];
+        let plan = compute(&nodes, &Limits { tail: Tail::Open(1), ..limits(0, 100) });
+        assert_eq!((plan.lower, plan.upper), (1, 3));
+    }
+
+    #[test]
+    fn an_open_turn_without_its_message_folds_everything() {
+        // Turn 2 is open but its user message is not in the surface yet: there is no
+        // goal to protect, so the settled history before it folds whole.
+        let nodes = vec![user("goal", 1), assistant("answer", 1)];
+        let plan = compute(&nodes, &Limits { tail: Tail::Open(2), ..limits(0, 100) });
+        assert_eq!((plan.lower, plan.upper), (0, 2));
+    }
+
+    #[test]
+    fn an_unknown_tail_still_protects_the_newest_user_message() {
+        // Callers that cannot report turn state keep the old, safe behaviour.
+        let nodes = vec![user("goal", 1), assistant("b", 1), assistant("c", 1)];
+        let plan = compute(&nodes, &limits(0, 100));
+        assert_eq!((plan.lower, plan.upper), (1, 3));
     }
 
     #[test]

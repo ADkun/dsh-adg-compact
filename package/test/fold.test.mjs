@@ -7,12 +7,28 @@ import {
   idleMinutes,
   newCompactionId,
   planNodes,
+  planTail,
   readSurface,
   recentText,
   renderGrowthNotice,
   renderNote,
   spanText,
 } from '../lib/fold.mjs'
+
+test('planTail names the open turn, or says the tail is settled', () => {
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'turn/end', data: {} },
+    { type: 'turn/start', data: { turn: 2 } },
+  ]
+  const open = { seq: events.length, eventAt: (index) => events[index] }
+  assert.deepEqual(planTail(open), { open_turn: 2 })
+  events.push({ type: 'turn/end', data: {} })
+  const settled = { seq: events.length, eventAt: (index) => events[index] }
+  assert.deepEqual(planTail(settled), { open_turn: null })
+  assert.deepEqual(planTail({ seq: 0, eventAt: () => undefined }), {}, 'no turns at all is unknown')
+  assert.deepEqual(planTail({ seq: 0, eventAt: () => { throw new Error('boom') } }), {}, 'an unreadable event is unknown')
+})
 
 function message(role, text, source) {
   return { id: role + Math.random(), role, content: [{ type: 'text', text }], source: source || { kind: 'user' } }

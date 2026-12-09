@@ -105,6 +105,23 @@ export function turnState(session) {
 
 
 /**
+ * The `open_turn` field a plan call should carry. `null` means every turn is
+ * settled and foldable; a number names the still-open turn whose goal stays whole;
+ * omitting the key keeps the kernel's safe "protect the newest task" default, used
+ * when the caller cannot tell (a harness with no turn events at all).
+ */
+export function planTail(session) {
+  let state
+  try {
+    state = turnState(session)
+  } catch {
+    return {}
+  }
+  if (!state || !state.lastTurn) return {}
+  return { open_turn: state.openTurn == null ? null : state.openTurn }
+}
+
+/**
  * How far back a silence check looks for this turn's own `turn/start`, in events.
  *
  * Not 3 or 8: a turn opens by claiming everything the harness injected - the skill

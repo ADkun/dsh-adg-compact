@@ -13,8 +13,8 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 131 通过、0 失败 |
-| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 71 通过（2 + 62 + 7） |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 133 通过、0 失败 |
+| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 75 通过（2 + 66 + 7） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
 
@@ -64,6 +64,8 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-P08 | FoldPlan | 低于地板拒，理由带"差多少" | I12 | `adgc-core` 的 `refuses_small_ranges`；`fold-e2e`「nothing is written when the span is too small」 |
 | T-P09 | FoldPlan | 单轮会话从 goal 之后折，且折完还能再折 | I11 | `adgc-core` 的 `a_single_turn_session_can_still_fold_after_its_goal` / `a_second_fold_after_a_mid_turn_note_still_has_something_to_fold`；`fold-e2e`「a session that never hands the turn back is still foldable」 |
 | T-P10 | FoldPlan | 胖尾巴不拓宽窗口 | I11 | `adgc-core` 的 `a_fat_tail_does_not_widen_the_window` |
+| T-P11 | FoldPlan | 已结束回合的目标可折：settled 尾部把已答完回合并进区间，不再硬保护 | I11 / I22 | `adgc-core` 的 `a_finished_turn_is_folded_not_protected` / `an_unknown_tail_still_protects_the_newest_user_message` |
+| T-P12 | FoldPlan | 开启回合只保护该回合目标；回合开启但其消息尚未入面时无可保护、全折 | I11 | `adgc-core` 的 `an_open_turn_keeps_its_goal` / `an_open_turn_without_its_message_folds_everything`；`fold.test`「planTail names the open turn, or says the tail is settled」；`kernel.test`「open_turn decides whether an answered turn is still protected」 |
 
 ### 折叠落地
 
@@ -172,7 +174,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 | 迁移 | 触发 | 应发生 | 守卫用例 |
 | --- | --- | --- | --- |
-| 起点 → Planning | 规划器算出合法区间 / 算出拒绝理由 | 只算，不改会话 | T-P01–T-P10 |
+| 起点 → Planning | 规划器算出合法区间 / 算出拒绝理由 | 只算，不改会话 | T-P01–T-P12 |
 | Planning → Refused | 太短、只有 goal 与笔记、工具对不配平、区间在保护窗口内 | 返回 `deferred` 与原因，零写入 | T-P08、T-N05、T-P04 |
 | Planning → Summarising | 有合法区间 | 发一次模型请求，会话仍未动 | T-U01–T-U08 |
 | Summarising → Aborted | 请求报错、超时、模型回空、归档失败 | 抛错，零事件、零块 | T-R04、T-U06 |

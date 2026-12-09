@@ -188,6 +188,21 @@ test('plans the foldable range and names every refusal', async (t) => {
   assert.equal(empty.body.reason, 'empty')
 })
 
+test('open_turn decides whether an answered turn is still protected', async (t) => {
+  const { kernel } = fresh(t)
+  const nodes = [
+    { id: 'u1', role: 'user', turn: 1, bytes: 1000, tokens: 250 },
+    { id: 'a1', role: 'assistant', turn: 1, bytes: 1000, tokens: 250 },
+  ]
+  const base = { protect_messages: 0, min_fold_tokens: 100, nodes }
+  const settled = await kernel.call('plan', { ...base, open_turn: null })
+  assert.deepEqual([settled.body.lower, settled.body.upper], [0, 2], 'no open turn folds the answered turn')
+  const open = await kernel.call('plan', { ...base, open_turn: 1 })
+  assert.deepEqual([open.body.lower, open.body.upper], [1, 2], 'the open turn keeps its goal')
+  const absent = await kernel.call('plan', base)
+  assert.deepEqual([absent.body.lower, absent.body.upper], [1, 2], 'a caller that cannot say keeps the safe default')
+})
+
 test('a surface too big for the header still plans', async (t) => {
   const { kernel } = fresh(t)
   // 400 tool pairs: the nodes alone are well past the 16-bit header, and a session
