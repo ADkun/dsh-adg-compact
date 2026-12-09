@@ -126,9 +126,9 @@ function mount({ meter, llm, config }) {
     },
   }
   const archive = mkdtempSync(join(scratch, 'archive-'))
-  // The fixture is four nodes long, so the shipped default tail of 3 messages
-  // would cover every one of them: these tests pin the tail to one message, which
-  // is what makes the span below foldable.
+  // The fixture is four nodes long; these tests pin the protected tail to one
+  // message rather than lean on the shipped default, which is what keeps the span
+  // below foldable.
   apply(ctx, { archive, protectMessages: 1, ...config })
   return {
     tools,

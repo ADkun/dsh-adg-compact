@@ -229,18 +229,18 @@ test('the reminder threshold scales with the window and stops at the ceiling', a
   const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent) // first look only records the baseline
-  readings.tokens = 30999
+  readings.tokens = 40999
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 31000 // 15% of a 200k window, over a 1,000 baseline
+  readings.tokens = 41000 // 20% of a 200k window, over a 1,000 baseline
   assert.equal((await settle(handlers, agent)).messages.length, 1)
 
   const wide = { tokens: 1000, window: 1000000 }
   const other = mount(t, {}, { tokenMeter: fakeMeter(wide) })
   const session = { surface: { nodes: [] } }
   await settle(other.handlers, { session })
-  wide.tokens = 150999
+  wide.tokens = 180999
   assert.deepEqual((await settle(other.handlers, { session })).messages, [])
-  wide.tokens = 151000 // the ceiling, not 15% of a million
+  wide.tokens = 181000 // the ceiling, not 20% of a million
   assert.equal((await settle(other.handlers, { session })).messages.length, 1)
 })
 
@@ -249,14 +249,14 @@ test('an unheeded notice repeats every step, plainer each time', async (t) => {
   const { handlers } = mount(t, { noteLanguage: 'zh' }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
-  readings.tokens = 46000 // 45k of growth: 15% of a 300k window
+  readings.tokens = 61000 // 60k of growth: 20% of a 300k window
   const first = (await settle(handlers, agent)).messages[0].content[0].text
   assert.match(first, /检查点，不是收工/)
   assert.doesNotMatch(first, /第 \d+ 次提醒/)
 
-  readings.tokens = 60999 // inside the 15k step
+  readings.tokens = 80999 // inside the 20k step
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 61000
+  readings.tokens = 81000
   const second = (await settle(handlers, agent)).messages[0].content[0].text
   assert.match(second, /第 2 次提醒/)
   assert.match(second, /立刻调用 fold/)
@@ -268,11 +268,11 @@ test('a step wider than the threshold is clamped to it', async (t) => {
   const { handlers } = mount(t, { noticeStep: 500000 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
-  readings.tokens = 31000
+  readings.tokens = 41000
   assert.equal((await settle(handlers, agent)).messages.length, 1)
-  readings.tokens = 60999 // one token short of the clamped 30k step
+  readings.tokens = 80999 // one token short of the clamped 40k step
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 61000
+  readings.tokens = 81000
   assert.equal((await settle(handlers, agent)).messages.length, 1)
 })
 

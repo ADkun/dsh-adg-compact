@@ -11,11 +11,11 @@
       name: dsh-adg-compact
       config:
         enabled: true
-        protectMessages: 3
-        growthRatio: 0.15
-        growthCeiling: 150000
+        protectMessages: 0
+        growthRatio: 0.2
+        growthCeiling: 180000
         noticeStep: 0
-        forceFoldAt: 0.8
+        forceFoldAt: 0.9
         minFoldTokens: 8000
         slimThresholdTokens: 2000
         contextLines: 5

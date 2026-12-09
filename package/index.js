@@ -39,11 +39,11 @@ const SCHEMA_SPECIFIER = '@deepseek-ai/schemastery'
 
 const DEFAULTS = {
   enabled: true,
-  protectMessages: 3,
-  growthRatio: 0.15,
-  growthCeiling: 150000,
+  protectMessages: 0,
+  growthRatio: 0.2,
+  growthCeiling: 180000,
   noticeStep: 0,
-  forceFoldAt: 0.8,
+  forceFoldAt: 0.9,
   coldCompactAfterMinutes: 15,
   minFoldTokens: 8000,
   slimThresholdTokens: 2000,
@@ -1369,7 +1369,7 @@ function pressureOf(meter, session) {
  * much growth arms a notice, and how much arms the next one while the model has
  * not folded yet.
  *
- * A fixed "150k" is a tenth of a 1M window and three quarters of a 200k one, so
+ * A fixed "180k" is just under a fifth of a 1M window and nine tenths of a 200k one, so
  * the threshold is a share of the window with an absolute ceiling. The reminder
  * step is smaller than the threshold by construction - a step that outran the
  * threshold would make the over-limit mode unreachable.
