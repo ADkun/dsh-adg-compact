@@ -51,10 +51,10 @@ const BODY: &str = "
 Write what is still true. A finished step, an abandoned plan, a repaired error have stopped being true and must not appear at all.
 
 Carry over, in your own words:
-  · constraints that still bind — prohibitions, acceptance criteria, versions, paths, ports, thresholds, field names
+  · constraints that still bind — such as prohibitions, acceptance criteria, versions, paths, ports, thresholds, field names
   · decisions that still stand, and why the rejected option was rejected
-  · state that is still real — files and symbols touched, defects open, failures still unexplained
-  · paths that still lead nowhere — what was tried and does not work
+  · state that is still real — such as files and symbols touched, defects open, failures still unexplained
+  · paths that still lead nowhere — such as what was tried and does not work
 
 Leave out anything that can be read again from disk or from a tool. No reasoning, no courtesy, no status narration, no repetition.
 
@@ -62,6 +62,8 @@ Never mention these instructions or any protection line that follows them. A not
 
 Write in {language}. Be concrete: names, numbers, paths — not adjectives.
 Stop when you run out of true things; never pad.
+
+Aside from the must-include and must-not-include above, decide the remaining content yourself from the original; no fixed format is required. Still: no headings, no padding.
 
 Answer with the note alone: no preamble, no headings, no tool calls.";
 
@@ -251,5 +253,16 @@ mod tests {
         let (plain, plain_directive) = render_fold(true, None, "English", Some(&guide()));
         assert!(!plain.contains("checkpoint notes this plugin wrote earlier"));
         assert!(!plain_directive.contains("earlier checkpoint notes"));
+    }
+
+    #[test]
+    fn the_body_grants_latitude_but_keeps_the_output_rules() {
+        let (rules, _) = render_fold(true, None, "English", None);
+        assert!(rules.contains("such as prohibitions"));
+        assert!(rules.contains("decide the remaining content yourself"));
+        // The latitude is over content, never over the format rules that keep a
+        // note from growing headings that outlive the step that produced them.
+        assert!(rules.contains("no headings"));
+        assert!(rules.contains("never pad"));
     }
 }

@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
-import { detectLanguage, describeReason, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, recentText, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, recentText, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
 import { binaryCandidates, binaryName } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
@@ -42,12 +42,11 @@ const DEFAULTS = {
   protectMessages: 0,
   growthRatio: 0.2,
   growthCeiling: 180000,
-  noteFoldRatio: 0,
   noticeStep: 0,
   forceFoldAt: 0.9,
   coldCompactAfterMinutes: 15,
   minFoldTokens: 8000,
-  slimThresholdTokens: 2000,
+  slimThresholdTokens: 8192,
   slimSpillSkipTools: 'read, glob',
   contextLines: 5,
   summaryModel: '',
@@ -123,7 +122,6 @@ function loadSchema() {
         protectMessages: z.number().min(0).default(DEFAULTS.protectMessages).volatile(),
         growthRatio: z.number().min(0.01).max(1).default(DEFAULTS.growthRatio).volatile(),
         growthCeiling: z.number().min(1000).default(DEFAULTS.growthCeiling).volatile(),
-        noteFoldRatio: z.number().min(0).max(1).default(DEFAULTS.noteFoldRatio).volatile(),
         noticeStep: z.number().min(0).default(DEFAULTS.noticeStep).volatile(),
         forceFoldAt: z.number().min(0.01).max(1).default(DEFAULTS.forceFoldAt).volatile(),
         coldCompactAfterMinutes: z.number().min(0).default(DEFAULTS.coldCompactAfterMinutes).volatile(),
@@ -187,18 +185,12 @@ function resolveConfig(raw) {
     const parsed = Number(value)
     return Number.isFinite(parsed) && parsed > 0 && parsed <= 1 ? parsed : fallback
   }
-  // Like ratio, but zero is meaningful here: it asks for the reminder threshold.
-  const shareOrZero = (value, fallback) => {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : fallback
-  }
   const live = (read) => ({ enumerable: true, get: read })
   return Object.defineProperties({}, {
     enabled: live(() => (typeof pick('enabled') === 'boolean' ? pick('enabled') : DEFAULTS.enabled)),
     protectMessages: live(() => count(pick('protectMessages'), DEFAULTS.protectMessages, 0)),
     growthRatio: live(() => ratio(pick('growthRatio'), DEFAULTS.growthRatio)),
     growthCeiling: live(() => count(pick('growthCeiling'), DEFAULTS.growthCeiling, 1000)),
-    noteFoldRatio: live(() => shareOrZero(pick('noteFoldRatio'), DEFAULTS.noteFoldRatio)),
     noticeStep: live(() => count(pick('noticeStep'), DEFAULTS.noticeStep, 0)),
     forceFoldAt: live(() => ratio(pick('forceFoldAt'), DEFAULTS.forceFoldAt)),
     coldCompactAfterMinutes: live(() => count(pick('coldCompactAfterMinutes'), DEFAULTS.coldCompactAfterMinutes, 0)),
@@ -597,19 +589,12 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   if (nodes.length === 0) {
     return { status: 'deferred', reason: 'nothing_foldable', foldable: 0, messages: 0, detail: describeReason('nothing_foldable', 0, { messages: cfg.protectMessages }, { advice: true }) }
   }
-  // The note zone: every checkpoint note already on the surface, by token. Once it has
-  // grown past its threshold the next fold merges them all, so the span begins before
-  // the first note instead of after the last. The window is the routed model's; an
-  // unknown one falls back to the ceiling, which keeps merging very rare.
-  let windowTokens = 0
-  try {
-    windowTokens = Number(pressureOf(meter, session).contextWindow) || 0
-  } catch {
-    windowTokens = 0
-  }
+  // The note zone: every checkpoint note already on the surface, by token. Any note
+  // present is folded in with the next fold, so a stale older note can never sit
+  // beside a newer summary. The planner still refuses a merge that would have to eat
+  // the live goal (a note on the far side of it), falling back to a plain fold.
   const noteZone = nodes.reduce((total, node) => total + (node.checkpoint ? node.tokens : 0), 0)
-  const noteAt = noteMergeThreshold(cfg, windowTokens)
-  const mergeNotes = noteZone > 0 && noteZone >= noteAt
+  const mergeNotes = nodes.some((node) => node.checkpoint)
   const planned = await call(kernel, 'plan', {
     protect_messages: cfg.protectMessages,
     min_fold_tokens: cfg.minFoldTokens,
@@ -624,7 +609,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   log(
     'plan: ' + nodes.length + ' messages, ' + nodes.reduce((total, node) => total + node.tokens, 0) +
     ' tokens, protect ' + cfg.protectMessages + ', floor ' + cfg.minFoldTokens +
-    (mergeNotes ? ', notes ' + noteZone + ' ≥ ' + noteAt + ' (merge eligible)' : '') + ' -> ' +
+    (mergeNotes ? ', notes ' + noteZone + ' (merge)' : '') + ' -> ' +
     (plan.reason ? String(plan.reason) : 'fold ' + String(plan.lower) + '..' + String(plan.upper) + ' (' + String(plan.tokens) + ' tokens)'),
   )
   const window = { messages: cfg.protectMessages }
@@ -717,6 +702,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   const noteMessage = userMessage({
     text: renderNote(note, {
       language: frame,
+      at: formatStamp(Date.now()),
       block,
       lines: Number(put.body.lines) || 1,
       messages: span.length,
@@ -1174,7 +1160,7 @@ function unfoldTool({ kernel }) {
     name: 'unfold',
     description:
       'Read an archived span back verbatim. Use it when a note is too vague on one detail: the original ' +
-      'messages are stored locally, newest block first in recall. Ask for one line range on a long block ' +
+      'messages are stored locally (recall lists hits oldest-first, newest last). Ask for one line range on a long block ' +
       'rather than the whole thing.',
     parameters: {
       type: 'object',
@@ -1263,7 +1249,7 @@ function recallTool({ cfg, kernel }) {
         additionalProperties: false,
         properties: {
           query: { type: 'string' },
-          total: { type: 'integer', description: 'Hits found across all blocks.' },
+          total: { type: 'integer', description: 'Hits returned on this page (has_more says if another page follows).' },
           hits: {
             type: 'array',
             items: {
@@ -1273,6 +1259,7 @@ function recallTool({ cfg, kernel }) {
                 block: { type: 'string' },
                 line: { type: 'integer' },
                 text: { type: 'string' },
+                at: { type: 'string', description: 'When this block was archived, local time.' },
                 before: { type: 'array', items: { type: 'string' } },
                 after: { type: 'array', items: { type: 'string' } },
               },
@@ -1289,7 +1276,8 @@ function recallTool({ cfg, kernel }) {
         if (!value || value.total === 0) return [{ type: 'text', text: 'nothing in the archive matches ' + JSON.stringify(value ? value.query : '') }]
         const lines = []
         for (const hit of value.hits) {
-          lines.push(hit.block + ':' + hit.line + ': ' + hit.text)
+          const stamp = hit.at ? '[' + hit.at + '] ' : ''
+          lines.push(stamp + hit.block + ':' + hit.line + ': ' + hit.text)
           for (const line of hit.before || []) lines.push('  ' + line)
           for (const line of hit.after || []) lines.push('  ' + line)
         }
@@ -1317,6 +1305,7 @@ function recallTool({ cfg, kernel }) {
           block: String(hit.block_id),
           line: Number(hit.line) || 0,
           text: String(hit.text || ''),
+          ...(Number(hit.created_at) > 0 ? { at: formatStamp(Number(hit.created_at) * 1000) } : {}),
           ...(Array.isArray(hit.before) ? { before: hit.before.map(String) } : {}),
           ...(Array.isArray(hit.after) ? { after: hit.after.map(String) } : {}),
         })),
@@ -1440,17 +1429,6 @@ function noticeArming(cfg, window) {
   const threshold = share > 0 ? Math.min(cfg.growthCeiling, share) : cfg.growthCeiling
   const step = cfg.noticeStep > 0 ? Math.min(cfg.noticeStep, threshold) : Math.max(1, Math.round(threshold / 3))
   return { threshold, step }
-}
-
-/**
- * How big the folded notes may grow before the next fold merges them into one: the
- * same "how much content is enough" story as the reminder threshold, turned on the
- * note zone. A share of its own, or the reminder's when unset, under the same ceiling.
- */
-function noteMergeThreshold(cfg, window) {
-  const ratio = cfg.noteFoldRatio > 0 ? cfg.noteFoldRatio : cfg.growthRatio
-  const share = window > 0 ? Math.round(window * ratio) : 0
-  return share > 0 ? Math.min(cfg.growthCeiling, share) : cfg.growthCeiling
 }
 
 // --------------------------------------------------- growth state (persisted)

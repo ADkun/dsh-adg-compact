@@ -203,11 +203,11 @@ test('renders the settings section even when the guarded remote proxy throws on 
   assert.doesNotMatch(source, /ctx\.remote\.adgcUpdate/)
 })
 
-test('only noteFoldRatio treats an empty box as 0', () => {
-  // The empty-box-means-0 path (see save()) must stay scoped to the one field whose 0
-  // already means "use the reminder threshold"; every other number still rejects empty.
+test('no setting turns an empty box into zero silently', () => {
+  // The empty-box-means-0 path stays scoped to a field that opts in with allowEmpty.
+  // None does now (noteFoldRatio left with the always-merge change), so an empty
+  // number box is always refused rather than quietly saved as 0.
   const client = loadClient()
-  // The array comes from another realm, so compare its contents as text.
   const allow = client.FIELDS.filter((field) => field.allowEmpty).map((field) => field.key)
-  assert.equal(allow.join(','), 'noteFoldRatio')
+  assert.equal(allow.join(','), '')
 })

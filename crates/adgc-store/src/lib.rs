@@ -56,6 +56,9 @@ pub struct Hit {
     pub text: String,
     pub before: Vec<String>,
     pub after: Vec<String>,
+    /// When the block was archived (Unix seconds). The caller orders and stamps hits
+    /// with it so an outdated span is visibly older than a newer one.
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -310,9 +313,9 @@ impl Store {
 
         let mut stmt = self
             .conn
-            .prepare("SELECT block_id FROM blocks ORDER BY created_at ASC, block_id ASC")?;
-        let blocks: Vec<String> = stmt
-            .query_map([], |row| row.get::<_, String>(0))?
+            .prepare("SELECT block_id, created_at FROM blocks ORDER BY created_at ASC, block_id ASC")?;
+        let blocks: Vec<(String, i64)> = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
             .filter_map(std::result::Result::ok)
             .collect();
         drop(stmt);
@@ -322,7 +325,7 @@ impl Store {
         let mut saw_after_cursor = after_block.is_none();
         let mut last_position: Option<(String, usize)> = None;
 
-        'outer: for block_id in blocks {
+        'outer: for (block_id, created_at) in blocks {
             if !saw_after_cursor {
                 match after_block.as_deref() {
                     Some(mark) if mark == block_id => saw_after_cursor = true,
@@ -361,6 +364,7 @@ impl Store {
                     text: String::from_utf8_lossy(adgc_core::text::line_body(adgc_core::text::line_at(&bytes, &starts, line - 1))).to_string(),
                     before,
                     after,
+                    created_at,
                 });
                 last_position = Some((block_id.clone(), line));
                 if hits.len() >= max_hits {
@@ -478,6 +482,7 @@ mod tests {
         assert_eq!(page.hits.len(), 3);
         assert!(page.has_more);
         assert_eq!(page.hits.first().map(|h| h.line), Some(1));
+        assert!(page.hits.first().map(|h| h.created_at).unwrap_or(0) > 0, "a hit carries when its block was archived");
         let cursor = page.cursor.unwrap();
         let next = store.search("needle", 1, Some(&cursor), 3).unwrap();
         assert_eq!(next.hits.first().map(|h| h.line), Some(4));

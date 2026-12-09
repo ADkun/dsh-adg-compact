@@ -112,7 +112,7 @@ test('registers both automatic behaviours', (t) => {
 })
 
 test('slims a large text result and keeps the rest of the decision', async (t) => {
-  const { handlers } = mount(t)
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
   const slim = handlers.get('tools/post-execute')
   const text = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output').join('\n')
   const decision = await slim(
@@ -147,7 +147,7 @@ test('the threshold is in tokens, and a bigger setting lets more through', async
     async () => ({ kind: 'accept' }),
     extra,
   )
-  const tight = await call(mount(t).handlers)
+  const tight = await call(mount(t, { slimThresholdTokens: 1000 }).handlers)
   assert.ok(tight.content[0].text.length < text.length / 2)
 
   const loose = mount(t, { slimThresholdTokens: 100000 })
@@ -176,7 +176,7 @@ test('a failed command keeps its output, and a search result is never cut', asyn
 })
 
 test('a multi-block result keeps its blocks and only shortens the wide ones', async (t) => {
-  const { handlers } = mount(t)
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
   const slim = handlers.get('tools/post-execute')
   const wide = Array.from({ length: 600 }, (_, index) => 'stdout line ' + index).join('\n')
   const decision = await slim(
@@ -190,7 +190,7 @@ test('a multi-block result keeps its blocks and only shortens the wide ones', as
 })
 
 test('a lossy bash result spills its original and unfold reads it back', async (t) => {
-  const { tools, handlers } = mount(t)
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
   const slim = handlers.get('tools/post-execute')
   const wide = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output for spill testing').join('\n')
   const exec = { name: 'bash', signal: new AbortController().signal, agent: { session: { id: 'sess-spill-1' } } }
@@ -207,7 +207,7 @@ test('a lossy bash result spills its original and unfold reads it back', async (
 })
 
 test('a read result is trimmed but never spilled: the source is cheap to re-read', async (t) => {
-  const { handlers } = mount(t)
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
   const slim = handlers.get('tools/post-execute')
   const wide = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output for spill testing').join('\n')
   const exec = { name: 'read', signal: new AbortController().signal, agent: { session: { id: 'sess-read-1' } } }
@@ -221,7 +221,7 @@ test('a read result is trimmed but never spilled: the source is cheap to re-read
 test('a read result with one huge line is archived, so the cut line reads back whole', async (t) => {
   // A character cut inside a line has no narrower re-read: the same read returns
   // the same cut. Even a read result must therefore be spilled in that case.
-  const { tools, handlers } = mount(t)
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
   const slim = handlers.get('tools/post-execute')
   const wide = 'head line\n' + 'x'.repeat(9000) + '\ntail line'
   const exec = { name: 'read', signal: new AbortController().signal, agent: { session: { id: 'sess-read-2' } } }
@@ -238,7 +238,7 @@ test('a read result with one huge line is archived, so the cut line reads back w
 test('a character cut with nowhere to archive it is handed back whole', async (t) => {
   // No session means no spill store. Silent loss is worse than an oversized
   // result, so the untouched original wins.
-  const { handlers } = mount(t)
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
   const slim = handlers.get('tools/post-execute')
   const wide = 'x'.repeat(9000)
   const exec = { name: 'bash', signal: new AbortController().signal }

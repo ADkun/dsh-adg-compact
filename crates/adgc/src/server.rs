@@ -206,7 +206,7 @@ fn slim_call(map: &Map<String, Value>, payload: &[u8]) -> Reply {
         _ => return Err(Fail::bad("items must be an array")),
     };
     let options = slim::Options {
-        threshold_tokens: number(map, "threshold_tokens", 8000) as usize,
+        threshold_tokens: number(map, "threshold_tokens", 8192) as usize,
         head_lines: number(map, "head_lines", 30) as usize,
         tail_lines: number(map, "tail_lines", 15) as usize,
     };

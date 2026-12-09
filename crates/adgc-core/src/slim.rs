@@ -38,7 +38,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { threshold_tokens: 8000, head_lines: 30, tail_lines: 15 }
+        Self { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 }
     }
 }
 
@@ -55,6 +55,11 @@ pub struct Outcome {
 }
 
 const MIN_INPUT_BYTES: usize = 512;
+/// Rough token cost of one "… N lines elided …" marker, charged against the savings
+/// of the run it replaces so a run that does not beat its own marker is left alone.
+const GAP_MARKER_TOKENS: usize = 16;
+/// More dropped-run markers than this read as shredding: fall back to one head/tail cut.
+const FRAGMENT_LIMIT: usize = 32;
 const STDERR_MARKER: &[u8] = b"\n[stderr]\n";
 
 pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
@@ -87,6 +92,29 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
     }
 
     let (head, tail) = split_stderr(&lossless);
+    // A "[stderr]" block is normally kept whole, but a huge one must not blow the
+    // budget by itself: cap it (errors first, then head/tail) to half the threshold.
+    let tail = tail.map(|bytes| {
+        if text::estimate_tokens(&bytes) > opts.threshold_tokens / 2 {
+            let tail_lines = lines_of(&bytes);
+            let mut locked = vec![false; tail_lines.len()];
+            for (index, line) in tail_lines.iter().enumerate() {
+                if is_error_line(line) {
+                    mark_with_context(&mut locked, index);
+                }
+            }
+            let out = trim(&tail_lines, &locked, 0, 0, opts.threshold_tokens / 2);
+            // A stderr tail that is nearly all error lines cannot be trimmed by keeping
+            // them; fall back to a coarse head/tail so the tail still fits its budget.
+            if text::estimate_tokens(&out) <= opts.threshold_tokens / 2 && count_markers(&out) <= FRAGMENT_LIMIT {
+                out
+            } else {
+                generic_cut(&bytes, opts.threshold_tokens / 2, opts)
+            }
+        } else {
+            bytes
+        }
+    });
     let shape = shape::detect(&head);
     // Truncate any over-long line by characters before the line cutters run, so
     // a packed record is never passed through whole just because other lines
@@ -123,8 +151,10 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
     }
 
     let result_tokens = text::estimate_tokens(&out);
-    if result_tokens + 32 >= original_tokens {
-        // A single huge line (minified JSON, one packed record) has no inner
+    if result_tokens > opts.threshold_tokens || result_tokens >= original_tokens {
+        // Over the threshold (e.g. a wide JSON dump or a single packed record the line
+        // cutters cannot shape) or no real shrink: fall back to a character cut so the
+        // model is never handed more than the threshold.
         // line to drop, so the line cutters above cannot shrink it. Fall back to
         // a character-level head/tail slice so it is never passed through whole.
         if let Some(truncated) = long_line_cut(&head) {
@@ -134,9 +164,17 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
                 rebuilt.extend_from_slice(tail);
             }
             let tokens = text::estimate_tokens(&rebuilt);
-            if tokens + 32 < original_tokens {
+            if tokens < result_tokens {
                 return Outcome { mode: Mode::Lossy, bytes: rebuilt, original_tokens, result_tokens: tokens, char_cut: true };
             }
+        }
+        // Last resort: a coarse head/tail cut of what we built guarantees the model is
+        // not handed more than the threshold (e.g. an error-dense block the fine stage
+        // could not drop). The archived original still holds every line.
+        let forced = generic_cut(&out, opts.threshold_tokens, opts);
+        let forced_tokens = text::estimate_tokens(&forced);
+        if forced_tokens < result_tokens {
+            return Outcome { mode: Mode::Lossy, bytes: forced, original_tokens, result_tokens: forced_tokens, char_cut: false };
         }
         return untouched(Mode::None);
     }
@@ -175,7 +213,7 @@ fn lossless(input: &[u8]) -> Vec<u8> {
         while lines.get(index + run) == Some(&line) {
             run += 1;
         }
-        if run >= 3 && line.len() >= 8 {
+        if run >= 3 {
             out.extend_from_slice(&line);
             let mut note = String::new();
             let _ = write!(note, "  (repeated {run} times)");
@@ -274,9 +312,9 @@ fn split_stderr(input: &[u8]) -> (Vec<u8>, Option<Vec<u8>>) {
 fn cut(head: &[u8], budget: usize, shape: Shape, opts: &Options) -> Vec<u8> {
     match shape {
         Shape::Json => json_cut(head, budget, opts).unwrap_or_else(|| generic_cut(head, budget, opts)),
-        Shape::JsonLines => jsonl_cut(head, budget),
+        Shape::JsonLines => jsonl_cut(head, budget, opts),
         Shape::Code => code_cut(head, budget, opts),
-        Shape::Log => log_cut(head, budget),
+        Shape::Log => log_cut(head, budget, opts),
         Shape::Diff => diff_cut(head, budget, opts),
         Shape::Table => table_cut(head, budget, opts),
         _ => generic_cut(head, budget, opts),
@@ -339,18 +377,202 @@ fn seal(lines: &[&[u8]], keep_head: usize, keep_tail: usize) -> Vec<u8> {
 
 fn generic_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
     let lines = lines_of(input);
-    let mut head = opts.head_lines.min(lines.len());
-    let mut tail = opts.tail_lines.min(lines.len().saturating_sub(head));
-    let mut out = seal(&lines, head, tail);
-    for _ in 0..10 {
+    let total = lines.len();
+    if total == 0 {
+        return Vec::new();
+    }
+    // Keep a head and a tail in the configured ratio (default 30:15 = 2:1), grown
+    // together as large as the budget allows: the fallback exists to keep the most
+    // lines it can, not the fewest.
+    let (unit_head, unit_tail) = reduced_ratio(opts.head_lines, opts.tail_lines);
+    let per = unit_head + unit_tail;
+    let cap = if per == 0 { 1 } else { (total / per).max(1) };
+    // Never start at zero: a single over-budget line must survive whole (the outer
+    // pass falls back to a character cut) rather than be elided into a bare gap.
+    let mut lo = 1usize;
+    let mut hi = cap.max(1);
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2;
+        let out = seal(&lines, mid * unit_head, mid * unit_tail);
         if text::estimate_tokens(&out) <= budget {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    seal(&lines, lo * unit_head, lo * unit_tail)
+}
+
+/// The configured head/tail counts reduced to their smallest whole ratio (30:15 ->
+/// 2:1), so a head and a tail grow as scales of one unit.
+fn reduced_ratio(head: usize, tail: usize) -> (usize, usize) {
+    let a = head.max(1);
+    let b = tail.max(1);
+    let (mut x, mut y) = (a, b);
+    while y != 0 {
+        let t = x % y;
+        x = y;
+        y = t;
+    }
+    let g = x.max(1);
+    (a / g, b / g)
+}
+
+/// Keep as many lines as possible while the sealed output stays within `budget`.
+///
+/// `locked` marks lines never dropped (an error line with its context, a code
+/// skeleton, a diff's headers). The first `head` and last `tail` lines are anchors.
+/// Everything else drops in contiguous runs, largest first, so the output loses the
+/// fewest fragments; the one run that alone covers the deficit is only partly cut, so
+/// its head survives and the note stays as full as the budget permits.
+fn trim(lines: &[&[u8]], locked: &[bool], head: usize, tail: usize, budget: usize) -> Vec<u8> {
+    let total = lines.len();
+    if total == 0 {
+        return Vec::new();
+    }
+    let tok: Vec<usize> = lines.iter().map(|line| text::estimate_tokens(*line)).collect();
+    let mut prefix = vec![0usize; total + 1];
+    for i in 0..total {
+        prefix[i + 1] = prefix[i] + tok[i];
+    }
+    let total_tok = prefix[total];
+    if total_tok <= budget {
+        return select_and_seal(lines, &vec![true; total]);
+    }
+    let h = head.min(total);
+    let t = tail.min(total - h);
+    let is_locked = |i: usize| locked.get(i).copied().unwrap_or(false);
+    let anchored = |i: usize| i < h || i + t >= total;
+
+    let mut keep = vec![true; total];
+    // Interior droppable runs (not locked, not an anchor), largest first. Dropping one
+    // run costs one gap marker, so a run whose own tokens do not beat the marker is not
+    // worth cutting and is left alone - that keeps a code file from exploding into
+    // hundreds of "… elided …" lines that cost more than they save.
+    let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < total {
+        if !is_locked(i) && !anchored(i) {
+            let s = i;
+            while i < total && !is_locked(i) && !anchored(i) {
+                i += 1;
+            }
+            runs.push((s, i, prefix[i] - prefix[s]));
+        } else {
+            i += 1;
+        }
+    }
+    runs.sort_by(|a, b| b.2.cmp(&a.2));
+    let mut out_tok = total_tok;
+    for &(s, e, rt) in &runs {
+        if out_tok <= budget {
             break;
         }
-        head = (head * 2 / 3).max(2);
-        tail = (tail * 2 / 3).max(1);
-        out = seal(&lines, head, tail);
+        let net = rt.saturating_sub(GAP_MARKER_TOKENS);
+        if net == 0 {
+            break;
+        }
+        if out_tok - budget >= net {
+            for slot in keep.iter_mut().take(e).skip(s) {
+                *slot = false;
+            }
+            out_tok -= net;
+        } else {
+            // This run alone covers the deficit: drop only a suffix, keep the head -
+            // to a little under the budget so the gap marker's own tokens still fit.
+            let target = budget.saturating_sub(GAP_MARKER_TOKENS + 32);
+            let want = out_tok.saturating_sub(target) + GAP_MARKER_TOKENS;
+            let mut shed = 0usize;
+            let mut k = e;
+            while k > s && shed < want {
+                k -= 1;
+                shed += tok[k];
+                keep[k] = false;
+            }
+            break;
+        }
+    }
+    let mut out = select_and_seal(lines, &keep);
+    // Marker bytes are only estimated above; verify and, if it is still over, drop the
+    // next-largest kept run (then an anchor line) until it truly fits.
+    let mut guard = total + 8;
+    while text::estimate_tokens(&out) > budget && guard > 0 {
+        guard -= 1;
+        let mut best: Option<(usize, usize)> = None;
+        let mut best_tok = 0usize;
+        let mut j = 0usize;
+        while j < total {
+            if keep[j] && !is_locked(j) && !anchored(j) {
+                let s = j;
+                while j < total && keep[j] && !is_locked(j) && !anchored(j) {
+                    j += 1;
+                }
+                let rt = prefix[j] - prefix[s];
+                if rt.saturating_sub(GAP_MARKER_TOKENS) > best_tok {
+                    best_tok = rt.saturating_sub(GAP_MARKER_TOKENS);
+                    best = Some((s, j));
+                }
+            } else {
+                j += 1;
+            }
+        }
+        if let Some((s, e)) = best {
+            let need = text::estimate_tokens(&out).saturating_sub(budget) + GAP_MARKER_TOKENS;
+            let mut shed = 0usize;
+            let mut k = e;
+            while k > s && shed < need {
+                k -= 1;
+                shed += tok[k];
+                keep[k] = false;
+            }
+        } else {
+            let mut picked = None;
+            let mut k = total.saturating_sub(t);
+            while k < total {
+                if keep[k] && !is_locked(k) {
+                    picked = Some(k);
+                    break;
+                }
+                k += 1;
+            }
+            if picked.is_none() {
+                let mut k = h;
+                while k > 0 {
+                    k -= 1;
+                    if keep[k] && !is_locked(k) {
+                        picked = Some(k);
+                        break;
+                    }
+                }
+            }
+            match picked {
+                Some(k) => keep[k] = false,
+                None => break,
+            }
+        }
+        out = select_and_seal(lines, &keep);
     }
     out
+}
+
+/// `trim`, but if the locked skeleton alone is already over `budget` the fine cut
+/// cannot reach the threshold; fall back to a head/tail ratio cut so the result still
+/// fits (a code file whose every brace line is skeleton cannot keep all of them).
+fn trim_or_generic(input: &[u8], lines: &[&[u8]], locked: &[bool], budget: usize, opts: &Options) -> Vec<u8> {
+    let out = trim(lines, locked, opts.head_lines, opts.tail_lines, budget);
+    // A shredded result (more than FRAGMENT_LIMIT "… elided …" islands) reads worse
+    // than one continuous head/tail and wastes the budget on markers; fall back.
+    if text::estimate_tokens(&out) <= budget && count_markers(&out) <= FRAGMENT_LIMIT {
+        out
+    } else {
+        generic_cut(input, budget, opts)
+    }
+}
+
+/// How many "… elided …" markers an output carries (roughly one per dropped run).
+fn count_markers(bytes: &[u8]) -> usize {
+    let needle = b"elided";
+    bytes.windows(needle.len()).filter(|window| *window == needle).count()
 }
 
 fn is_error_line(line: &[u8]) -> bool {
@@ -399,121 +621,55 @@ fn select_and_seal(lines: &[&[u8]], keep: &[bool]) -> Vec<u8> {
 
 fn code_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
     let lines = lines_of(input);
-    let total = lines.len();
-    let mut keep = vec![false; total];
+    let mut locked = vec![false; lines.len()];
     for (index, line) in lines.iter().enumerate() {
         let indent = line.iter().take_while(|b| **b == b' ' || **b == b'\t').count();
         let shallow = indent <= 2;
+        // Only true block boundaries are skeleton: treating every line that merely
+        // contains "(" as structural shreds a file into hundreds of one-line runs,
+        // which then cost more in gap markers than they save.
         let structural = shallow
             && !line.is_empty()
-            && (line.ends_with(b"{") || line.starts_with(b"}")
-                || line.starts_with(b"#")
-                || memchr::memmem::find(line, b"(").is_some());
-        let edge = index < 3 || index + 3 >= total;
-        let error = is_error_line(line);
-        if error {
-            mark_with_context(&mut keep, index);
+            && (line.ends_with(b"{") || line.starts_with(b"}") || line.starts_with(b"#"));
+        if structural {
+            locked[index] = true;
         }
-        if structural || error || edge {
-            if let Some(slot) = keep.get_mut(index) {
-                *slot = true;
-            }
+        if is_error_line(line) {
+            mark_with_context(&mut locked, index);
         }
     }
-    let mut selected = keep.iter().filter(|flag| **flag).count();
-    let mut max_lines = opts.head_lines * 4;
-    let mut out = select_and_seal(&lines, &keep);
-    for _ in 0..10 {
-        if text::estimate_tokens(&out) <= budget {
-            break;
-        }
-        max_lines = (max_lines * 2 / 3).max(8);
-        // Thin the selection evenly, always keeping the first and last line.
-        let step = (selected / max_lines.max(1)).max(2);
-        let mut thinned = vec![false; total];
-        for index in 0..total {
-            if index % step == 0 || index + 1 == total {
-                if let (Some(slot), Some(src)) = (thinned.get_mut(index), keep.get(index)) {
-                    *slot = *src;
-                }
-            }
-        }
-        selected = thinned.iter().filter(|flag| **flag).count();
-        out = select_and_seal(&lines, &thinned);
-    }
-    out
+    trim_or_generic(input, &lines, &locked, budget, opts)
 }
 
-fn log_cut(input: &[u8], budget: usize) -> Vec<u8> {
+fn log_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
     let lines = lines_of(input);
-    let total = lines.len();
-    let mut keep = vec![false; total];
-    let mut errors = 0usize;
+    let mut locked = vec![false; lines.len()];
     for (index, line) in lines.iter().enumerate() {
-        let edge = index < 20 || index + 20 >= total;
-        let interesting = is_error_line(line) && errors < 40;
-        if interesting {
-            errors += 1;
-            mark_with_context(&mut keep, index);
-        }
-        if edge || interesting {
-            if let Some(slot) = keep.get_mut(index) {
-                *slot = true;
-            }
+        // Error/warning lines are pinned with one line of context either side; the big
+        // INFO gaps drop first. When pinning the errors would shred the output past
+        // FRAGMENT_LIMIT the caller falls back to a continuous head/tail - the archived
+        // original still holds every line, so unfold reaches any error that falls out.
+        if is_error_line(line) {
+            mark_with_context(&mut locked, index);
         }
     }
-    let mut out = select_and_seal(&lines, &keep);
-    if text::estimate_tokens(&out) <= budget {
-        return out;
+    let out = trim(&lines, &locked, 20, 20, budget);
+    if text::estimate_tokens(&out) <= budget && count_markers(&out) <= FRAGMENT_LIMIT {
+        out
+    } else {
+        generic_cut(input, budget, opts)
     }
-    for factor in [4usize, 8, 16, 32] {
-        let mut keep = vec![false; total];
-        for index in 0..total {
-            let edge = index < (20 / factor).max(2) || index + (20 / factor).max(2) >= total;
-            if edge || is_error_line(lines.get(index).copied().unwrap_or(&[])) {
-                if let Some(slot) = keep.get_mut(index) {
-                    *slot = true;
-                }
-            }
-        }
-        out = select_and_seal(&lines, &keep);
-        if text::estimate_tokens(&out) <= budget {
-            return out;
-        }
-    }
-    out
 }
 
-fn jsonl_cut(input: &[u8], budget: usize) -> Vec<u8> {
+fn jsonl_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
     let lines = lines_of(input);
-    let total = lines.len();
-    let mut keep = vec![false; total];
-    for index in 0..total {
-        let edge = index < 3 || index + 3 >= total;
-        let interesting = lines.get(index).map(|line| is_error_line(line)).unwrap_or(false);
-        if interesting {
-            mark_with_context(&mut keep, index);
-        }
-        if edge || interesting {
-            if let Some(slot) = keep.get_mut(index) {
-                *slot = true;
-            }
+    let mut locked = vec![false; lines.len()];
+    for (index, line) in lines.iter().enumerate() {
+        if is_error_line(line) {
+            mark_with_context(&mut locked, index);
         }
     }
-    let mut out = select_and_seal(&lines, &keep);
-    if text::estimate_tokens(&out) <= budget {
-        return out;
-    }
-    let mut keep = vec![false; total];
-    for index in 0..total {
-        if index < 2 || index + 2 >= total {
-            if let Some(slot) = keep.get_mut(index) {
-                *slot = true;
-            }
-        }
-    }
-    out = select_and_seal(&lines, &keep);
-    out
+    trim_or_generic(input, &lines, &locked, budget, opts)
 }
 
 /// Truncate each over-long line by characters, keeping a head and a tail and
@@ -551,73 +707,26 @@ fn long_line_cut(input: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn push_numbered_line(out: &mut Vec<u8>, orig: usize, line: &[u8]) {
-    let prefix = format!("L{orig}: ");
-    out.extend_from_slice(prefix.as_bytes());
-    out.extend_from_slice(line);
-    out.push(b'\n');
-}
-
-fn render_numbered(lines: &[&[u8]], keep: &[bool], header: usize) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut gap = 0usize;
-    let mut tokens = 0usize;
-    for (index, line) in lines.iter().enumerate() {
-        if keep.get(index).copied().unwrap_or(false) {
-            if gap > 0 {
-                push_gap(&mut out, gap, index - gap + 1, tokens);
-                gap = 0;
-                tokens = 0;
-            }
-            if index < header {
-                push_line(&mut out, line);
-            } else {
-                push_numbered_line(&mut out, index + 1, line);
-            }
-        } else {
-            gap += 1;
-            tokens += text::estimate_tokens(line);
-        }
-    }
-    if gap > 0 {
-        push_gap(&mut out, gap, lines.len() - gap + 1, tokens);
-    }
-    out
-}
-
-/// Rows of a uniform table: keep the header, the first rows, the last rows, and
-/// an even stride through the middle - each sampled row stamped with its
-/// original line number so a reader can ask for the exact row it needs.
+/// Rows of a uniform table: keep the header, then cut the body down to the budget
+/// with the same keep-to-threshold pass everything else uses. A big table must truly
+/// shrink, so it falls back to a head/tail cut when the header alone will not fit.
 fn table_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
     let lines = lines_of(input);
     let total = lines.len();
     if total < 8 {
         return generic_cut(input, budget, opts);
     }
-    let total_tokens = text::estimate_tokens(input).max(1);
-    let avg = (total_tokens / total).max(1);
-    let target = (budget / avg).max(8).min(total);
+    let mut locked = vec![false; total];
     let header = 2usize.min(total);
-    let head_body = 60usize.min(total.saturating_sub(header));
-    let tail_body = 40usize.min(total.saturating_sub(header + head_body));
-    let middle = total.saturating_sub(header + head_body + tail_body);
-    let spare = target.saturating_sub(header + head_body + tail_body).max(1);
-    let step = (middle / spare).max(1);
-    let mut keep = vec![false; total];
-    for index in 0..total {
-        if index < header {
-            keep[index] = true;
-            continue;
-        }
-        let rel = index - header;
-        let near_head = rel < head_body;
-        let near_tail = (total - index) <= tail_body;
-        let sampled = rel % step == 0;
-        if near_head || near_tail || sampled {
-            keep[index] = true;
+    for slot in locked.iter_mut().take(header) {
+        *slot = true;
+    }
+    for (index, line) in lines.iter().enumerate() {
+        if is_error_line(line) {
+            mark_with_context(&mut locked, index);
         }
     }
-    render_numbered(&lines, &keep, header)
+    trim_or_generic(input, &lines, &locked, budget, opts)
 }
 
 fn is_diff_header(line: &[u8]) -> bool {
@@ -638,28 +747,14 @@ fn is_diff_header(line: &[u8]) -> bool {
 /// map of what changed and where; drop the bulk of the +/- lines first.
 fn diff_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
     let lines = lines_of(input);
-    let mut keep = vec![false; lines.len()];
+    let mut locked = vec![false; lines.len()];
     for (index, line) in lines.iter().enumerate() {
+        // The map of every file and hunk header survives; the +/- bodies are what drop.
         if is_diff_header(line) {
-            keep[index] = true;
+            locked[index] = true;
         }
     }
-    let mut out = select_and_seal(&lines, &keep);
-    if text::estimate_tokens(&out) <= budget {
-        return out;
-    }
-    // Too big: keep only the file and hunk headers - the map, without detail.
-    let mut keep = vec![false; lines.len()];
-    for (index, line) in lines.iter().enumerate() {
-        if line.starts_with(b"diff --git") || line.starts_with(b"@@") {
-            keep[index] = true;
-        }
-    }
-    out = select_and_seal(&lines, &keep);
-    if text::estimate_tokens(&out) <= budget {
-        return out;
-    }
-    generic_cut(input, budget, opts)
+    trim_or_generic(input, &lines, &locked, budget, opts)
 }
 
 fn json_cut(input: &[u8], budget: usize, opts: &Options) -> Option<Vec<u8>> {
@@ -939,4 +1034,144 @@ mod tests {
         let out = slim(&src, Flags::default(), &opts());
         assert!(out.mode == Mode::Lossy || out.mode == Mode::Lossless || out.mode == Mode::None);
     }
+
+    #[test]
+    fn a_big_log_keeps_its_middle_error_and_lands_near_the_budget() {
+        // 3,000 log lines with a single ERROR buried in the middle: the error must
+        // survive, and the result must sit at or just under the threshold (keep as
+        // much as the budget allows, not a tiny stub).
+        let mut src = String::new();
+        for i in 0..3000 {
+            if i == 1500 {
+                src.push_str("2024-05-01 12:00:00 ERROR disk full\n");
+            } else {
+                src.push_str(&format!("2024-05-01 12:00:{:02} INFO step {i} plain chatter text\n", i % 60));
+            }
+        }
+        let options = Options { threshold_tokens: 400, head_lines: 20, tail_lines: 20 };
+        let out = slim(src.as_bytes(), Flags::default(), &options);
+        assert_eq!(out.mode, Mode::Lossy);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(text.contains("ERROR disk full"), "the buried error must survive: {text}");
+        assert!(out.result_tokens <= 400, "must land at or under the threshold, got {}", out.result_tokens);
+        assert!(out.result_tokens >= 200, "must keep to the threshold, not a stub, got {}", out.result_tokens);
+    }
+
+    #[test]
+    fn repeated_short_lines_collapse_without_a_length_floor() {
+        // The old rule skipped runs shorter than 8 bytes; a run of "---" must now fold.
+        let mut src = String::new();
+        for _ in 0..200 {
+            src.push_str("---\n");
+        }
+        src.push_str("done\n");
+        let out = slim(src.as_bytes(), Flags::default(), &Options { threshold_tokens: 5000, ..opts() });
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(text.contains("repeated 200 times"), "short repeated lines must fold: {text}");
+    }
+
+    #[test]
+    fn code_shape_lands_under_the_threshold() {
+        let mut src = String::new();
+        for i in 0..800 {
+            src.push_str(&format!("fn f{i}() {{\n"));
+            for j in 0..10 {
+                src.push_str(&format!("    let v{j} = compute({j});\n"));
+            }
+            src.push_str("}\n");
+        }
+        let options = Options { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 };
+        let out = slim(src.as_bytes(), Flags::default(), &options);
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(out.result_tokens <= 8192, "a code file must fit the threshold, got {}", out.result_tokens);
+    }
+
+    #[test]
+    fn table_shape_lands_under_the_threshold() {
+        let mut src = String::from("id\tname\tvalue\n");
+        for i in 0..2000 {
+            src.push_str(&format!("{i}\trow{i}\tvalue-{i}-padding-text\n"));
+        }
+        let options = Options { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 };
+        let out = slim(src.as_bytes(), Flags::default(), &options);
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(out.result_tokens <= 8192, "a table must fit the threshold, got {}", out.result_tokens);
+        assert!(out.result_tokens >= 4000, "a table must keep to the threshold, not collapse, got {}", out.result_tokens);
+    }
+
+    #[test]
+    fn a_many_function_code_file_is_not_shredded() {
+        let mut src = String::new();
+        for i in 0..300 {
+            src.push_str(&format!("fn f{i}() {{\n"));
+            for j in 0..10 {
+                src.push_str(&format!("    let v{j} = compute({j});\n"));
+            }
+            src.push_str("}\n");
+        }
+        let options = Options { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 };
+        let out = slim(src.as_bytes(), Flags::default(), &options);
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(out.result_tokens <= 8192, "must fit the threshold, got {}", out.result_tokens);
+        let markers = String::from_utf8_lossy(&out.bytes).matches("elided").count();
+        assert!(markers <= 40, "must not shred into hundreds of elided markers, got {}", markers);
+    }
+
+    #[test]
+    fn a_wide_pretty_json_dump_lands_under_the_threshold() {
+        let mut map = serde_json::Map::new();
+        for i in 0..4000 {
+            map.insert(format!("key_number_{i}"), serde_json::Value::String("v".repeat(40)));
+        }
+        let src = serde_json::to_vec_pretty(&serde_json::Value::Object(map)).unwrap();
+        let options = Options { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 };
+        let out = slim(&src, Flags::default(), &options);
+        assert!(out.result_tokens <= 8192, "a wide JSON dump must fit the threshold, got {}", out.result_tokens);
+    }
+
+    #[test]
+    fn a_huge_stderr_tail_is_bounded() {
+        let mut src = String::new();
+        for i in 0..3000 {
+            src.push_str(&format!("stdout line {i} visiting the parser\n"));
+        }
+        src.push_str("\n[stderr]\n");
+        for i in 0..2000 {
+            src.push_str(&format!("stderr line {i} some diagnostic chatter\n"));
+        }
+        let options = Options { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 };
+        let out = slim(src.as_bytes(), Flags::default(), &options);
+        assert!(out.result_tokens <= 8192, "a huge stderr tail must be bounded, got {}", out.result_tokens);
+    }
+
+    #[test]
+    fn an_error_dense_stderr_tail_is_bounded() {
+        // A successful command whose stderr is almost entirely warning/error lines: the
+        // locked errors cannot be trimmed row by row, so the tail must fall back to a
+        // coarse cut - never handed back whole over the threshold.
+        let mut src = String::new();
+        for i in 0..100 {
+            src.push_str(&format!("stdout line {i}\n"));
+        }
+        src.push_str("\n[stderr]\n");
+        for i in 0..3000 {
+            src.push_str(&format!("error diagnostic warning {i} failed\n"));
+        }
+        let options = Options { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 };
+        let out = slim(src.as_bytes(), Flags::default(), &options);
+        assert!(out.result_tokens <= 8192, "dense stderr must be bounded, got {}", out.result_tokens);
+    }
+
+    #[test]
+    fn a_table_over_the_threshold_is_trimmed_not_returned_whole() {
+        let mut src = String::from("id\tname\tvalue\n");
+        for i in 0..1000 {
+            src.push_str(&format!("{i}\trow{i}\tvalue-{i}-padding-bits\n"));
+        }
+        let options = Options { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 };
+        let out = slim(src.as_bytes(), Flags::default(), &options);
+        assert!(out.mode == Mode::Lossy, "an over-threshold table must be trimmed, not left whole");
+        assert!(out.result_tokens <= 8192, "a table over the threshold must fit, got {}", out.result_tokens);
+    }
+
 }

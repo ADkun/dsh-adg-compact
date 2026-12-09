@@ -436,6 +436,15 @@ function safeJson(value) {
   }
 }
 
+/** Local wall-clock time to the second, e.g. 2025-12-09 18:32:34. */
+export function formatStamp(ms) {
+  const d = new Date(Number(ms))
+  if (Number.isNaN(d.getTime())) return ''
+  const p = (n) => String(n).padStart(2, '0')
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
+    p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
+}
+
 /**
  * The frame around a note, in the conversation's own language.
  *
@@ -445,9 +454,10 @@ function safeJson(value) {
  */
 export function renderNote(note, meta) {
   const zh = meta.language === 'zh'
+  const stamp = meta.at ? ' · ' + (zh ? '摘要于 ' : 'summarised at ') + meta.at : ''
   const head = zh
-    ? '【已折叠上下文 · 第 ' + meta.fromTurn + '–' + meta.toTurn + ' 轮 · ' + meta.messages + ' 条消息 → 1 条笔记】'
-    : '[context folded - turns ' + meta.fromTurn + '-' + meta.toTurn + ' - ' + meta.messages + ' messages became this note]'
+    ? '【已折叠上下文 · 第 ' + meta.fromTurn + '–' + meta.toTurn + ' 轮 · ' + meta.messages + ' 条消息 → 1 条笔记' + stamp + '】'
+    : '[context folded - turns ' + meta.fromTurn + '-' + meta.toTurn + ' - ' + meta.messages + ' messages became this note' + stamp + ']'
   let where = zh
     ? '原文归档为区块 ' + meta.block + '（' + meta.lines + ' 行）：要原话就读回原文，要一个细节就先检索它。'
     : 'The original is archived as block ' + meta.block + ' (' + meta.lines + ' lines): read it back when the exact wording matters, search it when you need one detail.'

@@ -138,6 +138,16 @@ test('a note is framed in its own language', () => {
   assert.match(zh, /【已折叠上下文 · 第 2–3 轮 · 4 条消息 → 1 条笔记】/)
 })
 
+test('a note carries its summary time when one is given', () => {
+  const en = renderNote('body', { language: 'en', block: 'abc', lines: 3, messages: 2, fromTurn: 1, toTurn: 2, at: '2025-12-09 18:32:34' })
+  assert.match(en, /summarised at 2025-12-09 18:32:34/)
+  const zh = renderNote('正文', { language: 'zh', block: 'abc', lines: 3, messages: 2, fromTurn: 1, toTurn: 2, at: '2025-12-09 18:32:34' })
+  assert.match(zh, /摘要于 2025-12-09 18:32:34/)
+  // No time given -> nothing added (the original frame is unchanged).
+  const plain = renderNote('x', { language: 'en', block: 'abc', lines: 3, messages: 2, fromTurn: 1, toTurn: 2 })
+  assert.doesNotMatch(plain, /summarised at/)
+})
+
 test('refusals read like sentences', () => {
   assert.match(describeReason('too_small', 3200), /3,?200 tokens short/)
   assert.match(describeReason('nothing_foldable'), /nothing is foldable right now/)

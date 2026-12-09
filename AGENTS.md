@@ -45,8 +45,8 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 134 通过、0 失败 |
-| 内核用例 | [机检] `cargo test --release` | 82 通过 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 135 通过、0 失败 |
+| 内核用例 | [机检] `cargo test --release` | 92 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
 | 设置页更新/下载 | [人] `docs/testing-guide.md` 的 M-8 / M-9 | 状态、检查更新、下载核心、更新（非 link 安装）都走通 |

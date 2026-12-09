@@ -13,8 +13,8 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 134 通过、0 失败 |
-| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 82 通过（2 + 73 + 7） |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 135 通过、0 失败 |
+| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 92 通过（2 + 83 + 7） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
 
@@ -39,6 +39,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-B03 | Block | 缺块报具名错误，不给空答案 | — | `kernel.test`「a missing block is a named failure, not an empty answer」 |
 | T-B04 | Block | 检索大小写不敏感、行号不漂、可翻页 | I3 | `adgc-store` 的 `search_ignores_ascii_case_and_keeps_line_numbers` / `search_returns_context_and_cursor` |
 | T-B05 | Block | 写入取出字节相同；会话键可安全落盘 | I4 | `adgc-store` 的 `put_and_fetch_round_trips` / `session_keys_are_filesystem_safe` |
+| T-B06 | Block | 检索命中带块归档时间 `created_at` | R21 | `adgc-store` 的 `search_returns_context_and_cursor` |
 
 ### 笔记
 
@@ -49,6 +50,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-N03 | Note | 笔记不比区间小就整次拒绝：零事件；归档里只留那块没人引用的原文 | I6 / I14 | `fold-e2e`「nothing is written when the note would not be smaller」 |
 | T-N04 | Note | 头与正文语言随区间文本 | I7 | `fold.test`「a note is framed in its own language」；模板占位符由 `adgc-core` 的 `prompt::tests::substitutes_without_leaving_placeholders` 钉住 |
 | T-N05 | Note | 笔记不顶替"最新真人 user" | I11 | `adgc-core` 的 `plan::tests::refuses_when_only_the_goal_and_its_note_are_left` |
+| T-N06 | Note | 笔记头带「摘要于」本地时间；未给则不写 | R21 | `fold.test`「a note carries its summary time when one is given」 |
 
 ### 规划
 
@@ -104,11 +106,18 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-S05 | Slim | 报错、非零退出、检索类不削；进度条与 ANSI 无损；坏 UTF-8 不 panic | R10 | `adgc` 的 `slim::tests` 多条 |
 | T-S06 | Slim 观测层 | 每次裁剪切口写明「原始行范围 + 行数 + 约 token」（所有形状统一） | — | `adgc` 的 `slim::tests::marker_names_the_line_range` |
 | T-S07 | Slim 观测层 | 单一超长行无内部分行时按字符留头 260 / 尾 100 并标省略字符数 | — | `adgc` 的 `slim::tests::one_huge_line_is_char_truncated` |
-| T-S08 | Slim 形状 | diff 保留每个 `diff --git` 与 `@@` 头；表格被识别并步进采样带原始行号 | — | `adgc` 的 `slim::tests::diff_keeps_every_hunk_header`、`shape::tests::detects_table` |
+| T-S08 | Slim 形状 | diff 保留每个 `diff --git` 与 `@@` 头；表格被识别，超门槛时按头尾裁到 ≤ 门槛（保表头） | — | `adgc` 的 `slim::tests::diff_keeps_every_hunk_header`、`shape::tests::detects_table`、`table_shape_lands_under_the_threshold` |
 | T-S09 | ToolSpill | 大输出被削后原文进 `tool_spill`，`unfold` 按块号字节级取回 | I18 / I20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」 |
 | T-S10 | ToolSpill | 免暂存清单内的工具（默认 read/glob）**整行裁剪**只裁剪不落盘；`recall` 与 `stats` 看不见 spill | I19 | `plugin.test`「a read result is trimmed but never spilled」；`kernel.test`「a spilled tool result stays out of stats and search」 |
 | T-S11 | ToolSpill | 行内字符截断不可由更窄重读恢复，故**一律落盘**（即便工具在免暂存清单）；落盘不可得时原样输出整行，绝不呈现不可取回的有损文本 | ToolSpill·I21 | `plugin.test`「a read result with one huge line is archived, so the cut line reads back whole」/「a character cut with nowhere to archive it is handed back whole」；`adgc` 的 `slim::tests::a_char_cut_is_marked_for_archiving` |
 | T-S12 | Slim 观测层 | 行内字符标记不增删行，切口行范围只引用真实行号 | — | `adgc` 的 `slim::tests::char_cut_keeps_line_numbers_true` |
+| T-S13 | Slim | lossy 尽量保留到门槛：大日志保住中间 ERROR，结果不超门槛也不塌成残片（碎片 >32 段退连续头尾） | R20 | `adgc` 的 `slim::tests::a_big_log_keeps_its_middle_error_and_lands_near_the_budget` |
+| T-S14 | Slim | ≥3 条相同短行也折成一条（无长度门槛） | R20 | `adgc` 的 `slim::tests::repeated_short_lines_collapse_without_a_length_floor` |
+| T-S15 | Slim 形状 | 代码形状（800 小函数）在默认门槛下 after ≤ 门槛（保骨架/错误行，必要时退 generic 头尾） | R20 | `adgc` 的 `slim::tests::code_shape_lands_under_the_threshold` |
+| T-S16 | Slim 形状 | 表格 2000 行超门槛后裁到 ≤ 门槛且保留大半表体（非塌成残片） | R20 | `adgc` 的 `slim::tests::table_shape_lands_under_the_threshold` |
+| T-S17 | Slim | 宽 JSON 对象转储（4000 键 pretty）超门槛后按字符兜底到 ≤ 门槛，不被结构性收缩原样放过 | R20 | `adgc` 的 `slim::tests::a_wide_pretty_json_dump_lands_under_the_threshold` |
+| T-S18 | Slim | 超大 `[stderr]` 尾段也被压到 ≤ 门槛（不再无界追加）；错误/告警密集的尾段同样退连续头尾到 ≤ 门槛 | R20 | `adgc` 的 `slim::tests::a_huge_stderr_tail_is_bounded`、`an_error_dense_stderr_tail_is_bounded` |
+| T-S19 | Slim | 门槛边缘(略超 8192)的表被裁到 ≤ 门槛，不退成 mode=none 原样 | R20 | `adgc` 的 `slim::tests::a_table_over_the_threshold_is_trimmed_not_returned_whole` |
 
 ### 触发时机（冷路 / 强制折叠 / 提醒）
 
@@ -217,7 +226,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | M-9 | 非 link 安装上点「更新」，重启后版本号前进、配置与归档都还在；开发链接显示的是 git 更新提示 | 发版人 |
 | M-10 | 真机：一个会话积累到提醒之后重启 DSH，再开同一会话继续，增长从原基线续算而非从 0（提醒/日志体现） | 发版人 |
 | M-11 | 真机：从父会话「创建分支会话」，子会话首步增长从自身 token 起算（不继承父，符合平台约束）；父子之后各算各的 | 发版人 |
-| M-12 | 真机：一个会话反复折到积累出多张笔记，笔记区 token 达到 `noteFoldRatio`（或回退的 `growthRatio`）后，下一次折叠把旧笔记并成一条；新笔记头列出被吞各块号，`unfold` 任一子块号仍取回原始字节；平台能重开该会话 | 发版人 |
+| M-12 | 真机：一个会话反复折到积累出多张笔记后，下一次折叠把全部旧笔记并成一条更高层笔记（现在有笔记就并、无阈值）；新笔记头列出被吞各块号与「摘要于」时间，`unfold` 任一子块号仍取回原始字节；平台能重开该会话 | 发版人 |
 
 ## 真机验证留档
 
@@ -227,9 +236,9 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | --- | --- | --- |
 | M-1 | 通过 | 真会话读大文件后调 `fold`，折后日志四事件齐全，平台校验器 `assertReleasedV4Relationships` 接受；会话能在后续 resume 中重开续跑 |
 | M-10 | 通过 | 会话跑一段后归档 `session_state` 存基线与提醒计数；新进程 resume 同一会话再跑，基线 `tokens` 不变（不被重锚定），`notices`、`noticeTokens` 连续累加——从原基线续算而非归零 |
-| M-12 | 通过 | 连续多次 `fold` 累积成多张笔记；笔记区 token 达 `noteFoldRatio`（缺省回退 `growthRatio`）后，下一次折叠把旧笔记并成一条，新笔记头列出被吞块号，`unfold` 任一子块取回原文；平台能重开该会话 |
+| M-12 | 通过 | 连续多次 `fold` 累积成多张笔记；有笔记后下一次折叠即把旧笔记并成一条（无阈值），新笔记头列出被吞块号与「摘要于」时间，`unfold` 任一子块取回原文；平台能重开该会话 |
 
-说明：为在短会话里可观测 M-10 / M-12 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `noteFoldRatio` / `minFoldTokens` 并置 `summaryEffort: low`；被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立。
+说明：为在短会话里可观测 M-10 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `minFoldTokens` 并置 `summaryEffort: low`（M-12 现在有笔记就并，无需阈值）；被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立。
 
 版本沿用：v0.4.0 只改工具输出减重与暂存（`slim.rs`、`shape.rs`、store 的 `tool_spill`、server 的 `spill.put`），当时折叠决策未动，故 v0.3.1 的 M-1 / M-10 / M-12 结论对 v0.4.0 继续适用。**v0.4.1 起折叠决策有变**：规划器改由 `Tail` / `open_turn` 判定保护区间（`plan.rs`、`fold.mjs`、`index.js` 的 open_turn 接线），"折哪一段"与 M-1 / M-12 直接相关，发 v0.4.1 前应按上表判据重跑 M-1 与 M-12；作者已在另一真机会话中验证功能通过，但未留正式判据，发版时应补跑并记录。
 
@@ -238,7 +247,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 改什么 | 必须补什么 |
 | --- | --- |
 | 规划规则 | `adgc-core` 的 `plan` 用例，外加一条 `fold-e2e` 端到端 |
-| 笔记区合并 | `adgc-core` 的 `plan` 用例（`merge_notes` 开关两态）+ `prompt` 用例（含笔记措辞）+ `fold-e2e` 的「合并折仍被平台校验器接受」用例 |
+| 笔记区合并 | `adgc-core` 的 `plan` 用例（`merge_notes` 开关两态；现在有笔记即置真、无阈值）+ `prompt` 用例（含笔记措辞）+ `fold-e2e` 的「合并折仍被平台校验器接受」用例 |
 | 提示词模板 | `adgc-core` 的 `prompt` 用例（冷热各一），外加 `fold-e2e` 的 focus 用例 |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条、README 配置表，四处同改；T-C01 会自动抓到漏改 |

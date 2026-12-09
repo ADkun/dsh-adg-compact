@@ -93,7 +93,7 @@ last_reviewed: 2026-12-09
 
 折叠后留在会话里的那一条消息：既是给人看的摘要，也是给规划器的路标。
 
-- 属性：正文（模型写的）、头（轮区间、消息条数、块号、行数）、`source.kind = compact-checkpoint`
+- 属性：正文（模型写的）、头（轮区间、消息条数、块号、行数、摘要时间）、`source.kind = compact-checkpoint`
 - 不变量：
   - I5 笔记恒为 surface 上的一条 `user/message`，`source.kind` 恒为 `compact-checkpoint`；规划器据此识别已有笔记，默认永不跨过、永不重折——唯一例外是笔记区合并（见 FoldPlan 的 merge_notes）：此时新笔记头列出被吞每张笔记的块号，unfold 凭任一子块号仍能取回原始字节。
   - I6 笔记必须比被折区间小：估价 `after >= before` 就拒绝落地——为零收益付一次请求是纯亏。
@@ -108,11 +108,11 @@ last_reviewed: 2026-12-09
   - I8 起点只能落在 `user` 或 `assistant` 上：从工具结果开始会让它的调用留在区间外。
   - I9 区间不跨 `system` / `developer` 消息：撞上就在它之前收口，再从它之后另起一段。
   - I10 工具调用与结果必须配平：绝不把一对劈开；并行批次要按全部 call id 判。
-  - I11 硬保护不随 `relax` 放开——system 头、`developer` 消息、**当前未结束回合**的真人 `user` 消息、工具配对；这里的「真人 `user` 消息」按 `source.kind` 判：`user`（slash 命令同此，或日志无 source）才算真人（同一回合优先取最后一条真人消息；只有该回合没有真人消息时，才退到投递型任务来源 `bot` / `skill-invocation` / `schedule` / `goal` / `user-question-reply` / `agent-message`；再次 `agent-instructions` / `user-approval`）。补充上下文（`insert-context`、`time-context` / `runtime-context` / `tmux-context`、`skill-catalog`、`system-prompt` 等）永不作为目标、绝不越过真人消息，只在该回合没有任何更高档消息时按最后一条 `user` 兜底保护；已有笔记默认也受保护（merge_notes 为假时绝不重折），仅当笔记区达到合并阈值（merge_notes 为真）才把起点前移到第一张笔记之前、一次折尽全部笔记；软保护只有"最新 N 条消息"，强制折叠时放开。回合一旦结束，它的 `user` 目标就成可折的历史：规划器靠 `Tail` 判当前是否有开启回合——`Open(n)` 只保护第 n 回合的目标，`Settled` 表示全部可折，`Unknown`（调用方读不到回合事件）退回同样的分档、作用在整条表面上：优先最后一条真人消息，其次投递型任务来源（`bot` / `skill-invocation` / `schedule` / `goal` / `user-question-reply` / `agent-message`），再次 `agent-instructions` / `user-approval`，再无则最后一条 `user`。
+  - I11 硬保护不随 `relax` 放开——system 头、`developer` 消息、**当前未结束回合**的真人 `user` 消息、工具配对；这里的「真人 `user` 消息」按 `source.kind` 判：`user`（slash 命令同此，或日志无 source）才算真人（同一回合优先取最后一条真人消息；只有该回合没有真人消息时，才退到投递型任务来源 `bot` / `skill-invocation` / `schedule` / `goal` / `user-question-reply` / `agent-message`；再次 `agent-instructions` / `user-approval`）。补充上下文（`insert-context`、`time-context` / `runtime-context` / `tmux-context`、`skill-catalog`、`system-prompt` 等）永不作为目标、绝不越过真人消息，只在该回合没有任何更高档消息时按最后一条 `user` 兜底保护；已有笔记默认也受保护（merge_notes 为假时绝不重折）；只要 surface 上存在笔记（merge_notes 为真，见下文「笔记区合并」）就把起点前移到第一张笔记之前、一次折尽全部笔记；软保护只有"最新 N 条消息"，强制折叠时放开。回合一旦结束，它的 `user` 目标就成可折的历史：规划器靠 `Tail` 判当前是否有开启回合——`Open(n)` 只保护第 n 回合的目标，`Settled` 表示全部可折，`Unknown`（调用方读不到回合事件）退回同样的分档、作用在整条表面上：优先最后一条真人消息，其次投递型任务来源（`bot` / `skill-invocation` / `schedule` / `goal` / `user-question-reply` / `agent-message`），再次 `agent-instructions` / `user-approval`，再无则最后一条 `user`。
   - I12 低于 `minFoldTokens` 不折：一次模型调用换不回这个体积就不值得。
   - I22 折叠只吞已结束的历史。若把已答完回合的目标也硬保护，被折区间就会停在一条"提案"上；而笔记以 `surfaceOp: replace` 追加为最新消息、排在那一回合之后，读者看到的是"已完成，后面却附一条说未做"的过期摘要。故保护范围只到未结束回合的目标，已结束回合连同其结论一起进区间。
 
-笔记区合并（merge_notes）：当 surface 上所有 checkpoint 笔记的 token 之和 ≥ min(growthCeiling, 窗口 × noteFoldRatio)（noteFoldRatio 留空/0 时用 growthRatio）、且最新目标不在笔记中间时，本次折叠把 merge_notes 置真：起点前移到第一张笔记之前，把全部旧笔记连同其后的新对话折成一条更高层笔记，新笔记头登记被吞的每个子块号（目标夹在两篇笔记之间则不合并、退回普通单折——没有一段连续区间能在不吃掉目标的前提下覆盖两侧笔记）。它是「折叠时的决策」而非独立触发器——成本（缓存失效点前移、旧前缀重付）只在本来就要折时付，阈值是窗口占比加绝对上限（与提醒阈值同形），保证这种重折足够稀少。窗口未知（拿不到 contextWindow）时以 growthCeiling 兜底、等价于基本关闭合并——这是对 min(ceiling, 窗口×ratio) 的安全近似，明记于此以免被当成公式一字不差。另：旧条目的「笔记本数 ≥ 8」计数下限已去掉，改用纯 token 阈值——计数下限会让「笔记很多但单张很小」的合理场景永远无法合并，而 token 阈值（默认取 growthRatio，可被 noteFoldRatio 覆盖）已保证只有笔记区足够大才触发；用户明确要求不设笔记数下限、只留 minFoldTokens。区间被 developer/system 消息隔断时，本次不合并、退回普通折叠（这些消息永不重写），等它们离开折叠窗口后再合并。
+笔记区合并（merge_notes）：只要 surface 上存在任何 checkpoint 笔记（token 之和 > 0），本次折叠就把 merge_notes 置真——起点前移到第一张笔记之前，把全部旧笔记连同其后的新对话折成一条更高层笔记，新笔记头登记被吞的每个子块号（unfold 仍能凭任一子块号取回原始字节）。这样旧笔记永远不会与新摘要并列留在 surface 上：旧笔记被吞掉、其过时内容被丢弃，下一个读者只看到一条最新的更高层笔记，杜绝「旧笔记与现状冲突、误导读者」。它不是独立触发器，只在本来就要折时发生，因此重折成本（缓存失效点前移、旧前缀重付）每次折叠按笔记体量付一次，可接受。唯一的退回：当受保护的最新目标（`Tail::Open` 的真人 user 消息）恰好夹在第一张与最后一张笔记之间时，没有一段连续区间能在不吃掉目标的前提下覆盖两侧笔记，本轮放弃合并、退回普通折叠（只折最后一张笔记之后的新对话），等目标离开后再并。已无任何阈值——旧条目的「笔记本数 ≥ 8」计数下限、`noteFoldRatio` 窗口占比阈值都删除，现在「有笔记就并」。区间被 developer / system 消息隔断时同样退回普通折叠（这些消息永不重写）。块按 R12 永不删除：过时信息不会被物理清除，但模型在 surface 上再也看不到它；`recall` 又按块时间升序、带时间戳（见对外接口），旧信息一眼可辨且排在最后，不再误导。
 
 ### FoldRun（生命周期型）
 
@@ -202,14 +202,13 @@ stateDiagram-v2
 
 ## 对外接口
 
-- 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）。
+- 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）；`recall` 命中按所属块 `created_at` 升序（最新在最后）、每条前缀 `[YYYY-MM-DD HH:mm:ss]`（本地时间）；时间取自 `blocks.created_at`，无需新增存储——越新越靠后，旧信息一眼可辨，无需删块即可消除误导。
 - 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十三个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `state.get` / `state.put`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回）；失败统一 `{ok:false, code, message}`。
-- 配置 18 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。
-- 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续所有行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。
+- 配置 17 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。
+- 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续所有行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。减重分两段：**lossless 恒做**（`≥512` 字节、非报错 / 检索 / 非零退出）；**lossy 仅在 token 超过 `slimThresholdTokens`（默认 `8192`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
 - 笔记输出预算由 `summaryBudgetPercent`（默认 `30`）决定：`maxTokens = round(before × 百分比 / 100)`，只作防跑飞的上限，不设下限也不设上限；不给模型任何目标长度参数（无 target），模型写到真话写完为止。
 - 设置页更新卡的契约以 `package/lib/update-service.mjs` 为准：四个零参方法，失败一律收成 `{ok:false, reason, message}`；资产与版本规则以 `package/lib/update.mjs` 为准（仓库、镜像、目标三元组、校验和）。
 - 平台契约不复写，只指向：折叠四事件、`surfaceOp`、`sourceEventSeqs` 归 `@deepseek-ai/dsh-session@0.2.2-rc.5`；日志关系归 `assertReleasedV4Relationships`；工具结果改写归 `assertToolResultRewrite`。
-
 ## 非功能红线
 
 | 编号 | 结论 | 载体 | 来源 |
@@ -233,6 +232,8 @@ stateDiagram-v2
 | R17 | 更新服务缺席不影响插件 | [机检] update 的"the update service stays quiet where the host publishes none" | Remote 只是可选挂载，不能成为插件启动的前置条件 |
 | R18 | 增长基线落归档库，同会话跨重启 / 重载续算，绝不归零；分叉与子代理以自身 token 起算、不继承 | [机检] plugin 的重启续算 + 分叉/子代理**不**继承用例；fold-e2e 折后续算 | 曾只存内存 `WeakMap`，重启即归零，长会话的增长悄悄从头算起 |
 | R19 | 工具输出暂存分表（`tool_spill`）分根（`payload-spill/`），绝不进 `blocks`；`recall` 只搜 `blocks`、`budget`/`stats` 只数 `blocks` | [机检] plugin「a lossy bash result spills its original and unfold reads it back」「a read result is trimmed but never spilled」；独立 e2e 的 search/stats 断言 | 同表会让工具输出被迫「永不删」（违清理需求或违 R12）；分表后按龄清理不碰折叠原文 |
+| R20 | 工具输出减重：lossless 恒做、lossy 门槛默认 8192、尽量保留到门槛（最少分片、优先剥大块，标记成本计入取舍）；generic 按头尾比例兜底；碎片过多（>32 段省略）时退为连续头尾（1 段）——成功结果一律达门槛，真正的失败结果（isError/非零退出/检索）永不削 | [机检] `adgc` 的 `slim::tests::a_big_log_keeps_its_middle_error_and_lands_near_the_budget`、`repeated_short_lines_collapse_without_a_length_floor`、`code_shape_lands_under_the_threshold`、`table_shape_lands_under_the_threshold`、`a_wide_pretty_json_dump_lands_under_the_threshold`、`a_huge_stderr_tail_is_bounded`、`a_table_over_the_threshold_is_trimmed_not_returned_whole`；plugin 的削结果用例 | 削太狠会让模型为看一眼全貌多跑几轮；早先固定头尾+过切、代码/表格/宽 JSON/超大 stderr 形状超门槛却裁不动 |
+| R21 | recall 命中按块时间升序（最新在最后）并带本地时间戳；笔记头带「摘要于」时间 | [机检] `adgc-store` 的 `search_returns_context_and_cursor`（断言 Hit.created_at>0；升序由 blocks 的 ORDER BY created_at 保证）；`fold.test`「a note carries its summary time」 | 新、旧信息无时间标记时模型分不清谁过时；升序+时间戳让它一眼判新旧而无需删块 |
 
 ## For Agents
 

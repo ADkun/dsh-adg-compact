@@ -4,7 +4,7 @@
 #
 # binary 留空 = 自动：先找 ../target/{release,debug}/adgc，再找 package/bin/adgc，最后走 PATH 上的 adgc。
 # archive 留空 = ~/.dsh/state/dsh-adg-compact/archive（SQLite 索引 + zstd 压缩块）。
-# slimThresholdTokens 是"模型看到的 token 数"门槛：超过才切，先无损再按形状有损。
+# slimThresholdTokens 是"模型看到的 token 数"门槛：无损整理恒做，超过门槛才按形状有损。
 # forceFoldAt 是窗口占比：用量到这一步就不再问模型，插件自己折一次（先归档，仍可 unfold）。
 - insert:
     - id: dsh-adg-compact
@@ -14,11 +14,12 @@
         protectMessages: 0
         growthRatio: 0.2
         growthCeiling: 180000
-        noteFoldRatio: 0
         noticeStep: 0
         forceFoldAt: 0.9
         minFoldTokens: 8000
-        slimThresholdTokens: 2000
+        slimThresholdTokens: 8192
+        slimSpillSkipTools: 'read, glob'
+        coldCompactAfterMinutes: 15
         contextLines: 5
         summaryModel: ''
         summaryEffort: ''
