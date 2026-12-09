@@ -569,7 +569,11 @@ function foldTool(deps) {
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
         await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
       }
-      return result
+      // The tool's output contract (output.schema) has no place for `foldable`; it is
+      // an internal diagnostic kept for the forced/cold fold logs. Drop it at the tool
+      // boundary so the harness's output check (additionalProperties: false) accepts it.
+      const { foldable: _foldable, ...toolValue } = result
+      return toolValue
     },
   }
 }
