@@ -27,6 +27,7 @@ last_reviewed: 2026-12-09
 - 不接管插件生命周期：自更新只替换安装副本的文件，不改 profile 依赖、不调用 pluginManager；何时重启 DSH 由人决定。
 - 不信任远端字节：核心 zip 与插件 tgz 都必须先过校验（优先用 GitHub asset 的 `digest`，缺失时读 `SHA256SUMS.txt`），校验不过就不落盘。镜像只是取字节的通道，信任仍转移到镜像提供方。
 - 不判断任务是否做完。提醒只说"在哪里折"，从不说"该收工了"。
+- 不保证每一次请求都带齐平台注入：折叠区间吞掉的注入（技能目录、按需工具组说明、运行上下文、AGENTS.md）由各自的插件在下一步补发，当步请求里会缺席——机制与取舍见『依赖关系』的副作用小节。
 - 不在折叠链路上做语义检索：`recall` 是字节级全文匹配，不调用模型。
 
 ## 依赖关系
@@ -45,6 +46,22 @@ last_reviewed: 2026-12-09
 被依赖：无。本插件是叶子，宿主按 `package/package.json` 的 bundle 与 package 字段挂载。
 
 跨模块改动路由：要改日志事件顺序，先读本文件的 FoldRun 状态机与 `@deepseek-ai/dsh-session@0.2.2-rc.5` 的 surface 校验；要改工具结果改写方式，先读它的 `assertToolResultRewrite`。两份平台的校验都只接受本插件现在这种写法，读它是为了知道墙在哪。
+
+### 折叠对平台上下文注入方的可见副作用
+
+本插件不生产任何平台注入，只改 surface。但一条注入随区间被 `surfaceOp: replace` 换成笔记后，注入方会在各自的下一步把它补回来——它们每步都在问"我上次发的那条还活着吗"，没有谁监听压缩事件：
+
+| 注入方 | `source.kind` | 自检 |
+| --- | --- | --- |
+| 技能目录 | `skill-catalog` | 从最新往回扫自家消息，跳过已被阴影的副本，摘要与当前一致就不发 |
+| 按需工具组说明 | `tool-manager-mcp-notice` | 同上 |
+| 运行上下文 | `runtime-context` | 监听替换事件的 `sourceEventSeqs` 是否含自己那条，含则作废、下步重发 |
+| AGENTS.md 指令 | `agent-instructions` | 同技能目录 |
+
+- 补发回来的多是 update / override 形态（"the catalog changed… replaces every earlier list"、"it replaces earlier versions…"），内容一字未变——措辞归注入方，不是我们把内容改了。
+- 当步的请求里，被吞掉的注入确实缺席：折叠排在本步 `agent/pre-step` 链末尾（先 `await next()` 再折），这一轮的注入早已定稿，下一步才补齐。代价是一次请求少了技能目录与 AGENTS.md，换来整段历史被一张笔记顶掉；要消掉它只能动平台注入方，不在本插件范围。
+- 判据（2026-12 一次真机会话的对照）：只被吞掉一条 `runtime-context` 的那次折叠，回来就只有它，另两条没被吞也没重发——若存在统一的"压缩后重注入"流程，那次应当全套回来。
+- 回填成本：四条合计约 2.6k token（AGENTS.md 那条约 1.2k，最贵），对一次省下数万 token 的折叠可忽略。摘要请求里过滤掉别人的注入是另一件事，见 R9。
 
 ## 核心数据模型
 
