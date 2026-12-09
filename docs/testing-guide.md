@@ -13,8 +13,8 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 117 通过、0 失败 |
-| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 56 通过（2 + 48 + 6） |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 122 通过、0 失败 |
+| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 57 通过（2 + 48 + 7） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
 
@@ -114,6 +114,9 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-T08 | 提醒 | 未理睬则逐步升级、语气更直白；第一档只谈检查点 | — | `plugin.test`「an unheeded notice repeats every step, plainer each time」；`fold.test`「a reminder is a checkpoint, never an ending」 |
 | T-T09 | 提醒 | 步长过宽被钳到阈值；无读数时不发 | — | `plugin.test`「a step wider than the threshold is clamped to it」/「the growth notice stays silent without a meter」 |
 | T-T10 | 强制折叠 | 到点自己折；折不动只记日志，不拦这一步 | R14 | `plugin.test`「a forced fold that cannot run leaves the step alone」 |
+| T-T11 | 增长状态 | 重启（新进程、空缓存）后按归档基线续算，增长不归零 | I29 | `plugin.test`「a restart continues the growth of a session instead of starting from zero」；`fold-e2e`「a real fold persists the baseline, and a resumed session continues from it」 |
+| T-T12 | 增长状态 | 分叉与子代理都不继承父基线（平台不向插件暴露用户分叉的父 id），首步各以自身 token 起算 | I30 | `plugin.test`「a forked session starts from its own token, not its parent's」/「a subagent session does not inherit the baseline of its parent」 |
+| T-T13 | 增长状态 | 内核 `state.put` / `state.get` 往返，缺失报 `found:false` | I29 | `kernel.test`「persists and replaces a session growth baseline」 |
 
 ### 摘要请求
 
@@ -202,6 +205,8 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | M-7 | 收尾标记写失败时，日志里有"folded, but the closing compaction/end could not be written"，且该会话仍能被平台读取器加载 | 发版人 |
 | M-8 | 设置页更新卡：能读到版本与内核状态；缺内核时点「下载核心」，重启后能折一次 | 发版人 |
 | M-9 | 非 link 安装上点「更新」，重启后版本号前进、配置与归档都还在；开发链接显示的是 git 更新提示 | 发版人 |
+| M-10 | 真机：一个会话积累到提醒之后重启 DSH，再开同一会话继续，增长从原基线续算而非从 0（提醒/日志体现） | 发版人 |
+| M-11 | 真机：从父会话「创建分支会话」，子会话首步增长从自身 token 起算（不继承父，符合平台约束）；父子之后各算各的 | 发版人 |
 
 ## 变更时要求
 
@@ -212,6 +217,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条、README 配置表，四处同改；T-C01 会自动抓到漏改 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
+| 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |
 | 发版流程 / CI / 版本字段 | docs/releasing.md 的版本表、产物表与排障表跟着改；`node scripts/check-version.mjs` 必须仍 exit 0 |
 | 更新 / 下载逻辑 | `update.test` 的校验、拒绝与替换用例；CI publish 的 tgz 资产；真机 M-8 / M-9 |

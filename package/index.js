@@ -377,8 +377,9 @@ export function apply(ctx, config) {
   const meter = () => ctx.get('tokenMeter')
   const llm = () => ctx.get('llm')
 
-  // Growth notices are per session and in-memory: a resumed session simply
-  // starts a new window, which is the conservative direction.
+  // The growth baseline is a hot cache here; the truth lives in the archive
+  // (`session_state`), so a restart or a plugin reload resumes the same baseline
+  // instead of starting from zero. See ensureGrowthState / saveGrowthState.
   const baselines = new WeakMap()
 
   ctx.effect(() => ctx.tools.register(foldTool({ cfg, kernel, meter, llm, log, baselines })), NS + ': register fold')
@@ -406,12 +407,18 @@ export function apply(ctx, config) {
     if (!cooled) await forceFold(session, payload.signal)
     let notice
     try {
+      await ensureGrowthState({ cfg, kernel, meter: meter(), baselines, log }, session)
       notice = growthText({ cfg, meter: meter(), baselines }, session)
     } catch (error) {
       log('growth notice skipped: ' + message(error))
       return decision
     }
     if (!notice) return decision
+    try {
+      await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
+    } catch (error) {
+      log('growth state write skipped: ' + message(error))
+    }
     return {
       ...decision,
       messages: [...decision.messages, userMessage({ text: notice, source: { kind: NS, form: 'notice', summary: notice.slice(0, 120) } })],
@@ -537,6 +544,7 @@ function foldTool(deps) {
       if (result.status === 'folded') {
         const settled = currentTokens(meter(), session)
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
+        await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
       }
       return result
     },
@@ -1382,6 +1390,129 @@ function noticeArming(cfg, window) {
   return { threshold, step }
 }
 
+// --------------------------------------------------- growth state (persisted)
+//
+// Growth is measured from an absolute baseline: the token count a session counts
+// from. It used to live only in the in-memory `baselines` WeakMap, so a restart
+// or a plugin reload forgot it and growth silently restarted from zero. It is now
+// also kept in the archive, keyed by the session's opaque id; the WeakMap is only
+// a hot cache in front of it.
+//
+// A user branch does not inherit its parent's baseline: the platform hands a
+// plugin no parent id for a fork (only subagent sessions carry
+// header.parentSession), so a forked session seeds from its own current token.
+
+function decodeGrowth(text) {
+  try {
+    const raw = JSON.parse(text)
+    if (!raw || typeof raw !== 'object') return undefined
+    const tokens = Math.round(Number(raw.tokens))
+    if (!Number.isFinite(tokens) || tokens < 0) return undefined
+    return {
+      tokens,
+      noticeTokens: Math.max(0, Math.round(Number(raw.noticeTokens)) || 0),
+      notices: Math.max(0, Math.floor(Number(raw.notices)) || 0),
+      window: Math.max(0, Math.round(Number(raw.window)) || 0),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function encodeGrowth(state) {
+  return JSON.stringify({
+    tokens: Math.max(0, Math.round(Number(state.tokens)) || 0),
+    noticeTokens: Math.max(0, Math.round(Number(state.noticeTokens)) || 0),
+    notices: Math.max(0, Math.floor(Number(state.notices)) || 0),
+    window: Math.max(0, Math.round(Number(state.window)) || 0),
+  })
+}
+
+async function readGrowth(kernel, id, log) {
+  try {
+    const reply = await call(kernel, 'state.get', { session: id })
+    const body = reply && reply.body ? reply.body : {}
+    if (body.found !== true || typeof body.value !== 'string') return { ok: true, state: undefined }
+    // A stored value we cannot decode is treated as absent, not as a crash.
+    return { ok: true, state: decodeGrowth(body.value) }
+  } catch (error) {
+    // A transient read failure must not be mistaken for "no state": the caller
+    // keeps an in-memory baseline and never overwrites the archive with it.
+    log('growth state read skipped: ' + message(error))
+    return { ok: false }
+  }
+}
+
+async function writeGrowth(kernel, id, state, log) {
+  try {
+    await call(kernel, 'state.put', { session: id }, Buffer.from(encodeGrowth(state), 'utf8'))
+    return true
+  } catch (error) {
+    log('growth state write skipped: ' + message(error))
+    return false
+  }
+}
+
+function sessionIdOf(session) {
+  return session && session.id !== undefined && session.id !== null ? String(session.id) : undefined
+}
+
+/**
+ * Load or seed this session's baseline, then cache it. Called once per session
+ * per process, before the notice is computed; the cache answers after.
+ */
+async function ensureGrowthState({ cfg, kernel, meter, baselines, log }, session) {
+  if (!cfg.enabled || !session || !meter) return
+  const id = sessionIdOf(session)
+  const cached = baselines.get(session)
+  if (cached && !cached.pending) {
+    // Already settled. If an earlier write failed, retry it now; never re-read, so a
+    // transient write failure cannot reset a baseline this process already holds.
+    if (cached.dirty && id && (await writeGrowth(kernel, id, cached, log))) delete cached.dirty
+    return
+  }
+  const tokens = currentTokens(meter, session)
+  const window = Number(pressureOf(meter, session).contextWindow) || 0
+  let state
+  let pending = false
+  if (id) {
+    const read = await readGrowth(kernel, id, log)
+    if (read.ok) state = read.state
+    else { state = cached || { tokens, noticeTokens: tokens, notices: 0, window }; pending = true }
+  }
+  if (state === undefined) {
+    // No persisted baseline (a new session, or a fork we cannot trace): seed from
+    // the current token. A user branch does not inherit its parent's growth -- the
+    // platform hands a plugin no parent id for a fork (only subagent sessions carry
+    // header.parentSession), so growth simply resumes from here.
+    state = { tokens, noticeTokens: tokens, notices: 0, window }
+  }
+  // A swapped model (window changed), or a stored baseline above the current count,
+  // makes the number meaningless; re-anchor instead of reporting a negative growth.
+  if ((window > 0 && state.window > 0 && state.window !== window) || state.tokens > tokens) {
+    state = { tokens, noticeTokens: tokens, notices: 0, window }
+  }
+  state.window = window || state.window
+  if (pending) state.pending = true
+  else delete state.pending
+  delete state.dirty
+  baselines.set(session, state)
+  if (id && !pending && !(await writeGrowth(kernel, id, state, log))) state.dirty = true
+}
+
+/** Persist the cached baseline after a notice or a fold. Best effort, never throws. */
+async function saveGrowthState({ kernel, meter, baselines, log }, session) {
+  const id = sessionIdOf(session)
+  const state = baselines.get(session)
+  // Never persist a baseline we could not confirm (a pending read failure): that
+  // would overwrite a good archived baseline with a guess.
+  if (!id || !state || state.pending) return
+  const window = meter ? Number(pressureOf(meter, session).contextWindow) || 0 : 0
+  if (window > 0) state.window = window
+  if (await writeGrowth(kernel, id, state, log)) delete state.dirty
+  else state.dirty = true
+}
+
 /**
  * What to say, or nothing.
  *
@@ -1397,7 +1528,7 @@ function growthText({ cfg, meter, baselines }, session) {
   if (tokens <= 0) return undefined
   const state = baselines.get(session)
   if (state === undefined) {
-    baselines.set(session, { tokens, noticeTokens: tokens, notices: 0 })
+    baselines.set(session, { tokens, noticeTokens: tokens, notices: 0, window: Number(pressureOf(meter, session).contextWindow) || 0 })
     return undefined
   }
   const { threshold, step } = noticeArming(cfg, Number(pressureOf(meter, session).contextWindow) || 0)
@@ -1450,6 +1581,7 @@ function createForcedFold({ cfg, kernel, meter, llm, baselines, log }) {
       if (result.status === 'folded') {
         const settled = currentTokens(service, session)
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
+        await saveGrowthState({ kernel, meter: service, baselines, log }, session)
       }
       log('forced fold at ' + Math.round(share * 100) + '% of the window: ' + describeFold(result))
       return result
@@ -1497,6 +1629,7 @@ function createColdFolder({ cfg, kernel, meter, llm, baselines, log }) {
       if (result.status === 'folded') {
         const settled = currentTokens(service, session)
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
+        await saveGrowthState({ kernel, meter: service, baselines, log }, session)
       }
       log('cold fold after ' + quiet + ' min idle: ' + describeFold(result))
       // Only a real fold settles the question; nothing foldable leaves the

@@ -21,7 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 
-pub const SCHEMA_VERSION: &str = "1";
+pub const SCHEMA_VERSION: &str = "2";
 const ZSTD_LEVEL: i32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -119,11 +119,13 @@ impl Store {
                 created_at INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL,
                 sha256 TEXT NOT NULL, first_line INTEGER NOT NULL, line_count INTEGER NOT NULL);
              CREATE INDEX IF NOT EXISTS blocks_session ON blocks(session_hash, created_at);
-             CREATE INDEX IF NOT EXISTS blocks_created ON blocks(created_at, block_id);",
+             CREATE INDEX IF NOT EXISTS blocks_created ON blocks(created_at, block_id);
+             CREATE TABLE IF NOT EXISTS session_state(
+                session_hash TEXT PRIMARY KEY, growth_json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
         )
         .context("create archive schema")?;
         conn.execute(
-            "INSERT INTO meta(key, value) VALUES('schema', ?1) ON CONFLICT(key) DO NOTHING",
+            "INSERT INTO meta(key, value) VALUES('schema', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![SCHEMA_VERSION],
         )
         .ok();
@@ -355,6 +357,31 @@ impl Store {
         let value = stmt.query_row(params![block_id], |row| row.get::<_, String>(0)).optional()?;
         Ok(value)
     }
+
+    /// Read the persisted growth baseline for a session, if one was written.
+    ///
+    /// Keyed by the same opaque [`session_key`] the blocks use, so a session is
+    /// one identity across its archive and its growth state.
+    pub fn get_state(&self, session: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT growth_json FROM session_state WHERE session_hash = ?1")?;
+        let value = stmt
+            .query_row(params![session_key(session)], |row| row.get::<_, String>(0))
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Write (or replace) the growth baseline for a session.
+    pub fn put_state(&self, session: &str, json: &str) -> Result<()> {
+        self.touch_session(session)?;
+        self.conn
+            .execute(
+                "INSERT INTO session_state(session_hash, growth_json, updated_at) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(session_hash) DO UPDATE SET growth_json = ?2, updated_at = ?3",
+                params![session_key(session), json, now()],
+            )
+            .context("put session state")?;
+        Ok(())
+    }
 }
 
 fn line_of(starts: &[usize], offset: usize) -> usize {
@@ -440,6 +467,18 @@ mod tests {
         let root = temp_root("missing");
         let store = Store::open(&root).unwrap();
         assert!(store.fetch("bdeadbeef00", Mode::All, 0, 0).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn state_round_trips_and_replaces() {
+        let root = temp_root("state");
+        let store = Store::open(&root).unwrap();
+        assert_eq!(store.get_state("s1").unwrap(), None);
+        store.put_state("s1", "alpha").unwrap();
+        assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("alpha"));
+        store.put_state("s1", "beta").unwrap();
+        assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("beta"));
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -121,6 +121,8 @@ fn dispatch(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
         "archive.put" => put_call(store, map, payload),
         "archive.get" => get_call(store, map),
         "archive.has" => has_call(store, map),
+        "state.get" => state_get_call(store, map),
+        "state.put" => state_put_call(store, map, payload),
         "search" => search_call(store, map),
         "prompt.fold" => fold_call(map),
         "stats" => stats_call(store),
@@ -295,6 +297,21 @@ fn get_call(store: &Store, map: &Map<String, Value>) -> Reply {
 fn has_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let block_id = text_field(map, "block_id").ok_or_else(|| Fail::bad("block_id is required"))?;
     Ok((json!({ "present": store.has(block_id) }), Vec::new()))
+}
+
+fn state_get_call(store: &Store, map: &Map<String, Value>) -> Reply {
+    let session = text_field(map, "session").ok_or_else(|| Fail::bad("session is required"))?;
+    match store.get_state(session).map_err(fault)? {
+        Some(value) => Ok((json!({ "found": true, "value": value }), Vec::new())),
+        None => Ok((json!({ "found": false }), Vec::new())),
+    }
+}
+
+fn state_put_call(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
+    let session = text_field(map, "session").ok_or_else(|| Fail::bad("session is required"))?;
+    let json = std::str::from_utf8(payload).map_err(|_| Fail::bad("state payload must be UTF-8"))?;
+    store.put_state(session, json).map_err(fault)?;
+    Ok((json!({ "saved": true }), Vec::new()))
 }
 
 fn search_call(store: &Store, map: &Map<String, Value>) -> Reply {

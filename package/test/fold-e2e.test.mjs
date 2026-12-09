@@ -250,6 +250,29 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.doesNotMatch(last.content[0].text, /you are a tool/)
 })
 
+test('a real fold persists the baseline, and a resumed session continues from it', async (t) => {
+  const { session } = fakeSession()
+  const readings = { tokens: 12040 }
+  const base = fakeMeter()
+  const meter = {
+    ...base,
+    measure: () => ({ ...base.measure(), totalTokens: readings.tokens }),
+  }
+  const m = mount({ meter, llm: fakeLlm([]) })
+  t.after(m.close)
+  const folded = await m.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(folded.status, 'folded')
+  // A fresh process keeps the archive but loses the in-memory cache. The post-fold
+  // baseline (12040) is read back, so 20k of new growth crosses the 20% threshold of
+  // this 100k window and the notice appears; a zero baseline would have reset growth.
+  readings.tokens = 12040 + 20000
+  const decision = await m.handlers.get('agent/pre-step')(
+    { agent: { session: { id: 'session-test' } }, signal: new AbortController().signal },
+    async () => ({ kind: 'enter', messages: [] }),
+  )
+  assert.equal(decision.messages.length, 1, 'the folded baseline survives into the next process')
+})
+
 test('a non-default summary budget flows into the request and the event', async (t) => {
   const { session, appends } = fakeSession()
   const seen = []

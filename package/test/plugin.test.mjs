@@ -294,6 +294,41 @@ test('the growth notice stays silent without a meter', async (t) => {
   assert.deepEqual(await preStep({ agent: { session: { surface: { nodes: [] } } } }, async () => ({ kind: 'reject' })), { kind: 'reject' })
 })
 /** A session whose log ends on this turn's start, `idle` minutes after the last one. */
+test('a restart continues the growth of a session instead of starting from zero', async (t) => {
+  const readings = { tokens: 61000, window: 300000 }
+  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  await settle(handlers, { session: { id: 'restart-1' } }) // records and persists a 61k baseline
+  // A restart is a new process: the WeakMap is empty and only the archive remembers.
+  readings.tokens = 122000 // 61k of growth, exactly the 20% threshold of a 300k window
+  const resumed = await settle(handlers, { session: { id: 'restart-1' } })
+  assert.equal(resumed.messages.length, 1, 'the archived baseline is reused, so growth did not reset')
+})
+
+test("a forked session starts from its own token, not its parent's", async (t) => {
+  // The platform hands a plugin no parent id for a user fork (only subagent
+  // sessions carry header.parentSession), so a branch cannot inherit. Even when a
+  // plausible parent baseline exists, a seeded child seeds from its own tokens.
+  const readings = { tokens: 61000, window: 300000 }
+  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  await settle(handlers, { session: { id: 'branch-parent' } }) // a 61k parent baseline exists
+  const child = { session: { id: 'branch-child', header: { isSeeded: true, parentSession: 'branch-parent' } } }
+  readings.tokens = 152000
+  await settle(handlers, child) // seeds its own baseline at 152k, ignoring the parent
+  readings.tokens = 182000 // only 30k of its own growth, under the 60k threshold
+  assert.equal((await settle(handlers, child)).messages.length, 0, 'a fork does not inherit; it starts from its own token')
+})
+
+test('a subagent session does not inherit the baseline of its parent', async (t) => {
+  const readings = { tokens: 61000, window: 300000 }
+  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  await settle(handlers, { session: { id: 'sub-parent' } }) // parent baseline 61k persisted
+  const agent = { session: { id: 'sub-child', header: { parentSession: 'sub-parent', origin: 'subagent' } } }
+  readings.tokens = 152000
+  await settle(handlers, agent) // a subagent seeds its own baseline here
+  readings.tokens = 182000 // only 30k of its own growth, under the 60k threshold
+  assert.equal((await settle(handlers, agent)).messages.length, 0, 'a subagent starts from its own token count')
+})
+
 function wakingSession(idle) {
   const now = 1_700_000_000_000
   const events = [

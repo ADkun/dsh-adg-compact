@@ -51,10 +51,24 @@ test('hello names the protocol and where the archive lives', async (t) => {
   const hello = await kernel.call('hello', {})
   assert.match(hello.body.version, /^\d+\.\d+\.\d+$/)
   assert.equal(hello.body.proto, 1)
-  assert.equal(String(hello.body.schema), '1')
+  assert.equal(String(hello.body.schema), '2')
   assert.equal(hello.body.archive.replace(/\\/g, '/'), dir.replace(/\\/g, '/'))
   const ping = await kernel.call('ping', {})
   assert.equal(ping.body.pong, true)
+})
+
+test('persists and replaces a session growth baseline', async (t) => {
+  const { kernel } = fresh(t)
+  const missing = await kernel.call('state.get', { session: 'sess-a' })
+  assert.equal(missing.body.found, false)
+  await kernel.call('state.put', { session: 'sess-a' }, Buffer.from('{"tokens":100,"noticeTokens":100,"notices":0,"window":200000}'))
+  const got = await kernel.call('state.get', { session: 'sess-a' })
+  assert.equal(got.body.found, true)
+  assert.equal(got.body.value, '{"tokens":100,"noticeTokens":100,"notices":0,"window":200000}')
+  await kernel.call('state.put', { session: 'sess-a' }, Buffer.from('{"tokens":250,"noticeTokens":250,"notices":0,"window":200000}'))
+  const again = await kernel.call('state.get', { session: 'sess-a' })
+  assert.equal(again.body.value, '{"tokens":250,"noticeTokens":250,"notices":0,"window":200000}')
+  assert.equal(again.body.found, true)
 })
 
 test('stores a span, reads it back by line and by byte', async (t) => {

@@ -153,10 +153,24 @@ stateDiagram-v2
   - I27 下载的核心只写进 `binDir`（`~/.dsh/state/dsh-adg-compact/bin`），在候选顺序里排在 `package/bin` 之后、`PATH` 之前。
   - I28 设置页更新卡不得直读 `ctx.remote.adgcUpdate`：自挂载命名空间在挂载完成前被 Cordis 代理拒绝（报 "without inject"），直读会让整个 `settings.section` 崩溃成空白；必须先 `$mount`、再经 `ctx.inject(['remote.adgcUpdate'])` 取命名空间交给卡片。
 
+### GrowthState（值对象）
+
+一个会话的增长基线：从多少 token 起算"增长了"。只服务增长提醒，不参与折叠决策。
+
+- 属性：`tokens`（基线，绝对 token 数）、`noticeTokens`（上一次提醒时的 token）、`notices`（已提醒次数）、`window`（记录时的窗口大小）
+- 存放：归档库的 `session_state` 表，`session_hash` 主键（与块用同一个 `session_key` 身份）、`growth_json`（上列字段的 JSON）、`updated_at`；在 `meta` / `sessions` / `blocks` 之外新增，同库。
+- 读写时机：`agent/pre-step` 里一个会话第一次出现时读一次（`WeakMap` 命中即跳过）；初值、每次发提醒、每种折叠（模型主动 / 强制 / 冷折）成功后各写一次。写失败只记日志，绝不阻断折叠或这一步。
+- 不变量：
+  - I29 增长量恒为"当前 token − 基线"，不得因进程重启或插件重载而归零：基线先查 `session_state`，查不到才以当前 token 初始化并落库；`WeakMap` 只是热缓存，不是真相源。
+  - I30 增长只沿同一会话跨重启延续，不跨分叉继承：本平台创建用户分支时不会向插件暴露父会话标识，分叉与子代理会话首步都以自身当前 token 起算，绝不假装继承了父增长（见下方平台备注）。当前 token 低于已存基线（如上下文被裁剪）、或窗口已变（换模型）时，一律以当前 token 重锚，绝不报负增长。
+  - I31 两条兜底判据不看增长基线：强制折叠看绝对占用 `tokens / window ≥ forceFoldAt`，冷折叠看日志静默时长；即便重启丢了内存缓存，二者也照常生效。
+
+  平台事实（决定 I30 这条边界）：用户「创建分支会话」（`dsh-api-session-controller` 的 fork）写入的 header 只有 `isSeeded: true` 与可选的 `cwd` / `agentPreset`，**不含** `parentSession`；只有子代理会话（`dsh-subagent`）会写 `parentSession` + `origin: 'subagent'`。因此无法据 `session.header` 实现分叉继承；是否用「父事件前缀指纹 / 最后一张 checkpoint 的 `compactionId` 反查」补上，见 [roadmap](roadmap.md) 的「分叉继承父会话的增长量」。
+
 ## 对外接口
 
 - 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）。
-- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `search` / `prompt.fold` / `stats`；失败统一 `{ok:false, code, message}`。
+- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十二个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `search` / `prompt.fold` / `stats` / `state.get` / `state.put`；失败统一 `{ok:false, code, message}`。
 - 配置 16 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。
 - 笔记输出预算由 `summaryBudgetPercent`（默认 `30`）决定：`maxTokens = round(before × 百分比 / 100)`，只作防跑飞的上限，不设下限也不设上限；不给模型任何目标长度参数（无 target），模型写到真话写完为止。
 - 设置页更新卡的契约以 `package/lib/update-service.mjs` 为准：四个零参方法，失败一律收成 `{ok:false, reason, message}`；资产与版本规则以 `package/lib/update.mjs` 为准（仓库、镜像、目标三元组、校验和）。
@@ -183,6 +197,7 @@ stateDiagram-v2
 | R15 | 更新资产必须先过 sha256 | [机检] update 的"a download is used only after its checksum agrees" | 直连与镜像都在链路上，未校验的字节不能进安装目录 |
 | R16 | 自更新绝不覆盖开发树 | [机检] update 的"a linked working copy is never overwritten by the update button" | 开发链接与含 `.git` 的克隆被拒绝，按钮只改安装副本 |
 | R17 | 更新服务缺席不影响插件 | [机检] update 的"the update service stays quiet where the host publishes none" | Remote 只是可选挂载，不能成为插件启动的前置条件 |
+| R18 | 增长基线落归档库，同会话跨重启 / 重载续算，绝不归零；分叉与子代理以自身 token 起算、不继承 | [机检] plugin 的重启续算 + 分叉/子代理**不**继承用例；fold-e2e 折后续算 | 曾只存内存 `WeakMap`，重启即归零，长会话的增长悄悄从头算起 |
 
 ## For Agents
 
