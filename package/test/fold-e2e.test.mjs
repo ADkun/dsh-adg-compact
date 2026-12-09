@@ -474,8 +474,8 @@ function longSession({ wallAfter = -1, clockAtEnd = false } = {}) {
 
 test('a session that never hands the turn back is still foldable', async (t) => {
   const { session, appends, surfaceSeqs, meter } = longSession()
-  // The shipped tail, on purpose: 3 messages / 5,000 tokens. This is the guard for
-  // the bug where a single-turn run had nothing foldable at all.
+  // A protected tail of 3 messages / 5,000 tokens, pinned on purpose. This is the
+  // guard for the bug where a single-turn run had nothing foldable at all.
   const mount_ = mount({ meter, llm: fakeLlm([]), config: { protectMessages: 3 } })
   t.after(mount_.close)
 
