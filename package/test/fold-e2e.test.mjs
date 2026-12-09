@@ -250,6 +250,21 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.doesNotMatch(last.content[0].text, /you are a tool/)
 })
 
+test('a non-default summary budget flows into the request and the event', async (t) => {
+  const { session, appends } = fakeSession()
+  const seen = []
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm(seen), config: { summaryBudgetPercent: 50 } })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.status, 'folded')
+  assert.equal(value.before, 12000)
+  // 50% of 12000, not the 30% default: proves cfg.summaryBudgetPercent is really read.
+  assert.equal(seen[0].maxTokens, 6000)
+  const summary = appends.find((event) => event.type === 'compaction/summary')
+  assert.equal(summary.data.maxTokens, 6000)
+})
+
 test('the focus line rides at the end of the summarising request, not in its system prompt', async (t) => {
   const { session } = fakeSession()
   const seen = []
