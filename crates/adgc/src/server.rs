@@ -361,7 +361,6 @@ fn guide_of(map: &Map<String, Value>) -> Option<GuideParts> {
 
 fn fold_call(map: &Map<String, Value>) -> Reply {
     let language = text_field(map, "language").unwrap_or("English");
-    let target_tokens = number(map, "target_tokens", 1200).max(64) as usize;
     // A warm fold rides the session's own prefix, so its rules cannot be the
     // system prompt: the session's own is already there, and replacing it would
     // miss the cache the whole fold is paying to stay inside.
@@ -371,7 +370,6 @@ fn fold_call(map: &Map<String, Value>) -> Reply {
         cold,
         text_field(map, "focus"),
         language,
-        target_tokens,
         guide.as_ref().map(GuideParts::borrowed).as_ref(),
     );
     Ok((json!({ "rules": rules, "directive": directive }), Vec::new()))

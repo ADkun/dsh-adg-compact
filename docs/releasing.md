@@ -72,7 +72,7 @@ last_reviewed: 2026-12-09
 
 - 0.x 期间：有行为变化或破坏性改动 → 进 minor（`0.2.0`）；只修缺陷 → patch（`0.2.1`）。
 - 预发布：`v0.2.0-rc.1` 这种带横线的 Tag，CI 会自动标 Pre-release，不占「Latest」。`[workspace.package].version` 也要写成同一个 `0.2.0-rc.1`（含 `-rc.N`）再 `--sync`：Tag 与 Cargo 版本逐字比对，差一个后缀就是 MISMATCH。
-- 1.0 的判据写在 [roadmap](roadmap.md)：四个平台连续两次发布无需改动本工作流、M-4 在 Linux 与 macOS 各有留档、工具 schema / 配置 15 键 / 归档块格式 / `adgcUpdate` 四方法契约稳定。
+- 1.0 的判据写在 [roadmap](roadmap.md)：四个平台连续两次发布无需改动本工作流、M-4 在 Linux 与 macOS 各有留档、工具 schema / 配置 16 键 / 归档块格式 / `adgcUpdate` 四方法契约稳定。
 
 ## 坏版本与回滚
 

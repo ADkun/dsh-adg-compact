@@ -18,7 +18,7 @@ last_reviewed: 2026-12-09
 
 | 目标 | 验收判据 | 状态 | 关联 |
 | --- | --- | --- | --- |
-| 首个正式版 1.0 | ① `v1.0.0` 的 Release 附四平台二进制、插件 tgz 与 `SHA256SUMS.txt`，任一内核资产解压后 `adgc selftest` 14 项全过 ② M-4 在 Linux 与 macOS 各有一份真机留档 ③ 工具 schema、配置 15 键、归档块格式、`adgcUpdate` 四方法契约在 0.x 末次发布后无破坏性改动 | approved | docs/releasing.md |
+| 首个正式版 1.0 | ① `v1.0.0` 的 Release 附四平台二进制、插件 tgz 与 `SHA256SUMS.txt`，任一内核资产解压后 `adgc selftest` 14 项全过 ② M-4 在 Linux 与 macOS 各有一份真机留档 ③ 工具 schema、配置 16 键、归档块格式、`adgcUpdate` 四方法契约在 0.x 末次发布后无破坏性改动 | approved | docs/releasing.md |
 
 ## 待决策
 

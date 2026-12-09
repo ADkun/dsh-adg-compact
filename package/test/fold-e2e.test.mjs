@@ -204,7 +204,7 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.deepEqual(summary.data.shadowedRange, { start: 3, end: 4 })
   assert.deepEqual(summary.data.shadowedSeqs, [3, 4])
   assert.equal(summary.data.shadowedTokenCount, 12000)
-  assert.equal(summary.data.maxTokens, 4000)
+  assert.equal(summary.data.maxTokens, 3600)
   assert.equal(summary.data.provider, 'deepseek')
   assert.equal(summary.data.model, 'deepseek-chat')
   assert.equal(summary.data.llmStreamCall, true)
@@ -226,8 +226,8 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.equal(seen[0].purpose, 'compaction')
   assert.equal(seen[0].provider, 'deepseek')
   assert.equal(seen[0].model, 'deepseek-chat')
-  // The cap is a third of the span (headroom for thinking), the aim is target.
-  assert.equal(seen[0].maxTokens, 4000)
+  // The cap is the configured share of the span (default 30%).
+  assert.equal(seen[0].maxTokens, 3600)
   assert.equal(seen[0].messages[0].role, 'system')
   // The head is the session's own, verbatim - that is the cache hit.
   assert.equal(seen[0].messages[0].content[0].text, 'you are a tool')
@@ -242,7 +242,7 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.equal(last.role, 'user')
   assert.match(last.content[0].text, /fold one stretch of a live conversation/)
   assert.match(last.content[0].text, /Write in English/)
-  assert.match(last.content[0].text, /Aim for 1000 tokens/)
+  assert.doesNotMatch(last.content[0].text, /Aim for/)
   // And the ask says which stretch, because the whole session is in the request.
   assert.match(last.content[0].text, /the last 2 messages above/)
   assert.match(last.content[0].text, /\u201cwe need a rust kernel for folding\u201d/)

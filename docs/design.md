@@ -157,7 +157,8 @@ stateDiagram-v2
 
 - 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）。
 - 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `search` / `prompt.fold` / `stats`；失败统一 `{ok:false, code, message}`。
-- 配置 15 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。
+- 配置 16 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。
+- 笔记输出预算由 `summaryBudgetPercent`（默认 `30`）决定：`maxTokens = round(before × 百分比 / 100)`，只作防跑飞的上限，不设下限也不设上限；不给模型任何目标长度参数（无 target），模型写到真话写完为止。
 - 设置页更新卡的契约以 `package/lib/update-service.mjs` 为准：四个零参方法，失败一律收成 `{ok:false, reason, message}`；资产与版本规则以 `package/lib/update.mjs` 为准（仓库、镜像、目标三元组、校验和）。
 - 平台契约不复写，只指向：折叠四事件、`surfaceOp`、`sourceEventSeqs` 归 `@deepseek-ai/dsh-session@0.2.2-rc.5`；日志关系归 `assertReleasedV4Relationships`；工具结果改写归 `assertToolResultRewrite`。
 

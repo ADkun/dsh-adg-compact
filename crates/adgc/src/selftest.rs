@@ -231,7 +231,7 @@ fn prompt_substitutes() -> Result<(), String> {
         last_text: "folded",
     };
     for cold in [true, false] {
-        let (rules, directive) = prompt::render_fold(cold, Some("keep names"), "Chinese", 500, Some(&guide));
+        let (rules, directive) = prompt::render_fold(cold, Some("keep names"), "Chinese", Some(&guide));
         ensure(!rules.contains("{language}"), "language placeholder survived")?;
         ensure(!rules.contains("{target_tokens}"), "token placeholder survived")?;
         ensure(directive.contains("keep names"), "focus was dropped")?;

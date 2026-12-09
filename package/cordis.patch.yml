@@ -21,6 +21,7 @@
         contextLines: 5
         summaryModel: ''
         summaryEffort: ''
+        summaryBudgetPercent: 30
         noteLanguage: ''
         binary: ''
         archive: ''

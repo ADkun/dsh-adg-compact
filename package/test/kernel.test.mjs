@@ -193,12 +193,12 @@ test('a surface too big for the header still plans', async (t) => {
 
 test('the fold prompt is written by the kernel: rules apart, focus on the directive', async (t) => {
   const { kernel } = fresh(t)
-  const en = await kernel.call('prompt.fold', { language: 'English', target_tokens: 900 })
-  assert.match(en.body.rules, /Aim for 900 tokens/)
+  const en = await kernel.call('prompt.fold', { language: 'English' })
+  assert.doesNotMatch(en.body.rules, /Aim for/)
   assert.doesNotMatch(en.body.directive, /PROTECTED/)
-  const zh = await kernel.call('prompt.fold', { language: 'Chinese', target_tokens: 900 })
+  const zh = await kernel.call('prompt.fold', { language: 'Chinese' })
   assert.match(zh.body.rules, /Write in Chinese/)
-  const focused = await kernel.call('prompt.fold', { language: 'English', target_tokens: 900, focus: 'the retry policy' })
+  const focused = await kernel.call('prompt.fold', { language: 'English', focus: 'the retry policy' })
   // The rules must not vary with the focus: they are the cached half of the request.
   assert.equal(focused.body.rules, en.body.rules)
   assert.match(focused.body.directive, /the retry policy/)

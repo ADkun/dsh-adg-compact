@@ -50,6 +50,7 @@ const DEFAULTS = {
   contextLines: 5,
   summaryModel: '',
   summaryEffort: '',
+  summaryBudgetPercent: 30,
   noteLanguage: '',
   binary: '',
   archive: '',
@@ -128,6 +129,7 @@ function loadSchema() {
         contextLines: z.number().min(0).default(DEFAULTS.contextLines).volatile(),
         summaryModel: z.string().default(DEFAULTS.summaryModel).volatile(),
         summaryEffort: z.string().default(DEFAULTS.summaryEffort).volatile(),
+        summaryBudgetPercent: z.number().min(1).default(DEFAULTS.summaryBudgetPercent).volatile(),
         noteLanguage: z.string().default(DEFAULTS.noteLanguage).volatile(),
         binary: z.string().default(DEFAULTS.binary).volatile(),
         archive: z.string().default(DEFAULTS.archive).volatile(),
@@ -195,6 +197,7 @@ function resolveConfig(raw) {
     contextLines: live(() => count(pick('contextLines'), DEFAULTS.contextLines, 0)),
     summaryModel: live(() => text(pick('summaryModel'), '')),
     summaryEffort: live(() => text(pick('summaryEffort'), '').toLowerCase()),
+    summaryBudgetPercent: live(() => count(pick('summaryBudgetPercent'), DEFAULTS.summaryBudgetPercent, 1)),
     noteLanguage: live(() => text(pick('noteLanguage'), '')),
     binary: live(() => text(pick('binary'), '')),
     archive: live(() => text(pick('archive'), '')),
@@ -593,11 +596,10 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   const original = Buffer.from(spanText(span), 'utf8')
   const before = span.reduce((total, node) => total + node.tokens, 0)
   const shadowedHeuristic = span.reduce((total, node) => total + (node.heuristic || node.tokens), 0)
-  const target = Math.max(400, Math.min(2400, Math.round(before / 12)))
-  // The target is an aim; the cap only stops a runaway. It is set on the span, not
-  // on the target: a summariser spends part of its budget thinking, and a cap as
-  // tight as the target turns one verbose note into a failed fold.
-  const budget = Math.max(1200, Math.min(8000, Math.round(before / 3)))
+  // The note's budget: a configurable share of the span (default 30%), with no
+  // floor and no ceiling. It is a cap on a runaway, not an aim - the model writes
+  // what is true and stops, and a big span is simply allowed a bigger note.
+  const budget = Math.round((before * cfg.summaryBudgetPercent) / 100)
   const language = noteLanguageName(cfg.noteLanguage) || detectLanguage(original.toString('utf8'))
   // Which shape this request will really take, decided once: the guide sentence has
   // to describe that request, not the one the caller asked for. A warm fold that
@@ -614,7 +616,6 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   }
   const rendered = await call(kernel, 'prompt.fold', {
     language,
-    target_tokens: target,
     // Which shape this request takes, and where in it the span sits: a warm
     // request carries the whole session, so the ask has to say which part is
     // being folded or the model folds the opening.

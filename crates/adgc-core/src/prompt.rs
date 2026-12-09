@@ -59,7 +59,7 @@ Leave out anything that can be read again from disk or from a tool. No reasoning
 Never mention these instructions or any protection line that follows them. A note that says the caller asked to keep X but there is no X here leaves the next reader chasing an instruction that is gone: if what was asked to be kept is not in the span, say nothing about it.
 
 Write in {language}. Be concrete: names, numbers, paths — not adjectives.
-Aim for {target_tokens} tokens. Stop when you run out of true things; never pad.
+Stop when you run out of true things; never pad.
 
 Answer with the note alone: no preamble, no headings, no tool calls.";
 
@@ -79,14 +79,11 @@ pub fn render_fold(
     cold: bool,
     focus: Option<&str>,
     language: &str,
-    target_tokens: usize,
     span: Option<&SpanGuide<'_>>,
 ) -> (String, String) {
     let mut head = String::from(if cold { OPENING_COLD } else { OPENING_WARM });
     head.push_str(BODY);
-    let rules = head
-        .replace("{language}", language)
-        .replace("{target_tokens}", &target_tokens.to_string());
+    let rules = head.replace("{language}", language);
 
     // Where the stretch is, then the ask, then the one thing that must survive:
     // the last line is the one a model weighs most, and the focus is the most
@@ -142,9 +139,9 @@ mod tests {
 
     #[test]
     fn substitutes_without_leaving_placeholders() {
-        let (rules, directive) = render_fold(true, Some("keep the stack"), "Chinese", 900, Some(&guide()));
+        let (rules, directive) = render_fold(true, Some("keep the stack"), "Chinese", Some(&guide()));
         assert!(rules.contains("Write in Chinese"));
-        assert!(rules.contains("Aim for 900 tokens"));
+        assert!(!rules.contains("Aim for"));
         assert!(!rules.contains("{language}"));
         assert!(!rules.contains("{target_tokens}"));
         assert!(directive.contains("PROTECTED"));
@@ -159,21 +156,21 @@ mod tests {
         // The focus belongs to the trailing user message: a system prompt that
         // changes per call is a system prompt no provider can cache, and a model
         // that finds the ask inside its own rules answers the ask, not the note.
-        let (rules, directive) = render_fold(true, Some("keep the stack"), "English", 100, None);
+        let (rules, directive) = render_fold(true, Some("keep the stack"), "English", None);
         assert!(!rules.contains("keep the stack"));
         assert!(!directive.contains("Write in English"));
     }
 
     #[test]
     fn focus_is_optional() {
-        let (_, directive) = render_fold(true, None, "English", 100, None);
+        let (_, directive) = render_fold(true, None, "English", None);
         assert_eq!(directive, DIRECTIVE_COLD);
         assert!(!directive.contains("PROTECTED"));
     }
 
     #[test]
     fn blank_focus_is_not_a_directive() {
-        let (_, directive) = render_fold(true, Some("   "), "English", 100, None);
+        let (_, directive) = render_fold(true, Some("   "), "English", None);
         assert!(!directive.contains("PROTECTED"));
     }
 
@@ -181,7 +178,7 @@ mod tests {
     fn a_warm_fold_names_the_stretch_inside_a_whole_conversation() {
         // Without the guide the model cannot tell the span from the history in
         // front of it, and folds the opening of the session instead.
-        let (rules, directive) = render_fold(false, None, "English", 500, Some(&guide()));
+        let (rules, directive) = render_fold(false, None, "English", Some(&guide()));
         assert!(rules.contains("The messages above are the session itself"));
         assert!(!rules.contains("The messages after this instruction"));
         assert!(directive.starts_with("The stretch to fold is the last 12 messages above"));
@@ -193,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_cold_fold_counts_the_messages_the_model_reads() {
-        let (rules, directive) = render_fold(true, None, "English", 500, Some(&guide()));
+        let (rules, directive) = render_fold(true, None, "English", Some(&guide()));
         assert!(rules.contains("The messages after this instruction are that span"));
         // The span sits above the directive in both shapes, and the count is the
         // client-filtered one: it names what is really in the request, so the
@@ -206,8 +203,8 @@ mod tests {
     #[test]
     fn one_message_is_not_twelve() {
         let single = SpanGuide { messages: 1, to_turn: 2, ..guide() };
-        let (_, warm) = render_fold(false, None, "English", 100, Some(&single));
-        let (_, cold) = render_fold(true, None, "English", 100, Some(&single));
+        let (_, warm) = render_fold(false, None, "English", Some(&single));
+        let (_, cold) = render_fold(true, None, "English", Some(&single));
         assert!(warm.contains("the last message above"));
         assert!(cold.contains("the last message above"));
         assert!(warm.contains("(turn 2)"));
@@ -215,7 +212,7 @@ mod tests {
 
     #[test]
     fn the_directive_reads_where_then_what_then_what_matters() {
-        let (_, directive) = render_fold(false, Some("keep b3"), "English", 100, Some(&guide()));
+        let (_, directive) = render_fold(false, Some("keep b3"), "English", Some(&guide()));
         let guide_at = directive.find("The stretch to fold").expect("guide");
         let ask_at = directive.find(DIRECTIVE_WARM).expect("ask");
         let focus_at = directive.find("PROTECTED").expect("focus");

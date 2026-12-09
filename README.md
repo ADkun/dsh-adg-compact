@@ -89,7 +89,7 @@ Rust 负责字节（压缩、行偏移、全文检索、切工具输出），Nod
 
 热路之所以划算，是因为规划器**总是从最新那条笔记之后开始折**：前缀和被折的那段几乎一样长，所以"重发一遍前缀"≈"重发一遍被折的内容"，而前者只要一折的钱——约十倍之差。冷路则相反：缓存过期后重发前缀是全价，比只发那一段贵得多，所以过了缓存寿命就换冷路，顺便换一个便宜的模型。
 
-两条路的共同点：**模型、服务商、思考强度、以及上下文本身，热路里全部照抄会话自己的**（同一个 `requestHeader`、同一份 `toolHistory`、同一套 `tools`）；只有两样东西是我们加的——末尾那一条新消息，和 `maxTokens`（笔记的上限，用这一段的长度算，不用会话的）。
+两条路的共同点：**模型、服务商、思考强度、以及上下文本身，热路里全部照抄会话自己的**（同一个 `requestHeader`、同一份 `toolHistory`、同一套 `tools`）；只有两样东西是我们加的——末尾那一条新消息，和 `maxTokens`（笔记的上限，按被折段 token 的百分比算，默认 30%，不用会话的）。
 
 #### 热路的请求长什么样
 
@@ -186,6 +186,7 @@ compaction/end        { compactionId, turn }          合上
 | `contextLines` | `5` | `recall` 默认带几行上下文 |
 | `summaryModel` | 空 | **只用于冷路**。`provider/model`；空 = 跟会话同款。设置页是两级下拉，模型清单来自宿主，列出真实的可用模型 |
 | `summaryEffort` | 空 | **只用于冷路**。思考档位；空 = 选了摘要模型就用最低档（思考常比模型更贵），没选模型才跟会话。可选 `none/minimal/low/medium/high/xhigh/max`，实际取模型支持的最接近档、平手取低 |
+| `summaryBudgetPercent` | `30` | 笔记输出上限：被折段 token 的百分比（默认 30%），不设下限也不设上限；只防跑飞，不规定写多长 |
 | `noteLanguage` | 空 | `zh`/`en`；空 = 按被折内容自动判断 |
 | `binary` | 空 | 内核二进制路径；空 = 依次找 `package/` 旁边的 `target/release`、`target/debug`、`package/bin`、`~/.dsh/state/dsh-adg-compact/bin`（设置页下载的核心放这里），都没有就走 `PATH` |
 | `archive` | 空 | 归档目录；空 = `~/.dsh/state/dsh-adg-compact/archive` |
