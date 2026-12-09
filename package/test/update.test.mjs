@@ -12,6 +12,9 @@ import { extractTarGz, extractZipEntry } from '../lib/net.mjs'
 import { binaryName, checkUpdate, compareVersions, downloadCore, downloadVerified, installUpdate, localStatus, parseVersion, replacePackageFiles, targetTriple, unpackPackage } from '../lib/update.mjs'
 import { registerUpdateService, UPDATE_SERVICE_KEY } from '../lib/update-service.mjs'
 
+const pkgDir = fileURLToPath(new URL('..', import.meta.url))
+const pkgVersion = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).version
+
 const crcTable = (() => {
   const table = new Uint32Array(256)
   for (let n = 0; n < 256; n += 1) {
@@ -162,7 +165,7 @@ test('a linked working copy is never overwritten by the update button', async ()
 
 test('checkUpdate compares a supplied release to this package version', async () => {
   const checked = await checkUpdate({ packageDir: fileURLToPath(new URL('..', import.meta.url)), release: { tag_name: 'v9.9.9', html_url: 'https://example.test/r' } })
-  assert.equal(checked.current, '0.2.0')
+  assert.equal(checked.current, pkgVersion)
   assert.equal(checked.latest, '9.9.9')
   assert.equal(checked.hasUpdate, true)
 })
@@ -174,14 +177,14 @@ test('a kernel download is unzipped into binDir after its checksum agrees', asyn
   const sum = createHash('sha256').update(zip).digest('hex')
   const server = createServer((request, response) => {
     if (request.url === '/zip') response.end(zip)
-    else if (request.url === '/sums') response.end(sum + '  adgc-0.2.0-' + target + '.zip\n')
+    else if (request.url === '/sums') response.end(sum + '  adgc-' + pkgVersion + '-' + target + '.zip\n')
     else { response.statusCode = 404; response.end() }
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const base = 'http://127.0.0.1:' + server.address().port
   const binDir = mkdtempSync(join(tmpdir(), 'adgc-bin-'))
-  const release = { tag_name: 'v0.2.0', assets: [
-    { name: 'adgc-0.2.0-' + target + '.zip', browser_download_url: base + '/zip' },
+  const release = { tag_name: 'v' + pkgVersion, assets: [
+    { name: 'adgc-' + pkgVersion + '-' + target + '.zip', browser_download_url: base + '/zip' },
     { name: 'SHA256SUMS.txt', browser_download_url: base + '/sums' },
   ] }
   try {
@@ -196,7 +199,7 @@ test('a kernel download is unzipped into binDir after its checksum agrees', asyn
 
 test('the card can say which version and platform it is looking at', () => {
   const status = localStatus({ packageDir: fileURLToPath(new URL('..', import.meta.url)), binDir: join(tmpdir(), 'adgc-missing-' + process.pid) })
-  assert.equal(status.version, '0.2.0')
+  assert.equal(status.version, pkgVersion)
   assert.equal(status.platform, process.platform)
   assert.equal(typeof status.binary.present, 'boolean')
   assert.equal(status.binary.present, false)
@@ -270,7 +273,7 @@ test('the Host service publishes the four methods the card mounts', () => {
   const service = provided[0].value
   assert.equal(service.typertRemote.serviceKey, UPDATE_SERVICE_KEY)
   assert.equal(service.typertRemote.namespace, 'adgcUpdate')
-  assert.equal(service.status().version, '0.2.0')
+  assert.equal(service.status().version, pkgVersion)
   const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(service), '@deepseek-ai/dsh-typert-protocol/remote-methods').value
   assert.deepEqual(descriptor.methods.map((method) => method.method), ['status', 'checkUpdate', 'downloadCore', 'installUpdate'])
   for (const method of descriptor.methods) assert.equal(method.invocation.kind, 'direct')
