@@ -85,6 +85,7 @@ last_reviewed: 2026-12-09
   - I18 内容寻址与 `Block` 相同（同一字节永远同一 `id`），但表与 payload 根都独立；`blocks` 的只增不删（I2 / R12）只约束 `blocks`，不约束 spill。
   - I19 检索与计数只看 `blocks`：`recall`（`search`）只扫 `blocks`，`budget` / `stats` 只数 `blocks`；工具输出永不进检索、不抬高占用数字。
   - I20 spill 块号是「尽力而为的缓存把手」：取不到就重算（重跑命令 / 带范围重读），与 `blocks` 的永久把手是两套承诺；整表可按龄或容量清理（预案见 [roadmap](roadmap.md)），清理绝不触碰 `blocks`。
+  - I21 行内字符截断（把一行按字符切成头/尾）不可由更窄重读恢复——同一次读取只会得到同一次截断——因此必须暂存原文；暂存不可得（无 session 或写失败）时**原样输出整行**，绝不把不可取回的有损文本交给模型。整行省略（gap / `lines A–B`）不受此限：它仍可由带范围重读恢复。
 
 ### Note（折叠笔记，不可变值对象）
 
@@ -201,7 +202,7 @@ stateDiagram-v2
 - 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）。
 - 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十三个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `state.get` / `state.put`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回）；失败统一 `{ok:false, code, message}`。
 - 配置 18 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。
-- 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。
+- 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续所有行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。
 - 笔记输出预算由 `summaryBudgetPercent`（默认 `30`）决定：`maxTokens = round(before × 百分比 / 100)`，只作防跑飞的上限，不设下限也不设上限；不给模型任何目标长度参数（无 target），模型写到真话写完为止。
 - 设置页更新卡的契约以 `package/lib/update-service.mjs` 为准：四个零参方法，失败一律收成 `{ok:false, reason, message}`；资产与版本规则以 `package/lib/update.mjs` 为准（仓库、镜像、目标三元组、校验和）。
 - 平台契约不复写，只指向：折叠四事件、`surfaceOp`、`sourceEventSeqs` 归 `@deepseek-ai/dsh-session@0.2.2-rc.5`；日志关系归 `assertReleasedV4Relationships`；工具结果改写归 `assertToolResultRewrite`。

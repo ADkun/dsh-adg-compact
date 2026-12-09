@@ -218,6 +218,35 @@ test('a read result is trimmed but never spilled: the source is cheap to re-read
   assert.doesNotMatch(shown, /archived as block/)
 })
 
+test('a read result with one huge line is archived, so the cut line reads back whole', async (t) => {
+  // A character cut inside a line has no narrower re-read: the same read returns
+  // the same cut. Even a read result must therefore be spilled in that case.
+  const { tools, handlers } = mount(t)
+  const slim = handlers.get('tools/post-execute')
+  const wide = 'head line\n' + 'x'.repeat(9000) + '\ntail line'
+  const exec = { name: 'read', signal: new AbortController().signal, agent: { session: { id: 'sess-read-2' } } }
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  assert.match(shown, /chars elided/)
+  const match = shown.match(/archived as block (b[0-9a-z]+)/)
+  assert.ok(match, 'a character-cut read must still be archived: ' + shown)
+  const unfold = tools.get('unfold')
+  const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-read-2' } }, signal: new AbortController().signal })
+  assert.equal(got.text, wide, 'unfold returns the whole original line')
+})
+
+test('a character cut with nowhere to archive it is handed back whole', async (t) => {
+  // No session means no spill store. Silent loss is worse than an oversized
+  // result, so the untouched original wins.
+  const { handlers } = mount(t)
+  const slim = handlers.get('tools/post-execute')
+  const wide = 'x'.repeat(9000)
+  const exec = { name: 'bash', signal: new AbortController().signal }
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  assert.equal(decision.content[0].text, wide)
+  assert.doesNotMatch(decision.content[0].text, /chars elided/)
+})
+
 test('a setting saved mid-session is already in force on the next call', async (t) => {
   // The host hands volatile settings over as live accessors; a snapshot would
   // leave a saved change waiting for a reload. Only binary and archive are read

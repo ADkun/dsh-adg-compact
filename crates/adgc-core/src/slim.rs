@@ -48,6 +48,10 @@ pub struct Outcome {
     pub bytes: Vec<u8>,
     pub original_tokens: usize,
     pub result_tokens: usize,
+    /// A character-level cut happened inside one or more lines. Unlike a whole-line
+    /// elision, this cannot be undone by reading a narrower range - the same read
+    /// returns the same cut - so the caller must archive the original.
+    pub char_cut: bool,
 }
 
 const MIN_INPUT_BYTES: usize = 512;
@@ -60,6 +64,7 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
         bytes: input.to_vec(),
         original_tokens,
         result_tokens: original_tokens,
+        char_cut: false,
     };
 
     if flags.is_error || flags.is_recall {
@@ -78,7 +83,7 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
         if lossless == input {
             return untouched(Mode::None);
         }
-        return Outcome { mode: Mode::Lossless, bytes: lossless, original_tokens, result_tokens: lossless_tokens };
+        return Outcome { mode: Mode::Lossless, bytes: lossless, original_tokens, result_tokens: lossless_tokens, char_cut: false };
     }
 
     let (head, tail) = split_stderr(&lossless);
@@ -86,11 +91,20 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
     // Truncate any over-long line by characters before the line cutters run, so
     // a packed record is never passed through whole just because other lines
     // happen to accompany it (one huge line + a status line + a blank line).
+    // The marker stays inside the line (no newline), so the line count - and the
+    // line ranges every later cut reports - stay true to the original.
     // Structured single-document JSON is left whole here: its own structural
     // cut shrinks it without corrupting the document.
+    let mut char_cut = false;
     let head = match shape {
         Shape::Json => head,
-        _ => long_line_cut(&head).unwrap_or(head),
+        _ => match long_line_cut(&head) {
+            Some(cut) => {
+                char_cut = true;
+                cut
+            }
+            None => head,
+        },
     };
     let tail_tokens = tail.as_ref().map(|bytes| text::estimate_tokens(bytes)).unwrap_or(0);
     let budget = opts
@@ -117,12 +131,12 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
             }
             let tokens = text::estimate_tokens(&rebuilt);
             if tokens + 32 < original_tokens {
-                return Outcome { mode: Mode::Lossy, bytes: rebuilt, original_tokens, result_tokens: tokens };
+                return Outcome { mode: Mode::Lossy, bytes: rebuilt, original_tokens, result_tokens: tokens, char_cut: true };
             }
         }
         return untouched(Mode::None);
     }
-    Outcome { mode: Mode::Lossy, bytes: out, original_tokens, result_tokens }
+    Outcome { mode: Mode::Lossy, bytes: out, original_tokens, result_tokens, char_cut }
 }
 
 // ---------------------------------------------------------------- lossless --
@@ -512,7 +526,7 @@ fn long_line_cut(input: &[u8]) -> Option<Vec<u8>> {
             let tail: String = line.chars().skip(total - 100).collect();
             let elided = total - 260 - 100;
             out.push_str(&head);
-            out.push_str(&format!("\n… {elided} chars elided (of {total}) …\n"));
+            out.push_str(&format!("… {elided} chars elided (of {total}) …"));
             out.push_str(&tail);
             changed = true;
         } else {
@@ -810,6 +824,52 @@ mod tests {
         let text = String::from_utf8_lossy(&out.bytes);
         assert!(text.contains("chars elided"), "the long line must be truncated: {text}");
         assert!(out.bytes.len() < 1500, "result must be far smaller, got {}", out.bytes.len());
+    }
+
+    #[test]
+    fn a_char_cut_is_marked_for_archiving() {
+        let src = "x".repeat(6000);
+        let out = slim(src.as_bytes(), Flags::default(), &opts());
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(out.char_cut, "a character-level cut must be marked so the caller archives it");
+    }
+
+    #[test]
+    fn a_line_only_fold_is_not_marked_as_char_cut() {
+        let mut src = String::new();
+        for i in 0..600 {
+            src.push_str(&format!("line {i} lorem ipsum dolor sit amet consectetur\n"));
+        }
+        let out = slim(src.as_bytes(), Flags::default(), &opts());
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(!out.char_cut, "whole-line elision stays recoverable by a narrower re-read");
+    }
+
+    #[test]
+    fn char_cut_keeps_line_numbers_true() {
+        // 40 lines, the fifth a 900-char record. The cut marker must not add
+        // newlines: the gap must name only lines that exist in the input.
+        let mut lines: Vec<String> = (1..=40).map(|i| format!("line {i} aaaaaaaaaaaaaaaaaaaa")).collect();
+        lines[4] = format!("HUGE {}", "Z".repeat(900));
+        let src = lines.join("\n") + "\n";
+        let out = slim(
+            src.as_bytes(),
+            Flags::default(),
+            &Options { threshold_tokens: 200, head_lines: 4, tail_lines: 1, ..opts() },
+        );
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(out.char_cut);
+        let text = String::from_utf8_lossy(&out.bytes);
+        let at = text.find("lines ").unwrap_or_else(|| panic!("no gap marker in: {text}"));
+        let rest = &text[at + 6..];
+        let range = rest.split(')').next().unwrap_or(rest).split(',').next().unwrap_or(rest);
+        let nums: Vec<usize> = range
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<usize>().ok())
+            .collect();
+        assert!(!nums.is_empty(), "gap marker must name a range: {text}");
+        assert!(nums.iter().all(|n| *n <= 40 && *n >= 1), "line numbers must stay real: {text}");
     }
 
     #[test]

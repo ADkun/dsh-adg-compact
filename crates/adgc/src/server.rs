@@ -235,6 +235,7 @@ fn slim_call(map: &Map<String, Value>, payload: &[u8]) -> Reply {
             "mode": mode,
             "before": outcome.original_tokens,
             "after": outcome.result_tokens,
+            "char_cut": outcome.char_cut,
         });
         if !matches!(outcome.mode, slim::Mode::None) {
             if let Value::Object(fields) = &mut entry {

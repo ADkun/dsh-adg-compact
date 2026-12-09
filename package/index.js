@@ -1751,13 +1751,21 @@ function createSlimmer({ cfg, kernel, log }) {
     if (outcomes.length !== texts.length) return decision
     if (!(Number(body.after) < Number(body.before))) return decision
 
-    const skip = skipTools(cfg)
+    const skipThis = skipTools(cfg).has(String(exec.name || '').toLowerCase())
+    // The session is fetched lazily: a whole-line elision on a cheap-to-re-read
+    // tool never needs it, and only a character cut can force it.
     let session
-    try {
-      session = skip.has(String(exec.name || '').toLowerCase()) ? undefined : sessionOf(exec)
-    } catch (error) {
-      session = undefined
-      log('spill unavailable for ' + exec.name + ' (no session): ' + message(error))
+    let sessionTried = false
+    const getSession = () => {
+      if (sessionTried) return session
+      sessionTried = true
+      try {
+        session = sessionOf(exec)
+      } catch (error) {
+        session = undefined
+        log('spill unavailable for ' + exec.name + ' (no session): ' + message(error))
+      }
+      return session
     }
 
     // Only the changed items ride the payload, in order, so the offset walks it.
@@ -1773,16 +1781,28 @@ function createSlimmer({ cfg, kernel, log }) {
       let text = out.payload.subarray(offset, offset + length).toString('utf8')
       offset += length
       if (outcome.mode === 'lossy') {
-        // Something was dropped: spill the untouched original so the model can
-        // read it back, unless this tool is on the cheap-to-recompute skip list.
+        // A character-level cut inside one line has no narrower read to fall back
+        // on: the same read returns the same cut, so it must be archived wherever
+        // it happens - even for a tool otherwise cheap to re-read. Only a whole-line
+        // elision may lean on "re-read a narrower range".
+        const charCut = outcome.char_cut === true
         let blockId = null
-        if (session) {
-          try {
-            const put = await call(kernel, 'spill.put', { session: String(session.id) }, Buffer.from(texts[index], 'utf8'), exec.signal)
-            blockId = put && put.body && put.body.block_id ? String(put.body.block_id) : null
-          } catch (error) {
-            log('spill skipped for ' + exec.name + ': ' + message(error))
+        if (charCut || !skipThis) {
+          const sess = getSession()
+          if (sess) {
+            try {
+              const put = await call(kernel, 'spill.put', { session: String(sess.id) }, Buffer.from(texts[index], 'utf8'), exec.signal)
+              blockId = put && put.body && put.body.block_id ? String(put.body.block_id) : null
+            } catch (error) {
+              log('spill skipped for ' + exec.name + ': ' + message(error))
+            }
           }
+        }
+        // Never show a char-truncated line the model cannot get back: if the archive
+        // did not take, hand back the untouched original instead of a lossy phantom.
+        if (charCut && !blockId) {
+          rebuilt.push(texts[index])
+          continue
         }
         text += blockId ? spillHint(blockId) : rereadHint()
       }
