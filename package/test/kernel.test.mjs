@@ -135,6 +135,17 @@ test('search finds a line with its neighbours and pages', async (t) => {
   })
 })
 
+test('a spilled tool result stays out of stats and search', async (t) => {
+  const { kernel } = fresh(t)
+  const body = 'SPILLONLYNEEDLE ' + 'z'.repeat(80) + '\n'
+  const put = await kernel.call('spill.put', { session: 's1' }, Buffer.from(body))
+  assert.ok(put.body.block_id, 'the spill is archived under its own id')
+  const stats = await kernel.call('stats', {})
+  assert.equal(stats.body.blocks, 0, 'a spill never counts as a block')
+  const page = await kernel.call('search', { query: 'SPILLONLYNEEDLE' })
+  assert.equal(page.body.hits.length, 0, 'search only walks blocks, never spills')
+})
+
 test('plans the foldable range and names every refusal', async (t) => {
   const { kernel } = fresh(t)
   const nodes = [

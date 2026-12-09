@@ -13,8 +13,8 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 133 通过、0 失败 |
-| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 75 通过（2 + 66 + 7） |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 134 通过、0 失败 |
+| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 82 通过（2 + 73 + 7） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
 
@@ -64,8 +64,9 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-P08 | FoldPlan | 低于地板拒，理由带"差多少" | I12 | `adgc-core` 的 `refuses_small_ranges`；`fold-e2e`「nothing is written when the span is too small」 |
 | T-P09 | FoldPlan | 单轮会话从 goal 之后折，且折完还能再折 | I11 | `adgc-core` 的 `a_single_turn_session_can_still_fold_after_its_goal` / `a_second_fold_after_a_mid_turn_note_still_has_something_to_fold`；`fold-e2e`「a session that never hands the turn back is still foldable」 |
 | T-P10 | FoldPlan | 胖尾巴不拓宽窗口 | I11 | `adgc-core` 的 `a_fat_tail_does_not_widen_the_window` |
-| T-P11 | FoldPlan | 已结束回合的目标可折：settled 尾部把已答完回合并进区间，不再硬保护 | I11 / I22 | `adgc-core` 的 `a_finished_turn_is_folded_not_protected` / `an_unknown_tail_still_protects_the_newest_user_message` |
+| T-P11 | FoldPlan | 已结束回合的目标可折：settled 尾部把已答完回合并进区间，不再硬保护 | FoldPlan·I11 / FoldPlan·I22 | `adgc-core` 的 `a_finished_turn_is_folded_not_protected` / `an_unknown_tail_still_protects_the_newest_user_message` |
 | T-P12 | FoldPlan | 开启回合只保护该回合目标；回合开启但其消息尚未入面时无可保护、全折 | I11 | `adgc-core` 的 `an_open_turn_keeps_its_goal` / `an_open_turn_without_its_message_folds_everything`；`fold.test`「planTail names the open turn, or says the tail is settled」；`kernel.test`「open_turn decides whether an answered turn is still protected」 |
+| T-P13 | FoldPlan | 目标按 `source.kind` 分档：优先最后一条真人 user（`user`/无 source）；该回合无真人时才用投递型任务（`bot`/`schedule`/`skill-invocation`/`goal`/`user-question-reply`/`agent-message`）；更次的注入（`agent-instructions`/`user-approval`）；后置补充上下文（`insert-context`）永不夺档 | FoldPlan·I11 | `adgc-core` 的 `a_delivered_task_is_the_goal_when_no_user_message_exists` / `a_later_supplementary_context_never_steals_the_goal` / `a_later_supplementary_context_never_steals_a_delivered_task` / `an_agent_message_does_not_steal_the_goal_from_a_user_request` / `an_injected_block_in_the_same_turn_is_not_the_goal` |
 
 ### 折叠落地
 
@@ -89,8 +90,8 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-K08 | KernelProcess | 停止应答的内核被杀掉，下一次调用能拉起新的 | I19 | `kernel.test`「a kernel that stops answering is killed, and the next call starts a new one」 |
 | T-K09 | KernelProcess | 两个调用排队不交错：应答时最多只有一个在路上 | I18 | `kernel.test`「two calls in flight are queued, not interleaved」 |
 | T-K05 | KernelProcess | 头里的超长字段与畸形 UTF-8 都被安全处理 | — | `adgc` 的 `frame::tests` 三条 |
-| T-K06 | StagedBinary | 副本被运行；换源得新副本并淘汰旧份 | I21 / I22 / I23 | `stage.test`「the kernel is copied out of the workspace and run from the copy」/「a rebuilt kernel gets its own copy and the old ones are pruned」 |
-| T-K07 | StagedBinary | 裸名、缺失文件、不可写缓存都不致命 | I21 | `stage.test`「a missing or bare name is left alone」/「an unwritable cache keeps the original path and says so」 |
+| T-K06 | StagedBinary | 副本被运行；换源得新副本并淘汰旧份 | StagedBinary·I21 / ·I22 / ·I23 | `stage.test`「the kernel is copied out of the workspace and run from the copy」/「a rebuilt kernel gets its own copy and the old ones are pruned」 |
+| T-K07 | StagedBinary | 裸名、缺失文件、不可写缓存都不致命 | StagedBinary·I21 | `stage.test`「a missing or bare name is left alone」/「an unwritable cache keeps the original path and says so」 |
 
 ### 工具结果减重
 
@@ -105,8 +106,8 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-S07 | Slim 观测层 | 单一超长行无内部分行时按字符留头 260 / 尾 100 并标省略字符数 | — | `adgc` 的 `slim::tests::one_huge_line_is_char_truncated` |
 | T-S08 | Slim 形状 | diff 保留每个 `diff --git` 与 `@@` 头；表格被识别并步进采样带原始行号 | — | `adgc` 的 `slim::tests::diff_keeps_every_hunk_header`、`shape::tests::detects_table` |
 | T-S09 | ToolSpill | 大输出被削后原文进 `tool_spill`，`unfold` 按块号字节级取回 | I18 / I20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」 |
-| T-S10 | ToolSpill | 免暂存清单内的工具（默认 read/glob）**整行裁剪**只裁剪不落盘；`recall` 与 `stats` 看不见 spill | I19 | `plugin.test`「a read result is trimmed but never spilled」；独立 e2e 的 search / stats 断言 |
-| T-S11 | ToolSpill | 行内字符截断不可由更窄重读恢复，故**一律落盘**（即便工具在免暂存清单）；落盘不可得时原样输出整行，绝不呈现不可取回的有损文本 | I21 | `plugin.test`「a read result with one huge line is archived, so the cut line reads back whole」/「a character cut with nowhere to archive it is handed back whole」；`adgc` 的 `slim::tests::a_char_cut_is_marked_for_archiving` |
+| T-S10 | ToolSpill | 免暂存清单内的工具（默认 read/glob）**整行裁剪**只裁剪不落盘；`recall` 与 `stats` 看不见 spill | I19 | `plugin.test`「a read result is trimmed but never spilled」；`kernel.test`「a spilled tool result stays out of stats and search」 |
+| T-S11 | ToolSpill | 行内字符截断不可由更窄重读恢复，故**一律落盘**（即便工具在免暂存清单）；落盘不可得时原样输出整行，绝不呈现不可取回的有损文本 | ToolSpill·I21 | `plugin.test`「a read result with one huge line is archived, so the cut line reads back whole」/「a character cut with nowhere to archive it is handed back whole」；`adgc` 的 `slim::tests::a_char_cut_is_marked_for_archiving` |
 | T-S12 | Slim 观测层 | 行内字符标记不增删行，切口行范围只引用真实行号 | — | `adgc` 的 `slim::tests::char_cut_keeps_line_numbers_true` |
 
 ### 触发时机（冷路 / 强制折叠 / 提醒）
@@ -174,7 +175,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 | 迁移 | 触发 | 应发生 | 守卫用例 |
 | --- | --- | --- | --- |
-| 起点 → Planning | 规划器算出合法区间 / 算出拒绝理由 | 只算，不改会话 | T-P01–T-P12 |
+| 起点 → Planning | 规划器算出合法区间 / 算出拒绝理由 | 只算，不改会话 | T-P01–T-P13 |
 | Planning → Refused | 太短、只有 goal 与笔记、工具对不配平、区间在保护窗口内 | 返回 `deferred` 与原因，零写入 | T-P08、T-N05、T-P04 |
 | Planning → Summarising | 有合法区间 | 发一次模型请求，会话仍未动 | T-U01–T-U08 |
 | Summarising → Aborted | 请求报错、超时、模型回空、归档失败 | 抛错，零事件、零块 | T-R04、T-U06 |
@@ -230,7 +231,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 
 说明：为在短会话里可观测 M-10 / M-12 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `noteFoldRatio` / `minFoldTokens` 并置 `summaryEffort: low`；被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立。
 
-版本沿用：v0.4.0 只改工具输出减重与暂存（`slim.rs`、`shape.rs`、store 的 `tool_spill`、server 的 `spill.put`），折叠决策与写日志路径（`fold.mjs`、`kernel.mjs`、`plan.rs`、`prompt.rs`）零改动，归档写入仅等价重构（`Store::put` 委托 `insert_block`，blocks 表与 payload 目录语义不变）。故上表 v0.3.1 的 M-1 / M-10 / M-12 真机结论对本版继续适用，不因本次发版重跑；若要给某个版本单独留真机戳，按上表判据补跑即可。
+版本沿用：v0.4.0 只改工具输出减重与暂存（`slim.rs`、`shape.rs`、store 的 `tool_spill`、server 的 `spill.put`），当时折叠决策未动，故 v0.3.1 的 M-1 / M-10 / M-12 结论对 v0.4.0 继续适用。**v0.4.1 起折叠决策有变**：规划器改由 `Tail` / `open_turn` 判定保护区间（`plan.rs`、`fold.mjs`、`index.js` 的 open_turn 接线），"折哪一段"与 M-1 / M-12 直接相关，发 v0.4.1 前应按上表判据重跑 M-1 与 M-12；作者已在另一真机会话中验证功能通过，但未留正式判据，发版时应补跑并记录。
 
 ## 变更时要求
 

@@ -96,6 +96,10 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
     // Structured single-document JSON is left whole here: its own structural
     // cut shrinks it without corrupting the document.
     let mut char_cut = false;
+    // A JSON document is compacted to a single line by the lossless pass, so its
+    // structural cut has no line range to re-read. Mark it as a char-level cut so
+    // the plugin archives the original even for a tool otherwise cheap to re-read.
+    let single_line_json = matches!(shape, Shape::Json) && !head.iter().any(|&b| b == b'\n');
     let head = match shape {
         Shape::Json => head,
         _ => match long_line_cut(&head) {
@@ -136,6 +140,9 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
         }
         return untouched(Mode::None);
     }
+    // Only claim a char-level cut when the output really carries the char marker:
+    // a cut line later swallowed whole by a line gap no longer needs archiving.
+    let char_cut = (char_cut && has_marker(&out, b"chars elided")) || single_line_json;
     Outcome { mode: Mode::Lossy, bytes: out, original_tokens, result_tokens, char_cut }
 }
 
@@ -512,6 +519,10 @@ fn jsonl_cut(input: &[u8], budget: usize) -> Vec<u8> {
 /// Truncate each over-long line by characters, keeping a head and a tail and
 /// marking the gap. Works on any input: a lone packed line, a packed line that
 /// carries trailing status/blank lines, or several long lines in a batch.
+fn has_marker(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
 fn long_line_cut(input: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(input).ok()?;
     let mut changed = false;
@@ -846,6 +857,24 @@ mod tests {
     }
 
     #[test]
+    fn a_huge_line_swallowed_by_a_gap_is_not_a_char_cut() {
+        // The huge line sits far outside the protected head/tail, so the line gap
+        // drops it whole: no "chars elided" reaches the model, and nothing needs
+        // archiving - a narrower re-read can fetch that line.
+        let mut lines: Vec<String> = (1..=600).map(|i| format!("line {i} ok")).collect();
+        lines[299] = format!("HUGE {}", "Z".repeat(900));
+        let src = lines.join("\n") + "\n";
+        let out = slim(
+            src.as_bytes(),
+            Flags::default(),
+            &Options { threshold_tokens: 200, head_lines: 2, tail_lines: 1, ..opts() },
+        );
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(!out.char_cut, "a line the gap swallowed needs no archive");
+        assert!(!String::from_utf8_lossy(&out.bytes).contains("chars elided"));
+    }
+
+    #[test]
     fn char_cut_keeps_line_numbers_true() {
         // 40 lines, the fifth a 900-char record. The cut marker must not add
         // newlines: the gap must name only lines that exist in the input.
@@ -855,7 +884,7 @@ mod tests {
         let out = slim(
             src.as_bytes(),
             Flags::default(),
-            &Options { threshold_tokens: 200, head_lines: 4, tail_lines: 1, ..opts() },
+            &Options { threshold_tokens: 200, head_lines: 6, tail_lines: 1, ..opts() },
         );
         assert_eq!(out.mode, Mode::Lossy);
         assert!(out.char_cut);
@@ -898,6 +927,7 @@ mod tests {
         let src = serde_json::to_vec(&serde_json::json!({"items": items})).unwrap();
         let out = slim(&src, Flags::default(), &opts());
         assert_eq!(out.mode, Mode::Lossy);
+        assert!(out.char_cut, "a single-line JSON structural cut must be archived");
         let parsed: serde_json::Value = serde_json::from_slice(&out.bytes).unwrap();
         assert!(parsed.get("items").is_some());
     }

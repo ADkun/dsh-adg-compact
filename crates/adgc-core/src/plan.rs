@@ -9,8 +9,10 @@
 //!
 //! * A **soft window** of the newest messages. It is a courtesy to the work in
 //!   progress, so a forced fold may drop it (`Limits::relax`).
-//! * **Hard rules** that never move: the system head, developer messages, the
-//!   newest user message (the goal), every note already written, and tool pairs.
+//! * **Hard rules** that never move: the system head, developer messages, every
+//!   note already written, and tool pairs. The goal - the user message the
+//!   current turn is working on - is kept only while that turn is still open
+//!   (`Tail::Open`); once the turn settles it is history like any other message.
 
 use serde::Deserialize;
 
@@ -216,18 +218,62 @@ fn best_in(nodes: &[Node], start: usize, cap: usize, limits: &Limits) -> Plan {
     best
 }
 
-/// The newest message that is a real instruction rather than an injection.
-///
-/// The harness appends its own user-role messages - a time stamp, a runtime
-/// context line, a reminder, the skill catalog. In a long session one of those is
-/// usually the newest, and treating it as "the goal" folded the actual task book
-/// away. A source this plugin does not recognise counts as real: protecting one
-/// message too many costs tokens, folding the task away costs the session.
+/// A message the user actually sent. DSH stamps it `source.kind == "user"` (a
+/// slash command carries the same kind); a log with no source at all counts too.
+/// This is the one authoritative "the user asked for this" mark - every other
+/// user-role message in a turn is either a delivered task or harness context.
+fn is_real_user(node: &Node) -> bool {
+    !node.checkpoint && node.role == "user" && matches!(node.source.as_str(), "" | "user")
+}
+
+/// A task delivered through a channel or relayed from a parent agent - a chat or
+/// schedule firing, a skill invocation, the answer to a goal question, an
+/// `agent-message`. The kinds were measured from real logs; a channel plugin may
+/// contribute its own, but the core task kinds are all here. It is the goal only
+/// when the turn has no real user message, so a later one can never fold the
+/// request the user actually typed away.
+fn is_delivered_task(node: &Node) -> bool {
+    !node.checkpoint
+        && node.role == "user"
+        && matches!(
+            node.source.as_str(),
+            "bot" | "goal" | "user-question-reply" | "schedule" | "skill-invocation" | "agent-message"
+        )
+}
+
+/// Every user-role message worth protecting as a task, including the harness
+/// blocks a subagent session may carry its task in. `agent-instructions` and
+/// `user-approval` sit below real and delivered tasks so a turn whose only
+/// user-role messages are those still fails towards protecting something.
 fn is_task_message(node: &Node) -> bool {
-    if node.checkpoint || node.role != "user" {
-        return false;
+    is_real_user(node)
+        || is_delivered_task(node)
+        || (!node.checkpoint && node.role == "user" && matches!(node.source.as_str(), "user-approval" | "agent-instructions"))
+}
+
+/// Where the "goal" sits for a given tail state, if it is still protected.
+/// `Settled` has no goal: the whole turn, conclusion included, is history.
+///
+/// The tiers matter: a real user message always wins, so a supplementary block
+/// that arrives later in the same turn (pasted context, harness instructions)
+/// can never fold the request away. Delivered tasks and then harness blocks are
+/// fallbacks for turns that carry no message the user typed.
+fn goal_index(nodes: &[Node], tail: Tail) -> Option<usize> {
+    match tail {
+        Tail::Settled => None,
+        Tail::Open(open) => nodes
+            .iter()
+            .rposition(|node| node.turn == open && is_real_user(node))
+            .or_else(|| nodes.iter().rposition(|node| node.turn == open && is_delivered_task(node)))
+            .or_else(|| nodes.iter().rposition(|node| node.turn == open && is_task_message(node)))
+            .or_else(|| nodes.iter().rposition(|node| node.turn == open && node.role == "user" && !node.checkpoint)),
+        Tail::Unknown => nodes
+            .iter()
+            .rposition(is_real_user)
+            .or_else(|| nodes.iter().rposition(is_delivered_task))
+            .or_else(|| nodes.iter().rposition(is_task_message))
+            .or_else(|| nodes.iter().rposition(|node| node.role == "user" && !node.checkpoint)),
     }
-    matches!(node.source.as_str(), "" | "user" | "agent-message" | "user-approval" | "agent-instructions")
 }
 
 pub fn compute(nodes: &[Node], limits: &Limits) -> Plan {
@@ -262,10 +308,7 @@ fn merge_plan(nodes: &[Node], limits: &Limits) -> Option<Plan> {
         .collect();
     let first = *checkpoints.first()?;
     let last = *checkpoints.last()?;
-    let goal = nodes
-        .iter()
-        .rposition(is_task_message)
-        .or_else(|| nodes.iter().rposition(|node| node.role == "user" && !node.checkpoint));
+    let goal = goal_index(nodes, limits.tail);
     if let Some(goal) = goal {
         if first < goal && goal < last {
             return None;
@@ -311,19 +354,7 @@ fn compute_inner(nodes: &[Node], limits: &Limits) -> Plan {
     // settled history and may be folded. Protecting a finished turn's goal leaves its
     // resolution outside the span while the note (appended last) lands after it, which
     // reads as "done, yet the summary says not done".
-    let goal = match limits.tail {
-        Tail::Settled => None,
-        Tail::Open(open) => nodes
-            .iter()
-            .rposition(|node| node.turn == open && is_task_message(node))
-            // An open turn whose every user message is an injection still gets its
-            // latest user message kept verbatim - failing towards protection.
-            .or_else(|| nodes.iter().rposition(|node| node.turn == open && node.role == "user" && !node.checkpoint)),
-        Tail::Unknown => nodes
-            .iter()
-            .rposition(is_task_message)
-            .or_else(|| nodes.iter().rposition(|node| node.role == "user" && !node.checkpoint)),
-    };
+    let goal = goal_index(nodes, limits.tail);
 
     let candidate = if limits.relax { nodes.len() } else { soft_start(nodes, limits) };
 
@@ -760,5 +791,83 @@ mod tests {
         let plan = compute(&nodes, &wide);
         assert_eq!((plan.lower, plan.upper), (0, 3));
         assert_eq!(plan.reason, None);
+    }
+
+    #[test]
+    fn an_injected_block_in_the_same_turn_is_not_the_goal() {
+        let mut inject = user("instr", 1);
+        inject.source = "agent-instructions".into();
+        let nodes = vec![user("request", 1), assistant("a", 1), inject, assistant("b", 1)];
+        let plan = compute(&nodes, &Limits { tail: Tail::Open(1), ..limits(0, 100) });
+        assert_eq!((plan.lower, plan.upper), (1, 4), "the request stays out, the injection may fold");
+        assert_eq!(plan.reason, None);
+    }
+
+    #[test]
+    fn a_delivered_task_is_the_goal_when_no_user_message_exists() {
+        // A bot/schedule/skill turn carries its task in that source, not `user`;
+        // with no real user message in the turn, the delivered task is the goal.
+        for source in ["bot", "goal", "user-question-reply", "schedule", "skill-invocation"] {
+            let mut request = user("request", 1);
+            request.source = source.into();
+            let mut inject = user("instr", 1);
+            inject.source = "agent-instructions".into();
+            let nodes = vec![request, assistant("a", 1), inject, assistant("b", 1)];
+            let plan = compute(&nodes, &Limits { tail: Tail::Open(1), ..limits(0, 100) });
+            assert_eq!((plan.lower, plan.upper), (1, 4), "{source} must be the goal, not the injected block");
+        }
+    }
+
+    #[test]
+    fn a_later_supplementary_context_never_steals_the_goal() {
+        // Pasted context (insert-context) arriving after the user's question is
+        // supplementary, not the request: the question stays the goal. This is a
+        // forward guardrail - HEAD never folded it (insert-context was not a task
+        // kind there), but the intermediate whitelist that put insert-context in the
+        // goal tier did, so this test goes red against that regression.
+        let mut paste = user("paste", 1);
+        paste.source = "insert-context".into();
+        let nodes = vec![user("task", 1), assistant("a", 1), paste, assistant("b", 1)];
+        let plan = compute(&nodes, &Limits { tail: Tail::Open(1), ..limits(0, 100) });
+        assert_eq!((plan.lower, plan.upper), (1, 4), "the typed request stays out of the span");
+    }
+
+    #[test]
+    fn a_later_supplementary_context_never_steals_a_delivered_task() {
+        // Same in a channel turn with no `user` message: the later paste is still
+        // supplementary and must not outrank the delivered task.
+        let mut task = user("task", 1);
+        task.source = "bot".into();
+        let mut paste = user("paste", 1);
+        paste.source = "insert-context".into();
+        let nodes = vec![task, assistant("a", 1), paste, assistant("b", 1)];
+        let plan = compute(&nodes, &Limits { tail: Tail::Open(1), ..limits(0, 100) });
+        assert_eq!((plan.lower, plan.upper), (1, 4), "the bot task stays out of the span");
+    }
+
+    #[test]
+    fn an_agent_message_does_not_steal_the_goal_from_a_user_request() {
+        let mut from_parent = user("parent", 1);
+        from_parent.source = "agent-message".into();
+        let nodes = vec![user("task", 1), assistant("a", 1), from_parent, assistant("b", 1)];
+        let plan = compute(&nodes, &Limits { tail: Tail::Open(1), ..limits(0, 100) });
+        assert_eq!((plan.lower, plan.upper), (1, 4), "the user's request stays out of the span");
+    }
+
+    #[test]
+    fn a_settled_layout_merges_notes_across_an_answered_goal() {
+        let nodes = vec![
+            checkpoint("c1", 1),
+            user("u", 2),
+            assistant("a2", 2),
+            checkpoint("c2", 3),
+            assistant("a3", 3),
+            assistant("a4", 3),
+        ];
+        let mut wide = limits(0, 100);
+        wide.merge_notes = true;
+        wide.tail = Tail::Settled;
+        let plan = compute(&nodes, &wide);
+        assert_eq!((plan.lower, plan.upper), (0, 6));
     }
 }

@@ -65,6 +65,8 @@ last_reviewed: 2026-12-09
 
 ## 核心数据模型
 
+> 不变量编号 `I` 按对象各自计数，跨文档引用一律带对象名（如 `ToolSpill·I21`、`FoldPlan·I22`）；单写 `I21` 有歧义。
+
 ### Block（不可变值对象）
 
 归档里的一截原文，写进去就不再变。
@@ -106,7 +108,7 @@ last_reviewed: 2026-12-09
   - I8 起点只能落在 `user` 或 `assistant` 上：从工具结果开始会让它的调用留在区间外。
   - I9 区间不跨 `system` / `developer` 消息：撞上就在它之前收口，再从它之后另起一段。
   - I10 工具调用与结果必须配平：绝不把一对劈开；并行批次要按全部 call id 判。
-  - I11 硬保护不随 `relax` 放开——system 头、`developer` 消息、**当前未结束回合**的真人 `user` 消息、工具配对；已有笔记默认也受保护（merge_notes 为假时绝不重折），仅当笔记区达到合并阈值（merge_notes 为真）才把起点前移到第一张笔记之前、一次折尽全部笔记；软保护只有"最新 N 条消息"，强制折叠时放开。回合一旦结束，它的 `user` 目标就成可折的历史：规划器靠 `Tail` 判当前是否有开启回合——`Open(n)` 只保护第 n 回合的目标，`Settled` 表示全部可折，`Unknown`（调用方读不到回合事件）退回旧行为、保护最新 `user` 消息。
+  - I11 硬保护不随 `relax` 放开——system 头、`developer` 消息、**当前未结束回合**的真人 `user` 消息、工具配对；这里的「真人 `user` 消息」按 `source.kind` 判：`user`（slash 命令同此，或日志无 source）才算真人（同一回合优先取最后一条真人消息；只有该回合没有真人消息时，才退到投递型任务来源 `bot` / `skill-invocation` / `schedule` / `goal` / `user-question-reply` / `agent-message`；再次 `agent-instructions` / `user-approval`）。补充上下文（`insert-context`、`time-context` / `runtime-context` / `tmux-context`、`skill-catalog`、`system-prompt` 等）永不作为目标、绝不越过真人消息，只在该回合没有任何更高档消息时按最后一条 `user` 兜底保护；已有笔记默认也受保护（merge_notes 为假时绝不重折），仅当笔记区达到合并阈值（merge_notes 为真）才把起点前移到第一张笔记之前、一次折尽全部笔记；软保护只有"最新 N 条消息"，强制折叠时放开。回合一旦结束，它的 `user` 目标就成可折的历史：规划器靠 `Tail` 判当前是否有开启回合——`Open(n)` 只保护第 n 回合的目标，`Settled` 表示全部可折，`Unknown`（调用方读不到回合事件）退回同样的分档、作用在整条表面上：优先最后一条真人消息，其次投递型任务来源（`bot` / `skill-invocation` / `schedule` / `goal` / `user-question-reply` / `agent-message`），再次 `agent-instructions` / `user-approval`，再无则最后一条 `user`。
   - I12 低于 `minFoldTokens` 不折：一次模型调用换不回这个体积就不值得。
   - I22 折叠只吞已结束的历史。若把已答完回合的目标也硬保护，被折区间就会停在一条"提案"上；而笔记以 `surfaceOp: replace` 追加为最新消息、排在那一回合之后，读者看到的是"已完成，后面却附一条说未做"的过期摘要。故保护范围只到未结束回合的目标，已结束回合连同其结论一起进区间。
 

@@ -1806,7 +1806,7 @@ function createSlimmer({ cfg, kernel, log }) {
           rebuilt.push(texts[index])
           continue
         }
-        text += blockId ? spillHint(blockId) : rereadHint()
+        text += blockId ? (charCut ? charHint(blockId) : spillHint(blockId)) : rereadHint()
       }
       rebuilt.push(text)
     }
@@ -1822,6 +1822,10 @@ function skipTools(cfg) {
 
 function spillHint(blockId) {
   return '\n[original archived as block ' + blockId + '; use unfold ' + blockId + ' with from_line/to_line to read a range, or re-run narrower]'
+}
+
+function charHint(blockId) {
+  return '\n[original archived as block ' + blockId + '; use unfold ' + blockId + ' to read the whole line]'
 }
 
 function rereadHint() {
