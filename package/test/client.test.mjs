@@ -160,3 +160,45 @@ test('the update namespace is mounted with the four zero-argument calls the serv
     assert.equal(descriptor.result.mode, 'src-json')
   }
 })
+
+
+/** Render a stubbed element tree the way React would, to surface render crashes. */
+function renderToText(node, out = []) {
+  if (node == null || node === false || node === true) return out
+  if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return out }
+  if (Array.isArray(node)) { for (const child of node) renderToText(child, out); return out }
+  if (typeof node === 'object' && node.type) {
+    if (typeof node.type === 'function') renderToText(node.type(node.props || {}), out)
+    else renderToText(node.children, out)
+  }
+  return out
+}
+
+test('renders the settings section even when the guarded remote proxy throws on adgcUpdate', async () => {
+  // Regression: UpdateCard used to read ctx.remote.adgcUpdate, which the host's
+  // Cordis proxy rejects with "cannot get property ... without inject"; that
+  // threw during render and blanked the whole settings.section slot.
+  const client = loadClient()
+  const { ctx, registered } = fakeContext()
+  const fakeUpdate = { status: () => Promise.resolve({ ok: true, value: { version: '0.2.0', target: 'x' } }) }
+  ctx.remote = {
+    $mount: async () => () => {},
+    session: { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) },
+    get adgcUpdate() { throw new Error('cannot get property "remote.adgcUpdate" without inject') },
+  }
+  ctx.inject = (deps, callback) => {
+    const scope = { remote: { adgcUpdate: fakeUpdate } }
+    const dispose = callback(scope)
+    return { dispose: () => { if (typeof dispose === 'function') dispose() } }
+  }
+  client.apply(ctx)
+  await Promise.resolve(); await Promise.resolve()
+
+  const section = registered.find((entry) => entry.meta.name === 'settings.section')
+  const props = Object.assign({ t: (key) => key }, section.meta.inject())
+  let text
+  assert.doesNotThrow(() => { text = renderToText(section.component(props)).join('') })
+  assert.match(text, /title/, 'the section still renders its heading')
+  // The guarded read is gone: the only remaining adgcUpdate access is the safe one inside ctx.inject.
+  assert.doesNotMatch(source, /ctx\.remote\.adgcUpdate/)
+})

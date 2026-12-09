@@ -489,7 +489,7 @@ window.__ModuleLoader__.load({
         group.fields.map((field) => h(Field, { key: field.key, t, field, snap, catalog, value: current(field), disabled, onEdit: edit }))));
 
       return h("div", { style: s.root },
-        props.ctx ? h(UpdateCard, { t, ctx: props.ctx }) : null,
+        props.ctx ? h(UpdateCard, { t, updateRemote: props.updateRemote }) : null,
         h("div", { style: s.field },
           h(Field, { t, field: FIELDS[0], snap, catalog, value: current(FIELDS[0]), disabled, onEdit: edit })),
         groups,
@@ -508,10 +508,12 @@ window.__ModuleLoader__.load({
      */
     function UpdateCard(props) {
       const t = props.t || ((key) => key);
-      const ctx = props.ctx;
-      // The namespace is mounted by this plugin's own apply, so it cannot be a
-      // declared injection (that would wait on itself). Watch for it instead.
-      const [remote, setRemote] = React.useState(() => (ctx && ctx.remote ? ctx.remote.adgcUpdate : undefined));
+      // The namespace is mounted by this plugin's own apply; it cannot be a
+      // declared injection (that would wait on itself). apply publishes the
+      // mounted handle through updateRemote, so the card never touches the
+      // guarded remote proxy directly (that read throws and blanks the page).
+      const updateNs = props.updateRemote;
+      const [remote, setRemote] = React.useState(() => (updateNs && typeof updateNs.get === "function" ? updateNs.get() : undefined));
       const [stat, setStat] = React.useState(null);
       const [checked, setChecked] = React.useState(null);
       const [busy, setBusy] = React.useState("");
@@ -524,16 +526,10 @@ window.__ModuleLoader__.load({
         }).catch(() => {});
       };
       React.useEffect(() => {
-        if (remote || !ctx || !ctx.remote) return undefined;
-        let tries = 0;
-        const timer = setInterval(() => {
-          tries += 1;
-          const candidate = ctx.remote.adgcUpdate;
-          if (candidate) { setRemote(candidate); clearInterval(timer); return; }
-          if (tries >= 50) clearInterval(timer);
-        }, 200);
-        return () => clearInterval(timer);
-      }, [remote]);
+        if (!updateNs || typeof updateNs.subscribe !== "function") return undefined;
+        setRemote(updateNs.get());
+        return updateNs.subscribe(() => setRemote(updateNs.get()));
+      }, [updateNs]);
       React.useEffect(() => { if (remote) refreshStatus(); }, [remote]);
 
       if (!remote) return null;
@@ -632,7 +628,7 @@ window.__ModuleLoader__.load({
         h("div", { style: s.head },
           h("div", { style: s.title }, t("title")),
           h("div", { style: s.desc }, t("desc"))),
-        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx }) : h("div", { style: s.note }, t("unavailable")));
+        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx, updateRemote: props.updateRemote }) : h("div", { style: s.note }, t("unavailable")));
     }
 
     function CompactIcon(props) {
@@ -645,39 +641,51 @@ window.__ModuleLoader__.load({
     function apply(ctx) {
       const t = ctx.locale.bind(NS);
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), "dsh-adg-compact: dictionaries");
-      // Mount the update namespace; a Host without the client gateway simply has
-      // no update card, and the rest of the settings page is unaffected.
+      // The update namespace is a self-mount: reading it off the guarded remote
+      // proxy before it is mounted throws ("without inject") and would blank the
+      // whole settings section. So mount it, then re-enter through ctx.inject to
+      // resolve the namespace, and publish the handle the settings card follows.
+      // A Host without the client gateway keeps the handle empty; the page is
+      // unaffected.
+      let updateRemote;
+      const updateListeners = new Set();
+      const publishUpdateRemote = (next) => {
+        updateRemote = next;
+        for (const listener of updateListeners) listener();
+      };
+      const updateHandle = {
+        get: () => updateRemote,
+        subscribe: (listener) => { updateListeners.add(listener); return () => updateListeners.delete(listener); },
+      };
       ctx.effect(() => {
         let disposed = false;
-        let dispose;
-        try {
-          if (ctx.remote && typeof ctx.remote.$mount === "function") {
-            ctx.remote.$mount(UPDATE_CONTRIBUTION).then((result) => {
-              if (typeof result !== "function") return;
-              if (disposed) result();
-              else dispose = result;
-            }).catch((error) => console.error("dsh-adg-compact: update remote mount failed", error));
-          }
-        } catch (error) {
-          console.error("dsh-adg-compact: update remote mount failed", error);
-        }
-        return () => {
-          disposed = true;
-          if (typeof dispose === "function") dispose();
+        let teardown;
+        const mount = async () => {
+          if (!ctx.remote || typeof ctx.remote.$mount !== "function") return;
+          const unmount = await ctx.remote.$mount(UPDATE_CONTRIBUTION);
+          if (disposed) { unmount(); return; }
+          if (typeof ctx.inject !== "function") return;
+          const follow = ctx.inject(["remote.adgcUpdate"], (scope) => {
+            publishUpdateRemote(scope.remote.adgcUpdate);
+            return () => publishUpdateRemote(undefined);
+          });
+          teardown = () => { try { follow.dispose(); } catch (error) { void error; } unmount(); };
         };
+        mount().catch((error) => console.error("dsh-adg-compact: update remote mount failed", error));
+        return () => { disposed = true; if (typeof teardown === "function") teardown(); };
       }, "dsh-adg-compact: mount update remote");
       const cfg = ctx.configForms.get(NS);
       // The plugin row in 内置插件: its title opens this form as a page.
       ctx.effect(
-        () => ctx.slots.inject("plugins.row.config", () => ctx.slots.register({ name: "plugins.row.config", key: NS + "#" + NS, locale: NS, inject: () => ({ cfg, ctx }) }, ConfigCard)),
+        () => ctx.slots.inject("plugins.row.config", () => ctx.slots.register({ name: "plugins.row.config", key: NS + "#" + NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, ConfigCard)),
         "dsh-adg-compact: row config");
       ctx.effect(
-        () => ctx.configForms.whileServed([NS], () => ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({ name: "plugins.bundle.config", key: NS, locale: NS, inject: () => ({ cfg, ctx }) }, ConfigCard))),
+        () => ctx.configForms.whileServed([NS], () => ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({ name: "plugins.bundle.config", key: NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, ConfigCard))),
         "dsh-adg-compact: bundle config");
       // And its own entry in the settings sidebar, so it can be found without
       // knowing which bundle it arrived in.
       ctx.effect(
-        () => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx }) }, (props) => h(SettingsPage, Object.assign({ t }, props)))),
+        () => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, (props) => h(SettingsPage, Object.assign({ t }, props)))),
         "dsh-adg-compact: settings section");
       ctx.effect(
         () => ctx.slots.inject("settings.section.icon", () => ctx.slots.register({ name: "settings.section.icon", id: NS }, CompactIcon)),

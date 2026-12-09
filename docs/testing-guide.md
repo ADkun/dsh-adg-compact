@@ -154,6 +154,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-D07 | 服务 | 宿主服务发布四个零参方法，typertRemote 与服务描述符齐全 | I26 | `update.test`「the Host service publishes the four methods the card mounts」；`client.test` 的 UPDATE_CONTRIBUTION 契约用例 |
 | T-D08 | 服务 | 宿主没有 `ctx.provide` 时安静退场，不阻断插件 | I26 / R17 | `update.test`「the update service stays quiet where the host publishes none」 |
 | T-D09 | 检查/下载 | 给定 release 能比较版本；核心 zip 校验后解到 binDir；asset digest 可替代 SHA256SUMS | I24 / I27 | `update.test`「checkUpdate compares a supplied release to this package version」/「a kernel download is unzipped into binDir after its checksum agrees」/「an asset digest from GitHub is enough without a separate checksum file」 |
+| T-D10 | 界面 | 受保护 remote 代理（读 `remote.adgcUpdate` 即抛 "without inject"）下设置页仍渲染，不整段空白 | I28 | `client.test`「renders the settings section even when the guarded remote proxy throws on adgcUpdate」 |
 
 ## FoldRun 迁移矩阵
 

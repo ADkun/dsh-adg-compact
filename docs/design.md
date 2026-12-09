@@ -151,6 +151,7 @@ stateDiagram-v2
   - I25 自更新只替换安装副本里发布过的文件：`bundle.source` 是 `link:` 或 `packageDir` 旁有 `.git` 时拒绝，开发树永不被覆盖。
   - I26 服务是可选挂载：宿主没有 `ctx.provide` 时不注册，插件其余功能照常。
   - I27 下载的核心只写进 `binDir`（`~/.dsh/state/dsh-adg-compact/bin`），在候选顺序里排在 `package/bin` 之后、`PATH` 之前。
+  - I28 设置页更新卡不得直读 `ctx.remote.adgcUpdate`：自挂载命名空间在挂载完成前被 Cordis 代理拒绝（报 "without inject"），直读会让整个 `settings.section` 崩溃成空白；必须先 `$mount`、再经 `ctx.inject(['remote.adgcUpdate'])` 取命名空间交给卡片。
 
 ## 对外接口
 
