@@ -209,6 +209,18 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | M-11 | 真机：从父会话「创建分支会话」，子会话首步增长从自身 token 起算（不继承父，符合平台约束）；父子之后各算各的 | 发版人 |
 | M-12 | 真机：一个会话反复折到积累出多张笔记，笔记区 token 达到 `noteFoldRatio`（或回退的 `growthRatio`）后，下一次折叠把旧笔记并成一条；新笔记头列出被吞各块号，`unfold` 任一子块号仍取回原始字节；平台能重开该会话 | 发版人 |
 
+## 真机验证留档
+
+M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magpie 模型）逐项验证通过；过程脚本与原始日志不入库。复核判据如下：
+
+| 项 | 结果（v0.3.1 · Windows） | 复核做法与判据 |
+| --- | --- | --- |
+| M-1 | 通过 | 真会话读大文件后调 `fold`，折后日志四事件齐全，平台校验器 `assertReleasedV4Relationships` 接受；会话能在后续 resume 中重开续跑 |
+| M-10 | 通过 | 会话跑一段后归档 `session_state` 存基线与提醒计数；新进程 resume 同一会话再跑，基线 `tokens` 不变（不被重锚定），`notices`、`noticeTokens` 连续累加——从原基线续算而非归零 |
+| M-12 | 通过 | 连续多次 `fold` 累积成多张笔记；笔记区 token 达 `noteFoldRatio`（缺省回退 `growthRatio`）后，下一次折叠把旧笔记并成一条，新笔记头列出被吞块号，`unfold` 任一子块取回原文；平台能重开该会话 |
+
+说明：为在短会话里可观测 M-10 / M-12 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `noteFoldRatio` / `minFoldTokens` 并置 `summaryEffort: low`；被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立。
+
 ## 变更时要求
 
 | 改什么 | 必须补什么 |
