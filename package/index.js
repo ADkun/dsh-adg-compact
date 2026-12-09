@@ -48,6 +48,7 @@ const DEFAULTS = {
   coldCompactAfterMinutes: 15,
   minFoldTokens: 8000,
   slimThresholdTokens: 2000,
+  slimSpillSkipTools: 'read, glob',
   contextLines: 5,
   summaryModel: '',
   summaryEffort: '',
@@ -128,6 +129,7 @@ function loadSchema() {
         coldCompactAfterMinutes: z.number().min(0).default(DEFAULTS.coldCompactAfterMinutes).volatile(),
         minFoldTokens: z.number().min(100).default(DEFAULTS.minFoldTokens).volatile(),
         slimThresholdTokens: z.number().min(200).default(DEFAULTS.slimThresholdTokens).volatile(),
+        slimSpillSkipTools: z.string().default(DEFAULTS.slimSpillSkipTools).volatile(),
         contextLines: z.number().min(0).default(DEFAULTS.contextLines).volatile(),
         summaryModel: z.string().default(DEFAULTS.summaryModel).volatile(),
         summaryEffort: z.string().default(DEFAULTS.summaryEffort).volatile(),
@@ -202,6 +204,7 @@ function resolveConfig(raw) {
     coldCompactAfterMinutes: live(() => count(pick('coldCompactAfterMinutes'), DEFAULTS.coldCompactAfterMinutes, 0)),
     minFoldTokens: live(() => count(pick('minFoldTokens'), DEFAULTS.minFoldTokens, 100)),
     slimThresholdTokens: live(() => count(pick('slimThresholdTokens'), DEFAULTS.slimThresholdTokens, 200)),
+    slimSpillSkipTools: live(() => (typeof pick('slimSpillSkipTools') === 'string' ? pick('slimSpillSkipTools') : DEFAULTS.slimSpillSkipTools)),
     contextLines: live(() => count(pick('contextLines'), DEFAULTS.contextLines, 0)),
     summaryModel: live(() => text(pick('summaryModel'), '')),
     summaryEffort: live(() => text(pick('summaryEffort'), '').toLowerCase()),
@@ -1748,6 +1751,15 @@ function createSlimmer({ cfg, kernel, log }) {
     if (outcomes.length !== texts.length) return decision
     if (!(Number(body.after) < Number(body.before))) return decision
 
+    const skip = skipTools(cfg)
+    let session
+    try {
+      session = skip.has(String(exec.name || '').toLowerCase()) ? undefined : sessionOf(exec)
+    } catch (error) {
+      session = undefined
+      log('spill unavailable for ' + exec.name + ' (no session): ' + message(error))
+    }
+
     // Only the changed items ride the payload, in order, so the offset walks it.
     let offset = 0
     const rebuilt = []
@@ -1758,11 +1770,40 @@ function createSlimmer({ cfg, kernel, log }) {
         continue
       }
       const length = Number(outcome.len) || 0
-      rebuilt.push(out.payload.subarray(offset, offset + length).toString('utf8'))
+      let text = out.payload.subarray(offset, offset + length).toString('utf8')
       offset += length
+      if (outcome.mode === 'lossy') {
+        // Something was dropped: spill the untouched original so the model can
+        // read it back, unless this tool is on the cheap-to-recompute skip list.
+        let blockId = null
+        if (session) {
+          try {
+            const put = await call(kernel, 'spill.put', { session: String(session.id) }, Buffer.from(texts[index], 'utf8'), exec.signal)
+            blockId = put && put.body && put.body.block_id ? String(put.body.block_id) : null
+          } catch (error) {
+            log('spill skipped for ' + exec.name + ': ' + message(error))
+          }
+        }
+        text += blockId ? spillHint(blockId) : rereadHint()
+      }
+      rebuilt.push(text)
     }
     return { kind: 'accept', content: rebuilt.map((text) => ({ type: 'text', text })) }
   }
+}
+
+/** Tools the config calls cheap to recompute: trimmed, never spilled. */
+function skipTools(cfg) {
+  const raw = String(cfg.slimSpillSkipTools == null ? '' : cfg.slimSpillSkipTools)
+  return new Set(raw.split(',').map((name) => name.trim().toLowerCase()).filter(Boolean))
+}
+
+function spillHint(blockId) {
+  return '\n[original archived as block ' + blockId + '; use unfold ' + blockId + ' with from_line/to_line to read a range, or re-run narrower]'
+}
+
+function rereadHint() {
+  return '\n[re-read a narrower range (offset/limit or line range) or re-run narrower]'
 }
 
 /** A tool result's own exit code, when the tool reports one. */

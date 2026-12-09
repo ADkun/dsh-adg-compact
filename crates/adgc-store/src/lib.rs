@@ -106,6 +106,7 @@ impl Store {
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let root = root.as_ref().to_path_buf();
         fs::create_dir_all(root.join("payload")).with_context(|| format!("create {}", root.display()))?;
+        fs::create_dir_all(root.join("payload-spill")).with_context(|| format!("create spill {}", root.display()))?;
         let conn = Connection::open(root.join("sessions.sqlite")).context("open archive database")?;
         conn.pragma_update(None, "journal_mode", "WAL").ok();
         conn.pragma_update(None, "synchronous", "NORMAL").ok();
@@ -121,7 +122,12 @@ impl Store {
              CREATE INDEX IF NOT EXISTS blocks_session ON blocks(session_hash, created_at);
              CREATE INDEX IF NOT EXISTS blocks_created ON blocks(created_at, block_id);
              CREATE TABLE IF NOT EXISTS session_state(
-                session_hash TEXT PRIMARY KEY, growth_json TEXT NOT NULL, updated_at INTEGER NOT NULL);",
+                session_hash TEXT PRIMARY KEY, growth_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS tool_spill(
+                block_id TEXT PRIMARY KEY, session_hash TEXT NOT NULL, kind TEXT NOT NULL,
+                created_at INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL,
+                sha256 TEXT NOT NULL, first_line INTEGER NOT NULL, line_count INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS spill_created ON tool_spill(created_at, block_id);",
         )
         .context("create archive schema")?;
         conn.execute(
@@ -152,6 +158,23 @@ impl Store {
     }
 
     pub fn put(&self, session: &str, kind: &str, bytes: &[u8]) -> Result<Put> {
+        self.insert_block("blocks", "payload", session, kind, bytes)
+    }
+
+    /// Store a tool-output original in the spill store: its own table and its own
+    /// payload root, so it can be expired later without ever touching \`blocks\`.
+    pub fn put_spill(&self, session: &str, bytes: &[u8]) -> Result<Put> {
+        self.insert_block("tool_spill", "payload-spill", session, "tool", bytes)
+    }
+
+    fn insert_block(
+        &self,
+        table: &str,
+        subroot: &str,
+        session: &str,
+        kind: &str,
+        bytes: &[u8],
+    ) -> Result<Put> {
         self.touch_session(session)?;
         let block_id = block_id_for(bytes);
         let sha256 = blake3::hash(bytes).to_hex().to_string();
@@ -159,7 +182,7 @@ impl Store {
         let line_count = adgc_core::text::line_count(&starts);
 
         let compressed = zstd::encode_all(bytes, ZSTD_LEVEL).context("compress block")?;
-        let dir = self.payload_dir(&block_id);
+        let dir = self.payload_dir_in(subroot, &block_id);
         fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
         let path = dir.join(format!("{block_id}.zst"));
         let tmp = dir.join(format!("{block_id}.tmp"));
@@ -170,10 +193,13 @@ impl Store {
         }
         fs::rename(&tmp, &path).with_context(|| format!("rename into {}", path.display()))?;
 
+        let sql = format!(
+            "INSERT OR REPLACE INTO {table}(block_id, session_hash, kind, created_at, raw_bytes, stored_bytes, sha256, first_line, line_count)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8)"
+        );
         self.conn
             .execute(
-                "INSERT OR REPLACE INTO blocks(block_id, session_hash, kind, created_at, raw_bytes, stored_bytes, sha256, first_line, line_count)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8)",
+                &sql,
                 params![
                     block_id,
                     session_key(session),
@@ -200,21 +226,33 @@ impl Store {
         })
     }
 
-    fn payload_dir(&self, block_id: &str) -> PathBuf {
+    fn payload_dir_in(&self, subroot: &str, block_id: &str) -> PathBuf {
         let prefix: String = block_id.chars().skip(1).take(2).collect();
-        self.root.join("payload").join(prefix)
+        self.root.join(subroot).join(prefix)
     }
 
-    fn payload_path(&self, block_id: &str) -> PathBuf {
-        self.payload_dir(block_id).join(format!("{block_id}.zst"))
+    fn payload_path_in(&self, subroot: &str, block_id: &str) -> PathBuf {
+        self.payload_dir_in(subroot, block_id).join(format!("{block_id}.zst"))
     }
 
     pub fn has(&self, block_id: &str) -> bool {
-        self.payload_path(block_id).is_file()
+        self.payload_path_in("payload", block_id).is_file()
+    }
+
+    pub fn has_spill(&self, block_id: &str) -> bool {
+        self.payload_path_in("payload-spill", block_id).is_file()
     }
 
     pub fn fetch(&self, block_id: &str, mode: Mode, from: usize, count: usize) -> Result<Fetched> {
-        let path = self.payload_path(block_id);
+        self.fetch_in("payload", block_id, mode, from, count)
+    }
+
+    pub fn fetch_spill(&self, block_id: &str, mode: Mode, from: usize, count: usize) -> Result<Fetched> {
+        self.fetch_in("payload-spill", block_id, mode, from, count)
+    }
+
+    fn fetch_in(&self, subroot: &str, block_id: &str, mode: Mode, from: usize, count: usize) -> Result<Fetched> {
+        let path = self.payload_path_in(subroot, block_id);
         if !path.is_file() {
             return Err(anyhow!("block_missing"));
         }
@@ -291,7 +329,7 @@ impl Store {
                     _ => continue,
                 }
             }
-            let path = self.payload_path(&block_id);
+            let path = self.payload_path_in("payload", &block_id);
             let Ok(raw) = fs::read(&path) else { continue };
             let Ok(bytes) = zstd::decode_all(raw.as_slice()) else { continue };
             scanned += 1;

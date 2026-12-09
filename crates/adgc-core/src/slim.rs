@@ -2,8 +2,9 @@
 //!
 //! Stage one is lossless: it removes bytes no reader needs (escape codes, cursor
 //! rewrites, trailing blanks, blank runs, literal repeats) and never adds a
-//! placeholder. Stage two is lossy and always leaves a marker plus an archived
-//! original.
+//! placeholder. Stage two is lossy: every elision carries a marker naming the
+//! original line range it dropped; archiving the original is the caller's job -
+//! this module only reports what it cut.
 //!
 //! Failure immunity is structural, not textual: a tool result that the host
 //! marked as an error, or that carries a non-zero exit code, is returned
@@ -81,13 +82,23 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
     }
 
     let (head, tail) = split_stderr(&lossless);
+    let shape = shape::detect(&head);
+    // Truncate any over-long line by characters before the line cutters run, so
+    // a packed record is never passed through whole just because other lines
+    // happen to accompany it (one huge line + a status line + a blank line).
+    // Structured single-document JSON is left whole here: its own structural
+    // cut shrinks it without corrupting the document.
+    let head = match shape {
+        Shape::Json => head,
+        _ => long_line_cut(&head).unwrap_or(head),
+    };
     let tail_tokens = tail.as_ref().map(|bytes| text::estimate_tokens(bytes)).unwrap_or(0);
     let budget = opts
         .threshold_tokens
         .saturating_sub(tail_tokens)
         .max(opts.threshold_tokens / 4);
 
-    let mut out = cut(&head, budget, shape::detect(&head), opts);
+    let mut out = cut(&head, budget, shape, opts);
     if let Some(tail) = tail.as_ref() {
         out.extend_from_slice(STDERR_MARKER);
         out.extend_from_slice(tail);
@@ -95,6 +106,20 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
 
     let result_tokens = text::estimate_tokens(&out);
     if result_tokens + 32 >= original_tokens {
+        // A single huge line (minified JSON, one packed record) has no inner
+        // line to drop, so the line cutters above cannot shrink it. Fall back to
+        // a character-level head/tail slice so it is never passed through whole.
+        if let Some(truncated) = long_line_cut(&head) {
+            let mut rebuilt = truncated;
+            if let Some(tail) = tail.as_ref() {
+                rebuilt.extend_from_slice(STDERR_MARKER);
+                rebuilt.extend_from_slice(tail);
+            }
+            let tokens = text::estimate_tokens(&rebuilt);
+            if tokens + 32 < original_tokens {
+                return Outcome { mode: Mode::Lossy, bytes: rebuilt, original_tokens, result_tokens: tokens };
+            }
+        }
         return untouched(Mode::None);
     }
     Outcome { mode: Mode::Lossy, bytes: out, original_tokens, result_tokens }
@@ -231,6 +256,8 @@ fn cut(head: &[u8], budget: usize, shape: Shape, opts: &Options) -> Vec<u8> {
         Shape::JsonLines => jsonl_cut(head, budget),
         Shape::Code => code_cut(head, budget, opts),
         Shape::Log => log_cut(head, budget),
+        Shape::Diff => diff_cut(head, budget, opts),
+        Shape::Table => table_cut(head, budget, opts),
         _ => generic_cut(head, budget, opts),
     }
 }
@@ -246,13 +273,25 @@ fn push_line(out: &mut Vec<u8>, line: &[u8]) {
     out.push(b'\n');
 }
 
-fn push_gap(out: &mut Vec<u8>, elided: usize) {
+/// The one elision marker every cutter emits: it names the original line range
+/// it dropped and a rough token cost, so a reader knows exactly what is gone and
+/// where to look again. English, because the model reads tool output in English.
+fn push_gap(out: &mut Vec<u8>, elided: usize, first: usize, tokens: usize) {
     if elided == 0 {
         return;
     }
     let mut note = String::new();
-    let _ = write!(note, "… {elided} lines elided …\n");
+    if elided == 1 {
+        let _ = write!(note, "… 1 line elided (line {first}, ~{tokens} tokens) …\n");
+    } else {
+        let last = first + elided - 1;
+        let _ = write!(note, "… {elided} lines elided (lines {first}–{last}, ~{tokens} tokens) …\n");
+    }
     out.extend_from_slice(note.as_bytes());
+}
+
+fn gap_tokens(lines: &[&[u8]], from: usize, to: usize) -> usize {
+    (from..to).filter_map(|i| lines.get(i)).map(|line| text::estimate_tokens(line)).sum()
 }
 
 fn seal(lines: &[&[u8]], keep_head: usize, keep_tail: usize) -> Vec<u8> {
@@ -265,7 +304,10 @@ fn seal(lines: &[&[u8]], keep_head: usize, keep_tail: usize) -> Vec<u8> {
             push_line(&mut out, line);
         }
     }
-    push_gap(&mut out, total - head - tail);
+    let elided = total - head - tail;
+    if elided > 0 {
+        push_gap(&mut out, elided, head + 1, gap_tokens(lines, head, total - tail));
+    }
     for index in (total - tail)..total {
         if let Some(line) = lines.get(index) {
             push_line(&mut out, line);
@@ -291,23 +333,46 @@ fn generic_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
 }
 
 fn is_error_line(line: &[u8]) -> bool {
-    const NEEDLES: [&[u8]; 8] = [b"error", b"Error", b"ERROR", b"panic", b"FAIL", b"fail", b"Traceback", b"exception"];
+    const NEEDLES: [&[u8]; 13] = [
+        b"error", b"Error", b"ERROR", b"panic", b"FAIL", b"fail", b"Traceback", b"exception",
+        b"warn", b"WARN", b"fatal", b"timeout", b"assert",
+    ];
     NEEDLES.iter().any(|needle| memchr::memmem::find(line, needle).is_some())
+}
+
+/// Keep an interesting line together with one line of context on each side: a
+/// bare error line is often meaningless without the line above (the test name)
+/// or below (the stack frame that names the culprit).
+fn mark_with_context(keep: &mut [bool], index: usize) {
+    let start = index.saturating_sub(1);
+    let end = index + 1;
+    for slot in start..=end {
+        if let Some(cell) = keep.get_mut(slot) {
+            *cell = true;
+        }
+    }
 }
 
 fn select_and_seal(lines: &[&[u8]], keep: &[bool]) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     let mut gap = 0usize;
+    let mut tokens = 0usize;
     for (index, line) in lines.iter().enumerate() {
         if keep.get(index).copied().unwrap_or(false) {
-            push_gap(&mut out, gap);
-            gap = 0;
+            if gap > 0 {
+                push_gap(&mut out, gap, index - gap + 1, tokens);
+                gap = 0;
+                tokens = 0;
+            }
             push_line(&mut out, line);
         } else {
             gap += 1;
+            tokens += text::estimate_tokens(line);
         }
     }
-    push_gap(&mut out, gap);
+    if gap > 0 {
+        push_gap(&mut out, gap, lines.len() - gap + 1, tokens);
+    }
     out
 }
 
@@ -324,7 +389,11 @@ fn code_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
                 || line.starts_with(b"#")
                 || memchr::memmem::find(line, b"(").is_some());
         let edge = index < 3 || index + 3 >= total;
-        if structural || is_error_line(line) || edge {
+        let error = is_error_line(line);
+        if error {
+            mark_with_context(&mut keep, index);
+        }
+        if structural || error || edge {
             if let Some(slot) = keep.get_mut(index) {
                 *slot = true;
             }
@@ -362,10 +431,11 @@ fn log_cut(input: &[u8], budget: usize) -> Vec<u8> {
     for (index, line) in lines.iter().enumerate() {
         let edge = index < 20 || index + 20 >= total;
         let interesting = is_error_line(line) && errors < 40;
+        if interesting {
+            errors += 1;
+            mark_with_context(&mut keep, index);
+        }
         if edge || interesting {
-            if interesting {
-                errors += 1;
-            }
             if let Some(slot) = keep.get_mut(index) {
                 *slot = true;
             }
@@ -400,6 +470,9 @@ fn jsonl_cut(input: &[u8], budget: usize) -> Vec<u8> {
     for index in 0..total {
         let edge = index < 3 || index + 3 >= total;
         let interesting = lines.get(index).map(|line| is_error_line(line)).unwrap_or(false);
+        if interesting {
+            mark_with_context(&mut keep, index);
+        }
         if edge || interesting {
             if let Some(slot) = keep.get_mut(index) {
                 *slot = true;
@@ -420,6 +493,148 @@ fn jsonl_cut(input: &[u8], budget: usize) -> Vec<u8> {
     }
     out = select_and_seal(&lines, &keep);
     out
+}
+
+/// Truncate each over-long line by characters, keeping a head and a tail and
+/// marking the gap. Works on any input: a lone packed line, a packed line that
+/// carries trailing status/blank lines, or several long lines in a batch.
+fn long_line_cut(input: &[u8]) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(input).ok()?;
+    let mut changed = false;
+    let mut out = String::with_capacity(text.len());
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let total = line.chars().count();
+        if total > 420 {
+            let head: String = line.chars().take(260).collect();
+            let tail: String = line.chars().skip(total - 100).collect();
+            let elided = total - 260 - 100;
+            out.push_str(&head);
+            out.push_str(&format!("\n… {elided} chars elided (of {total}) …\n"));
+            out.push_str(&tail);
+            changed = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    if changed {
+        Some(out.into_bytes())
+    } else {
+        None
+    }
+}
+
+fn push_numbered_line(out: &mut Vec<u8>, orig: usize, line: &[u8]) {
+    let prefix = format!("L{orig}: ");
+    out.extend_from_slice(prefix.as_bytes());
+    out.extend_from_slice(line);
+    out.push(b'\n');
+}
+
+fn render_numbered(lines: &[&[u8]], keep: &[bool], header: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut gap = 0usize;
+    let mut tokens = 0usize;
+    for (index, line) in lines.iter().enumerate() {
+        if keep.get(index).copied().unwrap_or(false) {
+            if gap > 0 {
+                push_gap(&mut out, gap, index - gap + 1, tokens);
+                gap = 0;
+                tokens = 0;
+            }
+            if index < header {
+                push_line(&mut out, line);
+            } else {
+                push_numbered_line(&mut out, index + 1, line);
+            }
+        } else {
+            gap += 1;
+            tokens += text::estimate_tokens(line);
+        }
+    }
+    if gap > 0 {
+        push_gap(&mut out, gap, lines.len() - gap + 1, tokens);
+    }
+    out
+}
+
+/// Rows of a uniform table: keep the header, the first rows, the last rows, and
+/// an even stride through the middle - each sampled row stamped with its
+/// original line number so a reader can ask for the exact row it needs.
+fn table_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
+    let lines = lines_of(input);
+    let total = lines.len();
+    if total < 8 {
+        return generic_cut(input, budget, opts);
+    }
+    let total_tokens = text::estimate_tokens(input).max(1);
+    let avg = (total_tokens / total).max(1);
+    let target = (budget / avg).max(8).min(total);
+    let header = 2usize.min(total);
+    let head_body = 60usize.min(total.saturating_sub(header));
+    let tail_body = 40usize.min(total.saturating_sub(header + head_body));
+    let middle = total.saturating_sub(header + head_body + tail_body);
+    let spare = target.saturating_sub(header + head_body + tail_body).max(1);
+    let step = (middle / spare).max(1);
+    let mut keep = vec![false; total];
+    for index in 0..total {
+        if index < header {
+            keep[index] = true;
+            continue;
+        }
+        let rel = index - header;
+        let near_head = rel < head_body;
+        let near_tail = (total - index) <= tail_body;
+        let sampled = rel % step == 0;
+        if near_head || near_tail || sampled {
+            keep[index] = true;
+        }
+    }
+    render_numbered(&lines, &keep, header)
+}
+
+fn is_diff_header(line: &[u8]) -> bool {
+    line.starts_with(b"diff --git")
+        || line.starts_with(b"@@")
+        || line.starts_with(b"index ")
+        || line.starts_with(b"--- ")
+        || line.starts_with(b"+++ ")
+        || line.starts_with(b"new file")
+        || line.starts_with(b"deleted file")
+        || line.starts_with(b"rename ")
+        || line.starts_with(b"similarity")
+        || line.starts_with(b"old mode")
+        || line.starts_with(b"new mode")
+}
+
+/// A unified diff: keep every file and hunk header so the reader gets a complete
+/// map of what changed and where; drop the bulk of the +/- lines first.
+fn diff_cut(input: &[u8], budget: usize, opts: &Options) -> Vec<u8> {
+    let lines = lines_of(input);
+    let mut keep = vec![false; lines.len()];
+    for (index, line) in lines.iter().enumerate() {
+        if is_diff_header(line) {
+            keep[index] = true;
+        }
+    }
+    let mut out = select_and_seal(&lines, &keep);
+    if text::estimate_tokens(&out) <= budget {
+        return out;
+    }
+    // Too big: keep only the file and hunk headers - the map, without detail.
+    let mut keep = vec![false; lines.len()];
+    for (index, line) in lines.iter().enumerate() {
+        if line.starts_with(b"diff --git") || line.starts_with(b"@@") {
+            keep[index] = true;
+        }
+    }
+    out = select_and_seal(&lines, &keep);
+    if text::estimate_tokens(&out) <= budget {
+        return out;
+    }
+    generic_cut(input, budget, opts)
 }
 
 fn json_cut(input: &[u8], budget: usize, opts: &Options) -> Option<Vec<u8>> {
@@ -538,6 +753,80 @@ mod tests {
         assert!(text.contains("line 599"));
         assert!(text.contains("elided"));
         assert!(text.contains("[stderr]\nwarning: keep me whole"));
+    }
+
+    #[test]
+    fn marker_names_the_line_range() {
+        let mut src = String::new();
+        for i in 0..600 {
+            src.push_str(&format!("line {i} lorem ipsum dolor sit amet consectetur\n"));
+        }
+        let out = slim(src.as_bytes(), Flags::default(), &opts());
+        assert_eq!(out.mode, Mode::Lossy);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(text.contains("lines elided (lines "), "marker must name the range: {text}");
+        assert!(text.contains("tokens)"));
+    }
+
+    #[test]
+    fn one_huge_line_is_char_truncated() {
+        let src = "x".repeat(6000);
+        let out = slim(src.as_bytes(), Flags::default(), &opts());
+        assert_eq!(out.mode, Mode::Lossy);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(text.contains("chars elided"), "single long line must be truncated: {text}");
+        assert!(text.starts_with("x"));
+        assert!(text.trim_end().ends_with('x'));
+    }
+
+    #[test]
+    fn a_huge_line_is_truncated_alongside_other_lines() {
+        // A packed record followed by a blank line, a status line, or both is a
+        // common shell output; the over-long line must still be cut, not passed
+        // through whole just because other lines accompany it.
+        for suffix in ["\n", "\n\n", "\nDone.\n", "\nshort second\n"] {
+            let src = format!("{}{suffix}", "x".repeat(6000));
+            let out = slim(src.as_bytes(), Flags::default(), &opts());
+            assert_eq!(out.mode, Mode::Lossy, "suffix {suffix:?} must still shrink");
+            let text = String::from_utf8_lossy(&out.bytes);
+            assert!(text.contains("chars elided"), "suffix {suffix:?} must truncate: {text}");
+            assert!(
+                out.bytes.len() < src.len() / 2,
+                "suffix {suffix:?} must be far smaller than input ({} vs {})",
+                out.bytes.len(),
+                src.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_huge_line_with_many_short_tails_is_truncated() {
+        let mut src = "y".repeat(6000);
+        for i in 0..50 {
+            src.push_str(&format!("\ntail line {i}"));
+        }
+        let out = slim(src.as_bytes(), Flags::default(), &opts());
+        assert_eq!(out.mode, Mode::Lossy);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(text.contains("chars elided"), "the long line must be truncated: {text}");
+        assert!(out.bytes.len() < 1500, "result must be far smaller, got {}", out.bytes.len());
+    }
+
+    #[test]
+    fn diff_keeps_every_hunk_header() {
+        let mut src = String::new();
+        for file in 0..20 {
+            src.push_str(&format!("diff --git a/f{file}.rs b/f{file}.rs\nindex 000..111\n--- a/f{file}.rs\n+++ b/f{file}.rs\n"));
+            src.push_str(&format!("@@ -1,3 +1,3 @@\n context {file}\n-old {file}\n+new {file}\n"));
+            for k in 0..30 {
+                src.push_str(&format!("+padding line {k} for file {file} with some filler text\n"));
+            }
+        }
+        let out = slim(src.as_bytes(), Flags::default(), &Options { threshold_tokens: 6000, ..opts() });
+        assert_eq!(out.mode, Mode::Lossy);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert_eq!(text.matches("diff --git").count(), 20, "every file header survives");
+        assert_eq!(text.matches("@@ -1,3").count(), 20, "every hunk header survives");
     }
 
     #[test]

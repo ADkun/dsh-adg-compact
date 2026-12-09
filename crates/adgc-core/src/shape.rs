@@ -13,6 +13,7 @@ pub enum Shape {
     Diff,
     Log,
     Code,
+    Table,
     Generic,
 }
 
@@ -30,6 +31,22 @@ fn contains_any(haystack: &[u8], needles: &[&[u8]]) -> bool {
 
 fn count_any(haystack: &[&[u8]], needles: &[&[u8]]) -> usize {
     haystack.iter().filter(|line| contains_any(line, needles)).count()
+}
+
+/// Rows of a table share one column separator. We only need a dominant one: a
+/// tab, or at least two pipes, on most lines. A wrong guess costs ratio, not
+/// correctness, because the table cutter still keeps head, tail and a stride.
+fn looks_tabular(lines: &[&[u8]]) -> bool {
+    let total = lines.len();
+    if total < 6 {
+        return false;
+    }
+    let tabs = lines.iter().filter(|line| line.contains(&b'\t')).count();
+    let pipes = lines
+        .iter()
+        .filter(|line| line.iter().filter(|byte| **byte == b'|').count() >= 2)
+        .count();
+    tabs * 10 >= total * 6 || pipes * 10 >= total * 6
 }
 
 pub fn detect(input: &[u8]) -> Shape {
@@ -79,6 +96,10 @@ pub fn detect(input: &[u8]) -> Shape {
         .any(|line| line.starts_with(b"diff --git") || line.starts_with(b"@@ "))
     {
         return Shape::Diff;
+    }
+
+    if looks_tabular(&lines) {
+        return Shape::Table;
     }
 
     if lines.len() >= 6 {
@@ -136,6 +157,15 @@ mod tests {
     #[test]
     fn falls_back_to_generic() {
         assert_eq!(detect(b"hello there\ngeneral kenobi\n"), Shape::Generic);
+    }
+
+    #[test]
+    fn detects_table() {
+        let mut src = String::new();
+        for i in 0..10 {
+            src.push_str(&format!("id\tname\tvalue {i}\n"));
+        }
+        assert_eq!(detect(src.as_bytes()), Shape::Table);
     }
 
     #[test]

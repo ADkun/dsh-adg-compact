@@ -18,7 +18,11 @@ last_reviewed: 2026-12-09
 
 | 目标 | 验收判据 | 状态 | 关联 |
 | --- | --- | --- | --- |
-| 首个正式版 1.0 | ① `v1.0.0` 的 Release 附四平台二进制、插件 tgz 与 `SHA256SUMS.txt`，任一内核资产解压后 `adgc selftest` 14 项全过 ② M-4 在 Linux 与 macOS 各有一份真机留档 ③ 工具 schema、配置 17 键、归档块格式、`adgcUpdate` 四方法契约在 0.x 末次发布后无破坏性改动 | approved | docs/releasing.md |
+| 首个正式版 1.0 | ① `v1.0.0` 的 Release 附四平台二进制、插件 tgz 与 `SHA256SUMS.txt`，任一内核资产解压后 `adgc selftest` 14 项全过 ② M-4 在 Linux 与 macOS 各有一份真机留档 ③ 工具 schema、配置 18 键、归档块格式、`adgcUpdate` 四方法契约在 0.x 末次发布后无破坏性改动 | approved | docs/releasing.md |
+
+### 工具输出暂存清理预案（暂不实现，与会话上下文压缩侧的清理合并设计）
+
+`tool_spill` 只存可重算的工具输出原件，生命周期与折叠原文相反（前者可删，后者按 `R12` 永不删）。预案：① 只清 `tool_spill` 与其独立 payload 根，绝不触碰 `blocks`；② 触发维度候选——按龄 TTL、总量上限、会话结束即清、每会话保留最新 N 块，具体口径待与会话压缩侧清理统一后定；③ 清掉后其切口里的块号成为失效把手，模型退回「带范围重读 / 重跑命令」，这正是 spill「尽力而为缓存」契约的一部分，不算错误。
 
 ## 待决策
 

@@ -13,8 +13,8 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 122 通过、0 失败 |
-| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 57 通过（2 + 48 + 7） |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 129 通过、0 失败 |
+| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 68 通过（2 + 59 + 7） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
 
@@ -98,7 +98,12 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-S02 | Slim | 小结果、失败结果、本插件自己的输出不动 | R10 | `plugin.test`「leaves small results, failures and its own output alone」/「a failed command keeps its output, and a search result is never cut」 |
 | T-S03 | Slim | 门槛以 token 计，调大就放行更多 | — | `plugin.test`「the threshold is in tokens, and a bigger setting lets more through」 |
 | T-S04 | Slim | 多块结果逐块判断，只削宽的那些 | — | `plugin.test`「a multi-block result keeps its blocks and only shortens the wide ones」 |
-| T-S05 | Slim | 报错、非零退出、检索类不削；进度条与 ANSI 无损；坏 UTF-8 不 panic | R10 | `adgc` 的 `slim::tests` 八条 |
+| T-S05 | Slim | 报错、非零退出、检索类不削；进度条与 ANSI 无损；坏 UTF-8 不 panic | R10 | `adgc` 的 `slim::tests` 多条 |
+| T-S06 | Slim 观测层 | 每次裁剪切口写明「原始行范围 + 行数 + 约 token」（所有形状统一） | — | `adgc` 的 `slim::tests::marker_names_the_line_range` |
+| T-S07 | Slim 观测层 | 单一超长行无内部分行时按字符留头 260 / 尾 100 并标省略字符数 | — | `adgc` 的 `slim::tests::one_huge_line_is_char_truncated` |
+| T-S08 | Slim 形状 | diff 保留每个 `diff --git` 与 `@@` 头；表格被识别并步进采样带原始行号 | — | `adgc` 的 `slim::tests::diff_keeps_every_hunk_header`、`shape::tests::detects_table` |
+| T-S09 | ToolSpill | 大输出被削后原文进 `tool_spill`，`unfold` 按块号字节级取回 | I18 / I20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」 |
+| T-S10 | ToolSpill | 免暂存清单内的工具（默认 read/glob）只裁剪不落盘；`recall` 与 `stats` 看不见 spill | I19 | `plugin.test`「a read result is trimmed but never spilled」；独立 e2e 的 search / stats 断言 |
 
 ### 触发时机（冷路 / 强制折叠 / 提醒）
 

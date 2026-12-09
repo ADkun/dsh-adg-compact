@@ -189,6 +189,35 @@ test('a multi-block result keeps its blocks and only shortens the wide ones', as
   assert.equal(decision.content[1].text, 'tail note')
 })
 
+test('a lossy bash result spills its original and unfold reads it back', async (t) => {
+  const { tools, handlers } = mount(t)
+  const slim = handlers.get('tools/post-execute')
+  const wide = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output for spill testing').join('\n')
+  const exec = { name: 'bash', signal: new AbortController().signal, agent: { session: { id: 'sess-spill-1' } } }
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  assert.equal(decision.kind, 'accept')
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(lines /)
+  const match = shown.match(/archived as block (b[0-9a-z]+)/)
+  assert.ok(match, 'the cut text must name the spill block: ' + shown)
+  const unfold = tools.get('unfold')
+  const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-spill-1' } }, signal: new AbortController().signal })
+  assert.equal(got.found, true)
+  assert.equal(got.text, wide, 'unfold returns the untouched original from the spill store')
+})
+
+test('a read result is trimmed but never spilled: the source is cheap to re-read', async (t) => {
+  const { handlers } = mount(t)
+  const slim = handlers.get('tools/post-execute')
+  const wide = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output for spill testing').join('\n')
+  const exec = { name: 'read', signal: new AbortController().signal, agent: { session: { id: 'sess-read-1' } } }
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(lines /)
+  assert.match(shown, /re-read a narrower range/)
+  assert.doesNotMatch(shown, /archived as block/)
+})
+
 test('a setting saved mid-session is already in force on the next call', async (t) => {
   // The host hands volatile settings over as live accessors; a snapshot would
   // leave a saved change waiting for a reload. Only binary and archive are read

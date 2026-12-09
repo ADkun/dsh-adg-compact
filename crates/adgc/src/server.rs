@@ -121,6 +121,7 @@ fn dispatch(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
         "archive.put" => put_call(store, map, payload),
         "archive.get" => get_call(store, map),
         "archive.has" => has_call(store, map),
+        "spill.put" => spill_put_call(store, map, payload),
         "state.get" => state_get_call(store, map),
         "state.put" => state_put_call(store, map, payload),
         "search" => search_call(store, map),
@@ -268,6 +269,20 @@ fn put_call(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
     ))
 }
 
+fn spill_put_call(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
+    let session = text_field(map, "session").ok_or_else(|| Fail::bad("session is required"))?;
+    let put = store.put_spill(session, payload).map_err(fault)?;
+    Ok((
+        json!({
+            "block_id": put.block_id,
+            "lines": put.line_count,
+            "raw_bytes": put.raw_bytes,
+            "stored_bytes": put.stored_bytes,
+        }),
+        Vec::new(),
+    ))
+}
+
 fn get_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let block_id = text_field(map, "block_id").ok_or_else(|| Fail::bad("block_id is required"))?;
     let from = number(map, "from", 1) as usize;
@@ -278,13 +293,19 @@ fn get_call(store: &Store, map: &Map<String, Value>) -> Reply {
         "bytes" => Mode::Range,
         _ => Mode::Lines,
     };
-    let fetched = store.fetch(block_id, mode, from, lines).map_err(|error| {
-        if error.to_string().contains("block_missing") {
-            Fail::new("unknown_block", format!("no archived block {block_id}"))
-        } else {
-            fault(error)
-        }
-    })?;
+    let fetched = match store.fetch(block_id, mode, from, lines) {
+        Ok(fetched) => fetched,
+        // A spill block lives in its own table; unfold resolves either kind by
+        // block id, so a tool-output handle reads back exactly like a fold block.
+        Err(error) if error.to_string().contains("block_missing") => store.fetch_spill(block_id, mode, from, lines).map_err(|error| {
+            if error.to_string().contains("block_missing") {
+                Fail::new("unknown_block", format!("no archived block {block_id}"))
+            } else {
+                fault(error)
+            }
+        })?,
+        Err(error) => return Err(fault(error)),
+    };
     Ok((
         json!({
             "first_line": fetched.first_line,
@@ -297,7 +318,7 @@ fn get_call(store: &Store, map: &Map<String, Value>) -> Reply {
 
 fn has_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let block_id = text_field(map, "block_id").ok_or_else(|| Fail::bad("block_id is required"))?;
-    Ok((json!({ "present": store.has(block_id) }), Vec::new()))
+    Ok((json!({ "present": store.has(block_id) || store.has_spill(block_id) }), Vec::new()))
 }
 
 fn state_get_call(store: &Store, map: &Map<String, Value>) -> Reply {

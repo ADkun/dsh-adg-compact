@@ -15,7 +15,7 @@ last_reviewed: 2026-12-09
 - 自己算"能折哪一段"，不把区间选择交给模型（模型只给 `focus`）。
 - 用一次模型请求写笔记，把原文写进本地归档：块号内容寻址，`unfold` 原样读回，`recall` 全文检索。
 - 三个自动动作：增长提醒、临界强制折叠、会话静默后醒来时的冷折叠。
-- 在 `tools/post-execute` 里削过大的工具结果，只改模型看到的文字。
+- 在 `tools/post-execute` 里削过大的工具结果，只改模型看到的文字；被切掉的原文可暂存到独立的 `tool_spill` 存储（与折叠归档分表、分 payload 根），`unfold` 按块号取回。
 - 在设置页提供更新卡：检查插件版本、下载与当前版本匹配的内核、从 Releases 自更新插件；更新只替换安装副本的发布文件。
 - 一个只读视图 `budget`：占了多少、归档多少、这次能折多少。
 
@@ -74,7 +74,17 @@ last_reviewed: 2026-12-09
   - I1 内容寻址：`id` = `b` + blake3(压缩前字节) 前 10 位十六进制。同一字节序列永远同一个 id，重放同一段不会产生第二块。
   - I2 id 写入后不改写、不复用；块只增不减（本版没有删除路径）。复用没有入口：内容寻址下同一段字节永远得到同一个 id，旧 id 也就永远指着同一次写入——判据见 testing-guide 的 M-3。
   - I3 取回不依赖索引：`fetch` 解压后按行起点重算偏移，索引受损也能读回原文。
-  - I4 存储形态固定：SQLite 索引（`meta` / `sessions` / `blocks`）+ `payload/<id 去掉开头 b 之后的前两位十六进制>/<id>.zst`（`b0ab…` 落在 `payload/0a/`）。
+  - I4 存储形态固定：SQLite 索引（`meta` / `sessions` / `blocks`）+ `payload/<id 去掉开头 b 之后的前两位十六进制>/<id>.zst`（`b0ab…` 落在 `payload/0a/`）。另有 `tool_spill` 表与 `payload-spill/` 根，只放可清理的工具输出暂存（见下方 ToolSpill），不进 `blocks`。
+
+### ToolSpill（可清理的工具输出暂存）
+
+被减重切掉的那截工具输出原文。它是**缓存**不是历史：源头可重算，过期即可丢。
+
+- 属性：与 `Block` 同形状（`id`、`sha256`、`raw_bytes`、`stored_bytes`、`line_count`、`first_line`、`created_at`、`session_hash`），但写在**独立的 `tool_spill` 表**与**独立的 `payload-spill/` 根**下，绝不进 `blocks`。
+- 不变量：
+  - I18 内容寻址与 `Block` 相同（同一字节永远同一 `id`），但表与 payload 根都独立；`blocks` 的只增不删（I2 / R12）只约束 `blocks`，不约束 spill。
+  - I19 检索与计数只看 `blocks`：`recall`（`search`）只扫 `blocks`，`budget` / `stats` 只数 `blocks`；工具输出永不进检索、不抬高占用数字。
+  - I20 spill 块号是「尽力而为的缓存把手」：取不到就重算（重跑命令 / 带范围重读），与 `blocks` 的永久把手是两套承诺；整表可按龄或容量清理（预案见 [roadmap](roadmap.md)），清理绝不触碰 `blocks`。
 
 ### Note（折叠笔记，不可变值对象）
 
@@ -189,8 +199,9 @@ stateDiagram-v2
 ## 对外接口
 
 - 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）。
-- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十二个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `search` / `prompt.fold` / `stats` / `state.get` / `state.put`；失败统一 `{ok:false, code, message}`。
-- 配置 16 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。
+- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十三个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `state.get` / `state.put`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回）；失败统一 `{ok:false, code, message}`。
+- 配置 18 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。
+- 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。
 - 笔记输出预算由 `summaryBudgetPercent`（默认 `30`）决定：`maxTokens = round(before × 百分比 / 100)`，只作防跑飞的上限，不设下限也不设上限；不给模型任何目标长度参数（无 target），模型写到真话写完为止。
 - 设置页更新卡的契约以 `package/lib/update-service.mjs` 为准：四个零参方法，失败一律收成 `{ok:false, reason, message}`；资产与版本规则以 `package/lib/update.mjs` 为准（仓库、镜像、目标三元组、校验和）。
 - 平台契约不复写，只指向：折叠四事件、`surfaceOp`、`sourceEventSeqs` 归 `@deepseek-ai/dsh-session@0.2.2-rc.5`；日志关系归 `assertReleasedV4Relationships`；工具结果改写归 `assertToolResultRewrite`。
@@ -217,6 +228,7 @@ stateDiagram-v2
 | R16 | 自更新绝不覆盖开发树 | [机检] update 的"a linked working copy is never overwritten by the update button" | 开发链接与含 `.git` 的克隆被拒绝，按钮只改安装副本 |
 | R17 | 更新服务缺席不影响插件 | [机检] update 的"the update service stays quiet where the host publishes none" | Remote 只是可选挂载，不能成为插件启动的前置条件 |
 | R18 | 增长基线落归档库，同会话跨重启 / 重载续算，绝不归零；分叉与子代理以自身 token 起算、不继承 | [机检] plugin 的重启续算 + 分叉/子代理**不**继承用例；fold-e2e 折后续算 | 曾只存内存 `WeakMap`，重启即归零，长会话的增长悄悄从头算起 |
+| R19 | 工具输出暂存分表（`tool_spill`）分根（`payload-spill/`），绝不进 `blocks`；`recall` 只搜 `blocks`、`budget`/`stats` 只数 `blocks` | [机检] plugin「a lossy bash result spills its original and unfold reads it back」「a read result is trimmed but never spilled」；独立 e2e 的 search/stats 断言 | 同表会让工具输出被迫「永不删」（违清理需求或违 R12）；分表后按龄清理不碰折叠原文 |
 
 ## For Agents
 
