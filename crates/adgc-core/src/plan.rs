@@ -54,11 +54,15 @@ pub struct Limits {
     /// A forced fold drops the soft window: at the ceiling the choice is folding
     /// or overflowing.
     pub relax: bool,
+    /// Fold the earlier checkpoint notes too. Set once the note zone has grown past
+    /// its own threshold: the span then begins at the first note instead of after the
+    /// last, so this one fold merges every prior note into a single higher-level note.
+    pub merge_notes: bool,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { protect_messages: 3, min_fold_tokens: 8_000, relax: false }
+        Limits { protect_messages: 3, min_fold_tokens: 8_000, relax: false, merge_notes: false }
     }
 }
 
@@ -104,7 +108,7 @@ fn fit(nodes: &[Node], start: usize, cap: usize, limits: &Limits) -> Plan {
     let mut lower = start;
     while lower < cap {
         match nodes.get(lower) {
-            Some(node) if node.role == "user" && !node.checkpoint => break,
+            Some(node) if node.role == "user" && (!node.checkpoint || limits.merge_notes) => break,
             Some(node) if node.role == "assistant" => break,
             _ => lower += 1,
         }
@@ -209,13 +213,73 @@ pub fn compute(nodes: &[Node], limits: &Limits) -> Plan {
     if nodes.is_empty() {
         return refused("empty");
     }
-    // Never rewrite an existing note: the cached prefix only grows if the fold
-    // point only moves right.
-    let anchor = nodes
+    // A note-zone merge is tried first, but only when it can fold *every* note at once.
+    // Otherwise the ordinary single-level plan runs unchanged: a span bounded by the
+    // newest goal cannot reach a note on the far side of that goal, and folding the one
+    // it can reach would re-summarise a lone note forever without shrinking the zone.
+    if limits.merge_notes {
+        if let Some(plan) = merge_plan(nodes, limits) {
+            return plan;
+        }
+        let plain = Limits { merge_notes: false, ..*limits };
+        return compute_inner(nodes, &plain);
+    }
+    compute_inner(nodes, limits)
+}
+
+/// The merge plan, if this layout can fold every note into one span. `None` means
+/// "fall back to ordinary planning": the newest real user goal sits between notes (no
+/// contiguous span reaches the newer notes without eating the goal), the notes do not
+/// all fall in one span, or the span would re-summarise a single lone note with nothing
+/// newer around it - a loss of fidelity, not a merge.
+fn merge_plan(nodes: &[Node], limits: &Limits) -> Option<Plan> {
+    let checkpoints: Vec<usize> = nodes
         .iter()
-        .rposition(|node| node.checkpoint)
-        .map(|index| index + 1)
-        .unwrap_or(0);
+        .enumerate()
+        .filter(|(_, node)| node.checkpoint)
+        .map(|(index, _)| index)
+        .collect();
+    let first = *checkpoints.first()?;
+    let last = *checkpoints.last()?;
+    let goal = nodes
+        .iter()
+        .rposition(is_task_message)
+        .or_else(|| nodes.iter().rposition(|node| node.role == "user" && !node.checkpoint));
+    if let Some(goal) = goal {
+        if first < goal && goal < last {
+            return None;
+        }
+    }
+    let plan = compute_inner(nodes, limits);
+    if plan.reason.is_some() {
+        return None;
+    }
+    let spanned = &nodes[plan.lower..plan.upper];
+    let notes_in_span = spanned.iter().filter(|node| node.checkpoint).count();
+    let raw_in_span = spanned.len() - notes_in_span;
+    if notes_in_span != checkpoints.len() || (notes_in_span < 2 && raw_in_span == 0) {
+        return None;
+    }
+    Some(plan)
+}
+
+fn compute_inner(nodes: &[Node], limits: &Limits) -> Plan {
+    if nodes.is_empty() {
+        return refused("empty");
+    }
+    // A single-level fold never rewrites a note: the cached prefix only grows if the
+    // fold point only moves right, so the span begins after the last checkpoint. A
+    // note-zone merge is the deliberate exception - the notes have grown past their
+    // own threshold, so the span begins at the first one and folds them all together.
+    let anchor = if limits.merge_notes {
+        nodes.iter().position(|node| node.checkpoint).unwrap_or(0)
+    } else {
+        nodes
+            .iter()
+            .rposition(|node| node.checkpoint)
+            .map(|index| index + 1)
+            .unwrap_or(0)
+    };
     if anchor >= nodes.len() {
         return refused("nothing_foldable");
     }
@@ -296,7 +360,7 @@ mod tests {
         node
     }
     fn limits(protect_messages: u32, min_fold_tokens: u64) -> Limits {
-        Limits { protect_messages, min_fold_tokens, relax: false }
+        Limits { protect_messages, min_fold_tokens, relax: false, merge_notes: false }
     }
 
     #[test]
@@ -368,6 +432,29 @@ mod tests {
     fn refuses_when_only_the_goal_and_its_note_are_left() {
         let nodes = vec![user("goal", 1), assistant("b", 1)];
         assert_eq!(compute(&nodes, &limits(1, 100)).reason, Some("nothing_foldable"));
+    }
+
+    #[test]
+    fn merges_every_note_when_asked() {
+        // Two checkpoints with real turns between them, and a newer goal at the end.
+        let nodes = vec![
+            checkpoint("c1", 1),
+            user("a", 2),
+            assistant("b", 2),
+            checkpoint("c2", 3),
+            user("c", 4),
+            assistant("d", 4),
+            user("e", 5),
+            assistant("f", 5),
+        ];
+        // Without the flag the span begins after the last note, as a single fold must.
+        let single = compute(&nodes, &limits(1, 100));
+        assert_eq!((single.lower, single.upper), (4, 6));
+        // With the flag it begins at the first note and swallows them all.
+        let mut wide = limits(1, 100);
+        wide.merge_notes = true;
+        let merged = compute(&nodes, &wide);
+        assert_eq!((merged.lower, merged.upper), (0, 6));
     }
 
     #[test]
@@ -555,5 +642,56 @@ mod tests {
     #[test]
     fn empty_surface_is_refused() {
         assert_eq!(compute(&[], &limits(1, 10)).reason, Some("empty"));
+    }
+
+    #[test]
+    fn a_goal_between_notes_is_not_merged() {
+        // Layout [c1, u, g, c2, x, y]: the newest real user goal g sits between two
+        // notes, so no span bounded by g can reach c2. The merge must decline and fall
+        // back to the ordinary plan, never fold the lone older note c1 all by itself.
+        let mut c1 = checkpoint("c1", 1);
+        c1.bytes = 2000; // big enough that folding it alone would otherwise succeed
+        let nodes = vec![
+            c1,
+            user("u", 2),
+            user("g", 3),
+            checkpoint("c2", 3),
+            assistant("x", 3),
+            assistant("y", 3),
+        ];
+        let mut wide = limits(0, 100);
+        wide.merge_notes = true;
+        let merged = compute(&nodes, &wide);
+        let plain = compute(&nodes, &limits(0, 100));
+        assert_eq!(
+            (merged.lower, merged.upper, merged.reason),
+            (plain.lower, plain.upper, plain.reason)
+        );
+        assert_ne!(merged.lower, 0, "the lone older note was folded on its own");
+    }
+
+    #[test]
+    fn a_lone_note_with_nothing_newer_is_not_merged() {
+        // One note and no conversation around it: re-summarising it is not a merge.
+        let mut only = checkpoint("c1", 1);
+        only.bytes = 2000;
+        let nodes = vec![only];
+        let mut wide = limits(0, 100);
+        wide.merge_notes = true;
+        assert_eq!(compute(&nodes, &wide).reason, Some("nothing_foldable"));
+    }
+
+    #[test]
+    fn one_note_plus_new_turns_still_merges() {
+        // A single note followed by fresh conversation before the goal is a real fold,
+        // not a lone-note re-summary, and is still allowed (no count limit).
+        let mut only = checkpoint("c1", 1);
+        only.bytes = 2000;
+        let nodes = vec![only, user("u", 2), assistant("a", 2), user("g", 3)];
+        let mut wide = limits(1, 100);
+        wide.merge_notes = true;
+        let plan = compute(&nodes, &wide);
+        assert_eq!((plan.lower, plan.upper), (0, 3));
+        assert_eq!(plan.reason, None);
     }
 }

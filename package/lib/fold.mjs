@@ -431,9 +431,15 @@ export function renderNote(note, meta) {
   const head = zh
     ? '【已折叠上下文 · 第 ' + meta.fromTurn + '–' + meta.toTurn + ' 轮 · ' + meta.messages + ' 条消息 → 1 条笔记】'
     : '[context folded - turns ' + meta.fromTurn + '-' + meta.toTurn + ' - ' + meta.messages + ' messages became this note]'
-  const where = zh
+  let where = zh
     ? '原文归档为区块 ' + meta.block + '（' + meta.lines + ' 行）：要原话就读回原文，要一个细节就先检索它。'
     : 'The original is archived as block ' + meta.block + ' (' + meta.lines + ' lines): read it back when the exact wording matters, search it when you need one detail.'
+  const merged = Array.isArray(meta.merged) ? meta.merged.filter(Boolean) : []
+  if (merged.length > 0) {
+    where += zh
+      ? ' 本条还把 ' + merged.length + ' 条更早的笔记合并了进来，它们的原文分别在区块 ' + merged.join('、') + '：unfold 其中任一个仍能取回原始字节。'
+      : ' This note also merged ' + merged.length + ' earlier note' + (merged.length === 1 ? '' : 's') + '; their originals are in blocks ' + merged.join(', ') + ' - unfold any of them to reach the original text.'
+  }
   const tail = zh ? '【折叠段结束】' : '[end of folded span]'
   return [head, where, '', note.trim(), '', tail].join('\n')
 }

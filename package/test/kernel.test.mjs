@@ -317,3 +317,44 @@ test('a dead kernel is replaced by the next call', async (t) => {
   const again = await kernel.call('ping', {})
   assert.equal(again.body.pong, true)
 })
+
+test('plan merges the notes when merge_notes is set', async (t) => {
+  const { kernel } = fresh(t)
+  // Two checkpoint notes with real turns between and after them, and a newer goal.
+  const nodes = [
+    { id: 'c1', role: 'user', turn: 1, tokens: 50, checkpoint: true },
+    { id: 'a', role: 'user', turn: 2, tokens: 250 },
+    { id: 'b', role: 'assistant', turn: 2, tokens: 250 },
+    { id: 'c2', role: 'user', turn: 3, tokens: 50, checkpoint: true },
+    { id: 'c', role: 'user', turn: 4, tokens: 250 },
+    { id: 'd', role: 'assistant', turn: 4, tokens: 250 },
+    { id: 'e', role: 'user', turn: 5, tokens: 250 },
+    { id: 'f', role: 'assistant', turn: 5, tokens: 250 },
+  ]
+  const payload = Buffer.from(nodes.map((node) => JSON.stringify(node)).join('\n') + '\n', 'utf8')
+  // Default: the span begins after the last note, as a single fold must.
+  const single = await kernel.call('plan', { protect_messages: 1, min_fold_tokens: 100 }, payload)
+  assert.deepEqual([single.body.lower, single.body.upper], [4, 6])
+  // With merge_notes it begins at the first note and swallows them all.
+  const merged = await kernel.call('plan', { protect_messages: 1, min_fold_tokens: 100, merge_notes: true }, payload)
+  assert.deepEqual([merged.body.lower, merged.body.upper], [0, 6])
+})
+
+test('plan does not fold a lone older note when the goal sits between notes', async (t) => {
+  const { kernel } = fresh(t)
+  // [c1, u, g, c2, x, y]: goal g sits between two notes, so merge cannot reach c2.
+  const nodes = [
+    { id: 'c1', role: 'user', turn: 1, tokens: 500, checkpoint: true },
+    { id: 'u', role: 'user', turn: 2, tokens: 250 },
+    { id: 'g', role: 'user', turn: 3, tokens: 250 },
+    { id: 'c2', role: 'user', turn: 3, tokens: 50, checkpoint: true },
+    { id: 'x', role: 'assistant', turn: 3, tokens: 250 },
+    { id: 'y', role: 'assistant', turn: 3, tokens: 250 },
+  ]
+  const payload = Buffer.from(nodes.map((node) => JSON.stringify(node)).join('\n') + '\n', 'utf8')
+  const merged = await kernel.call('plan', { protect_messages: 0, min_fold_tokens: 100, merge_notes: true }, payload)
+  const plain = await kernel.call('plan', { protect_messages: 0, min_fold_tokens: 100 }, payload)
+  assert.equal(merged.body.lower, plain.body.lower)
+  assert.equal(merged.body.upper, plain.body.upper)
+  assert.notEqual(merged.body.lower, 0)
+})

@@ -174,6 +174,7 @@ fn plan_call(map: &Map<String, Value>, payload: &[u8]) -> Reply {
         protect_messages: number(map, "protect_messages", 3) as u32,
         min_fold_tokens: number(map, "min_fold_tokens", 8000),
         relax: map.get("relax").and_then(Value::as_bool).unwrap_or(false),
+        merge_notes: map.get("merge_notes").and_then(Value::as_bool).unwrap_or(false),
     };
     let result = plan::compute(&nodes, &limits);
     Ok((
@@ -339,6 +340,7 @@ struct GuideParts {
     first_text: String,
     last_role: String,
     last_text: String,
+    notes: usize,
 }
 
 impl GuideParts {
@@ -351,6 +353,7 @@ impl GuideParts {
             first_text: &self.first_text,
             last_role: &self.last_role,
             last_text: &self.last_text,
+            notes: self.notes,
         }
     }
 }
@@ -373,6 +376,7 @@ fn guide_of(map: &Map<String, Value>) -> Option<GuideParts> {
         first_text: text("first_text", "…"),
         last_role: text("last_role", "last"),
         last_text: text("last_text", "…"),
+        notes: span.get("notes").and_then(Value::as_u64).unwrap_or(0) as usize,
     })
 }
 

@@ -65,7 +65,7 @@ last_reviewed: 2026-12-09
 
 - 属性：正文（模型写的）、头（轮区间、消息条数、块号、行数）、`source.kind = compact-checkpoint`
 - 不变量：
-  - I5 笔记恒为 surface 上的一条 `user/message`，`source.kind` 恒为 `compact-checkpoint`；规划器据此识别已有笔记，永不跨过、永不重折。
+  - I5 笔记恒为 surface 上的一条 `user/message`，`source.kind` 恒为 `compact-checkpoint`；规划器据此识别已有笔记，默认永不跨过、永不重折——唯一例外是笔记区合并（见 FoldPlan 的 merge_notes）：此时新笔记头列出被吞每张笔记的块号，unfold 凭任一子块号仍能取回原始字节。
   - I6 笔记必须比被折区间小：估价 `after >= before` 就拒绝落地——为零收益付一次请求是纯亏。
   - I7 正文语言由区间文本判定，中文占比够高才写中文；语言不对的笔记会让之后每一步多付一次理解成本。
 
@@ -78,8 +78,10 @@ last_reviewed: 2026-12-09
   - I8 起点只能落在 `user` 或 `assistant` 上：从工具结果开始会让它的调用留在区间外。
   - I9 区间不跨 `system` / `developer` 消息：撞上就在它之前收口，再从它之后另起一段。
   - I10 工具调用与结果必须配平：绝不把一对劈开；并行批次要按全部 call id 判。
-  - I11 硬保护不随 `relax` 放开——system 头、`developer` 消息、最新一条真人 `user` 消息、已有笔记、工具配对；软保护只有"最新 N 条消息"，强制折叠时放开。
+  - I11 硬保护不随 `relax` 放开——system 头、`developer` 消息、最新一条真人 `user` 消息、工具配对；已有笔记默认也受保护（merge_notes 为假时绝不重折），仅当笔记区达到合并阈值（merge_notes 为真）才把起点前移到第一张笔记之前、一次折尽全部笔记；软保护只有"最新 N 条消息"，强制折叠时放开。
   - I12 低于 `minFoldTokens` 不折：一次模型调用换不回这个体积就不值得。
+
+笔记区合并（merge_notes）：当 surface 上所有 checkpoint 笔记的 token 之和 ≥ min(growthCeiling, 窗口 × noteFoldRatio)（noteFoldRatio 留空/0 时用 growthRatio）、且最新目标不在笔记中间时，本次折叠把 merge_notes 置真：起点前移到第一张笔记之前，把全部旧笔记连同其后的新对话折成一条更高层笔记，新笔记头登记被吞的每个子块号（目标夹在两篇笔记之间则不合并、退回普通单折——没有一段连续区间能在不吃掉目标的前提下覆盖两侧笔记）。它是「折叠时的决策」而非独立触发器——成本（缓存失效点前移、旧前缀重付）只在本来就要折时付，阈值是窗口占比加绝对上限（与提醒阈值同形），保证这种重折足够稀少。窗口未知（拿不到 contextWindow）时以 growthCeiling 兜底、等价于基本关闭合并——这是对 min(ceiling, 窗口×ratio) 的安全近似，明记于此以免被当成公式一字不差。另：旧条目的「笔记本数 ≥ 8」计数下限已去掉，改用纯 token 阈值——计数下限会让「笔记很多但单张很小」的合理场景永远无法合并，而 token 阈值（默认取 growthRatio，可被 noteFoldRatio 覆盖）已保证只有笔记区足够大才触发；用户明确要求不设笔记数下限、只留 minFoldTokens。区间被 developer/system 消息隔断时，本次不合并、退回普通折叠（这些消息永不重写），等它们离开折叠窗口后再合并。
 
 ### FoldRun（生命周期型）
 

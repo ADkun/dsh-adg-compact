@@ -229,6 +229,7 @@ fn prompt_substitutes() -> Result<(), String> {
         first_text: "fold the plan",
         last_role: "assistant",
         last_text: "folded",
+        notes: 0,
     };
     for cold in [true, false] {
         let (rules, directive) = prompt::render_fold(cold, Some("keep names"), "Chinese", Some(&guide));

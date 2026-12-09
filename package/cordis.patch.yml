@@ -14,6 +14,7 @@
         protectMessages: 0
         growthRatio: 0.2
         growthCeiling: 180000
+        noteFoldRatio: 0
         noticeStep: 0
         forceFoldAt: 0.9
         minFoldTokens: 8000

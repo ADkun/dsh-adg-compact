@@ -34,6 +34,8 @@ pub struct SpanGuide<'a> {
     pub first_text: &'a str,
     pub last_role: &'a str,
     pub last_text: &'a str,
+    /// How many of the messages are earlier checkpoint notes to merge (0 for a plain fold).
+    pub notes: usize,
 }
 
 /// A standalone fold: the rules are the system prompt, the span follows them.
@@ -63,6 +65,12 @@ Stop when you run out of true things; never pad.
 
 Answer with the note alone: no preamble, no headings, no tool calls.";
 
+/// Added to the rules when the span holds earlier notes: this is a summary of
+/// summaries, not fresh conversation, and the note is one level higher.
+const BODY_NOTES: &str = "
+
+{notes} of the messages above are not raw turns: they are checkpoint notes this plugin wrote earlier, each already a summary of an older span. Treat them as prior notes to fold together, never as things a person said. Merge them with the newer messages into one higher-level note: carry forward what is still true across all of them, drop what a later one superseded, and do not copy their headers or block ids into the note itself - the caller records those separately.";
+
 /// The one sentence that asks for the note. Without it a model reads a system
 /// prompt and a wall of messages, and reliably writes commentary instead.
 const DIRECTIVE_COLD: &str = "Fold the span above into the note your instructions describe.";
@@ -81,9 +89,13 @@ pub fn render_fold(
     language: &str,
     span: Option<&SpanGuide<'_>>,
 ) -> (String, String) {
+    let notes = span.map(|guide| guide.notes).unwrap_or(0);
     let mut head = String::from(if cold { OPENING_COLD } else { OPENING_WARM });
     head.push_str(BODY);
-    let rules = head.replace("{language}", language);
+    if notes > 0 {
+        head.push_str(BODY_NOTES);
+    }
+    let rules = head.replace("{language}", language).replace("{notes}", &notes.to_string());
 
     // Where the stretch is, then the ask, then the one thing that must survive:
     // the last line is the one a model weighs most, and the focus is the most
@@ -115,8 +127,16 @@ fn guide_line(guide: &SpanGuide<'_>) -> String {
     } else {
         format!("the last {} messages above", guide.messages)
     };
+    let merge = if guide.notes > 0 {
+        format!(
+            " {} of these messages are earlier checkpoint notes to merge into the one note.",
+            guide.notes
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "The stretch to fold is {place}: from the {} message that begins \u{201c}{}\u{201d} through the {} message that begins \u{201c}{}\u{201d} ({turns}).",
+        "The stretch to fold is {place}: from the {} message that begins \u{201c}{}\u{201d} through the {} message that begins \u{201c}{}\u{201d} ({turns}).{merge}",
         guide.first_role, guide.first_text, guide.last_role, guide.last_text
     )
 }
@@ -134,6 +154,7 @@ mod tests {
             first_text: "make the kernel refuse a bad frame",
             last_role: "assistant",
             last_text: "all 51 tests pass",
+            notes: 0,
         }
     }
 
@@ -218,5 +239,17 @@ mod tests {
         let focus_at = directive.find("PROTECTED").expect("focus");
         assert!(guide_at < ask_at);
         assert!(ask_at < focus_at);
+    }
+
+    #[test]
+    fn a_note_merge_tells_the_model_it_is_folding_notes() {
+        let merging = SpanGuide { notes: 3, ..guide() };
+        let (rules, directive) = render_fold(true, None, "English", Some(&merging));
+        assert!(rules.contains("3 of the messages above are not raw turns"));
+        assert!(directive.contains("3 of these messages are earlier checkpoint notes"));
+        // A plain fold carries none of that wording.
+        let (plain, plain_directive) = render_fold(true, None, "English", Some(&guide()));
+        assert!(!plain.contains("checkpoint notes this plugin wrote earlier"));
+        assert!(!plain_directive.contains("earlier checkpoint notes"));
     }
 }

@@ -473,3 +473,14 @@ test('a log too short to hold a turn, or with no clock, answers nothing', () => 
   assert.equal(idleMinutes({ get seq() { return 2 }, eventAt: (seq) => (seq === 1 ? { type: 'turn/start' } : { type: 'turn/end', time: 1 }) }), undefined)
   assert.equal(idleMinutes(undefined), undefined)
 })
+
+test('a merged note names the child blocks it swallowed', () => {
+  const text = renderNote('the merged truth', { language: 'en', block: 'bmain', lines: 10, messages: 6, fromTurn: 1, toTurn: 4, merged: ['b1111111111', 'b2222222222'] })
+  assert.match(text, /merged 2 earlier notes/)
+  assert.match(text, /b1111111111/)
+  assert.match(text, /b2222222222/)
+  assert.match(text, /unfold any of them/)
+  // A plain note says nothing about merging.
+  const plain = renderNote('x', { language: 'en', block: 'bmain', lines: 3, messages: 2, fromTurn: 1, toTurn: 1 })
+  assert.doesNotMatch(plain, /merged/)
+})

@@ -44,6 +44,8 @@ window.__ModuleLoader__.load({
       growthRatioHint: "自上次折叠增长到窗口的这个比例就提醒；对 20 万窗口是 4 万，对 100 万窗口是 18 万（有上限）。",
       growthCeiling: "提醒阈值上限（token）",
       growthCeilingHint: "比例算出来的数不会超过这个值。",
+      noteFoldRatio: "笔记区折叠阈值（占窗口 %）",
+      noteFoldRatioHint: "已折叠笔记的总量占到窗口这个比例时，下一次折叠会把这些旧笔记一并折成一条更高层的笔记（unfold 仍能取回原文）。留空或填 0 则沿用上面的提醒阈值。",
       noticeStep: "未折叠时的再提醒间隔（token）",
       noticeStepHint: "一直不折，就每涨这么多再提醒一次，一次比一次明确（但都不会让你收工）。填 0 = 自动（阈值的 1/3）；填得再大也会被压到不超过阈值。",
       forceFoldAt: "强制折叠阈值（占窗口 %）",
@@ -123,6 +125,8 @@ window.__ModuleLoader__.load({
       growthRatioHint: "Remind once growth since the last fold reaches this share of the window: 40k of a 200k window, 180k of a million.",
       growthCeiling: "Reminder ceiling (tokens)",
       growthCeilingHint: "The share above never exceeds this many tokens.",
+      noteFoldRatio: "Note-zone fold threshold (% of window)",
+      noteFoldRatioHint: "When the folded notes' total tokens reach this share of the window, the next fold also folds every earlier note into one higher-level note (unfold still reaches the originals). Blank or 0 uses the reminder threshold above.",
       noticeStep: "Re-remind step while unfolded (tokens)",
       noticeStepHint: "Each further step of growth earns another, clearer reminder - none of them asks you to stop working. 0 = one third of the threshold; anything larger is clamped to it.",
       forceFoldAt: "Forced fold threshold (% of window)",
@@ -195,6 +199,7 @@ window.__ModuleLoader__.load({
           { key: "minFoldTokens", kind: "number", min: 100 },
           { key: "growthRatio", kind: "percent", min: 1 },
           { key: "growthCeiling", kind: "number", min: 1000 },
+          { key: "noteFoldRatio", kind: "percent", min: 0, allowEmpty: true },
           { key: "noticeStep", kind: "number", min: 0 },
           { key: "forceFoldAt", kind: "percent", min: 1 },
           { key: "noteLanguage", kind: "text" },
@@ -439,31 +444,38 @@ window.__ModuleLoader__.load({
             // The advice has to fit the field: "enter 0 to turn it off" is a dead end
             // on a floor of 100, which is five of the nine numbers here.
             if (String(raw).trim() === "") {
-              const floor = field.min === undefined ? 1 : field.min;
-              setError(field.min === 0
-                ? t("numberRequiredOff")
-                : t("numberRequiredMin").replace("{min}", String(floor)));
-              return;
+              if (field.allowEmpty) {
+                // An empty box on a field that opts in means 0 (which already carries
+                // the "use the reminder threshold" meaning), not "off" or an error.
+                out = 0;
+              } else {
+                const floor = field.min === undefined ? 1 : field.min;
+                setError(field.min === 0
+                  ? t("numberRequiredOff")
+                  : t("numberRequiredMin").replace("{min}", String(floor)));
+                return;
+              }
+            } else {
+              const number = Number(String(raw).trim());
+              // The floor comes from the schema (see the parity test): a form that
+              // accepts what the plugin will quietly clamp back to its default is a
+              // setting that reports "Saved" and does nothing.
+              const min = field.min === undefined ? 1 : field.min;
+              const max = field.kind === "percent" ? 100 : Number.POSITIVE_INFINITY;
+              if (!Number.isFinite(number) || number < min || number > max) {
+                setError(t(field.kind === "percent" ? "invalidPercent" : "invalidNumber")
+                  .replace("{min}", String(min))
+                  .replace("{max}", String(max)));
+                return;
+              }
+              // Flooring 3.7 to 3 while the message says "a whole number" saves the
+              // value and loses the intent. Say it instead.
+              if (field.kind === "number" && !Number.isInteger(number)) {
+                setError(t("integerRequired"));
+                return;
+              }
+              out = field.kind === "percent" ? number / 100 : number;
             }
-            const number = Number(String(raw).trim());
-            // The floor comes from the schema (see the parity test): a form that
-            // accepts what the plugin will quietly clamp back to its default is a
-            // setting that reports "Saved" and does nothing.
-            const min = field.min === undefined ? 1 : field.min;
-            const max = field.kind === "percent" ? 100 : Number.POSITIVE_INFINITY;
-            if (!Number.isFinite(number) || number < min || number > max) {
-              setError(t(field.kind === "percent" ? "invalidPercent" : "invalidNumber")
-                .replace("{min}", String(min))
-                .replace("{max}", String(max)));
-              return;
-            }
-            // Flooring 3.7 to 3 while the message says "a whole number" saves the
-            // value and loses the intent. Say it instead.
-            if (field.kind === "number" && !Number.isInteger(number)) {
-              setError(t("integerRequired"));
-              return;
-            }
-            out = field.kind === "percent" ? number / 100 : number;
           }
           if (field.kind === "text" && String(raw).trim() === "") ops.push({ op: "unset", path: [field.key] });
           else ops.push({ op: "set", path: [field.key], value: out });

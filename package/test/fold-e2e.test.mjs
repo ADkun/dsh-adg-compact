@@ -606,4 +606,105 @@ test('the log this plugin writes is a log the platform can load', async (t) => {
   // The bracket is not decoration: drop the start and the same log is refused.
   const withoutStart = events.filter((event) => event.type !== 'compaction/start')
   assert.throws(() => validator.assertReleasedV4Relationships(artifact(withoutStart), known), /compaction\/start/)
+
+// A session already holding two checkpoint notes, whose combined token weight
+// crosses the note-zone threshold (20% of the 100k window = 20k; the two notes are
+// 24k). The next fold must merge them into one higher-level note.
+function mergeSession() {
+  const note = (block, text) => ({ id: block, role: 'user', content: [{ type: 'text', text: text + ' (archived as block ' + block + ')' }], source: { kind: 'compact-checkpoint', block } })
+  const plain = (role, text) => {
+    const source = role === 'assistant' ? { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' } : { kind: role === 'system' ? 'system-prompt' : 'user' }
+    return { id: role + '-x', role, content: [{ type: 'text', text }], source }
+  }
+  const log = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'step/start', data: { turn: 1, step: 1 } },
+    { type: 'system/message', data: { turn: 1, step: 1, message: plain('system', 'you are a tool') } },
+    { type: 'user/message', data: note('b1111111111', 'old note one') },
+    { type: 'user/message', data: note('b2222222222', 'old note two') },
+    { type: 'user/message', data: plain('user', 'now continue the work') },
+    { type: 'assistant/message', data: { turn: 1, step: 1, message: plain('assistant', 'doing the work') } },
+    { type: 'step/end', data: { turn: 1, step: 1 } },
+    { type: 'turn/end', data: { turn: 1 } },
+    { type: 'turn/start', data: { turn: 2 } },
+    { type: 'step/start', data: { turn: 2, step: 1 } },
+    { type: 'user/message', data: plain('user', 'the new goal') },
+  ]
+  const events = log
+  // surface: system(2), note1(3), note2(4), user(5), assistant(6), goal(11)
+  const surfaceSeqs = [2, 3, 4, 5, 6, 11]
+  const appends = []
+  let nextSeq = events.length
+  const session = {
+    id: 'session-merge',
+    get seq() { return nextSeq },
+    surface: { nodes: surfaceSeqs },
+    eventAt(seq) { return events[seq] },
+    deriveEventMessage(event) { return event.data.message || event.data },
+    requestHeader() { return { config: { provider: 'deepseek', model: 'deepseek-chat' } } },
+    toolHistory() { return undefined },
+    append(type, data, options) {
+      const event = { seq: nextSeq, type, data, options }
+      appends.push(event)
+      // Keep options on the row so the validator sees the real surfaceOp replace.
+      events.push({ type, data, options })
+      nextSeq += 1
+      return { seq: event.seq }
+    },
+  }
+  return { session, appends, events, surfaceSeqs }
+}
+
+function mergeMeter() {
+  const tokens = { 2: 20, 3: 12000, 4: 12000, 5: 400, 6: 400, 11: 20 }
+  return {
+    measure() { return { totalTokens: 24840, nodes: Object.keys(tokens).map(Number).map((seq) => ({ seq, tokens: tokens[seq] })) } },
+    estimateMessage() { return 60 },
+    contextPressure() { return { contextWindow: 100000 } },
+  }
+}
+
+test('a fold that merges the notes lists the child blocks and stays loadable', async (t) => {
+  const { session, appends, events } = mergeSession()
+  const mount_ = mount({ meter: mergeMeter(), llm: fakeLlm([]) })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.status, 'folded')
+
+  const [start, summary, replacement, end] = appends
+  // The span began at the first note and swallowed both notes plus the raw turns.
+  assert.deepEqual(summary.data.shadowedSeqs, [3, 4, 5, 6])
+  assert.deepEqual(summary.data.shadowedRange, { start: 3, end: 6 })
+  // One note replaces that whole range, and it remembers where the children live.
+  assert.deepEqual(replacement.options.surfaceOp, { op: 'replace', startSeq: 3, endSeq: 6 })
+  assert.equal(replacement.data.source.kind, 'compact-checkpoint')
+  assert.equal(replacement.data.source.block, value.block)
+  const text = replacement.data.content[0].text
+  assert.match(text, /merged 2 earlier notes/)
+  assert.match(text, /b1111111111/)
+  assert.match(text, /b2222222222/)
+
+  // The platform reader accepts the log: the summary's shadowed span is the exact
+  // current surface slice, the replacement names every node it shadows, and the
+  // bracket is intact. This is the "folding the notes is legal" guarantee.
+  const validator = await loadValidator()
+  if (validator) {
+    const artifact = (rows) => ({
+      header: { version: 4, id: 'session-merge', createdAt: 1, isSeeded: false, delegationDepth: 0 },
+      inheritedEventCount: 0,
+      events: rows.map((row, seq) => ({
+        seq,
+        type: row.type,
+        data: row.data,
+        surfaceOp: row.options ? row.options.surfaceOp : 'append',
+        ...(row.options && row.options.sourceEventSeqs ? { sourceEventSeqs: row.options.sourceEventSeqs } : {}),
+      })),
+    })
+    const known = new Set(events.map((event) => event.type))
+    assert.doesNotThrow(() => validator.assertReleasedV4Relationships(artifact(events), known))
+  } else {
+    t.diagnostic('the platform validator is not installed; structural asserts above still ran')
+  }
+})
 })

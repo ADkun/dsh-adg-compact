@@ -42,6 +42,7 @@ const DEFAULTS = {
   protectMessages: 0,
   growthRatio: 0.2,
   growthCeiling: 180000,
+  noteFoldRatio: 0,
   noticeStep: 0,
   forceFoldAt: 0.9,
   coldCompactAfterMinutes: 15,
@@ -121,6 +122,7 @@ function loadSchema() {
         protectMessages: z.number().min(0).default(DEFAULTS.protectMessages).volatile(),
         growthRatio: z.number().min(0.01).max(1).default(DEFAULTS.growthRatio).volatile(),
         growthCeiling: z.number().min(1000).default(DEFAULTS.growthCeiling).volatile(),
+        noteFoldRatio: z.number().min(0).max(1).default(DEFAULTS.noteFoldRatio).volatile(),
         noticeStep: z.number().min(0).default(DEFAULTS.noticeStep).volatile(),
         forceFoldAt: z.number().min(0.01).max(1).default(DEFAULTS.forceFoldAt).volatile(),
         coldCompactAfterMinutes: z.number().min(0).default(DEFAULTS.coldCompactAfterMinutes).volatile(),
@@ -183,12 +185,18 @@ function resolveConfig(raw) {
     const parsed = Number(value)
     return Number.isFinite(parsed) && parsed > 0 && parsed <= 1 ? parsed : fallback
   }
+  // Like ratio, but zero is meaningful here: it asks for the reminder threshold.
+  const shareOrZero = (value, fallback) => {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : fallback
+  }
   const live = (read) => ({ enumerable: true, get: read })
   return Object.defineProperties({}, {
     enabled: live(() => (typeof pick('enabled') === 'boolean' ? pick('enabled') : DEFAULTS.enabled)),
     protectMessages: live(() => count(pick('protectMessages'), DEFAULTS.protectMessages, 0)),
     growthRatio: live(() => ratio(pick('growthRatio'), DEFAULTS.growthRatio)),
     growthCeiling: live(() => count(pick('growthCeiling'), DEFAULTS.growthCeiling, 1000)),
+    noteFoldRatio: live(() => shareOrZero(pick('noteFoldRatio'), DEFAULTS.noteFoldRatio)),
     noticeStep: live(() => count(pick('noticeStep'), DEFAULTS.noticeStep, 0)),
     forceFoldAt: live(() => ratio(pick('forceFoldAt'), DEFAULTS.forceFoldAt)),
     coldCompactAfterMinutes: live(() => count(pick('coldCompactAfterMinutes'), DEFAULTS.coldCompactAfterMinutes, 0)),
@@ -295,6 +303,21 @@ function replayMessage(node) {
   // refuse. Measured: 56 of 45,774 assistant messages in real logs are reasoning-only.
   if (content.length === 0) return undefined
   return trimmed
+}
+
+/**
+ * The archive block a checkpoint note names, so a merged note can list where each
+ * earlier note's original still lives. New notes carry it on their source; an older
+ * note only says it in its text ("block …" / "区块 …"), read here as a fallback. Every
+ * child block stays in the archive, so unfold reaches it either way.
+ */
+function blockOfNode(node) {
+  const source = node && node.message && node.message.source
+  if (source && typeof source.block === 'string' && source.block) return source.block
+  const content = node && node.message && Array.isArray(node.message.content) ? node.message.content : []
+  const text = content.map((block) => (block && typeof block.text === 'string' ? block.text : '')).join('\n')
+  const match = /(?:block|区块)\s+([A-Za-z0-9_-]+)/.exec(text)
+  return match ? match[1] : undefined
 }
 
 function message(error) {
@@ -567,10 +590,24 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   if (nodes.length === 0) {
     return { status: 'deferred', reason: 'nothing_foldable', foldable: 0, messages: 0, detail: describeReason('nothing_foldable', 0, { messages: cfg.protectMessages }, { advice: true }) }
   }
+  // The note zone: every checkpoint note already on the surface, by token. Once it has
+  // grown past its threshold the next fold merges them all, so the span begins before
+  // the first note instead of after the last. The window is the routed model's; an
+  // unknown one falls back to the ceiling, which keeps merging very rare.
+  let windowTokens = 0
+  try {
+    windowTokens = Number(pressureOf(meter, session).contextWindow) || 0
+  } catch {
+    windowTokens = 0
+  }
+  const noteZone = nodes.reduce((total, node) => total + (node.checkpoint ? node.tokens : 0), 0)
+  const noteAt = noteMergeThreshold(cfg, windowTokens)
+  const mergeNotes = noteZone > 0 && noteZone >= noteAt
   const planned = await call(kernel, 'plan', {
     protect_messages: cfg.protectMessages,
     min_fold_tokens: cfg.minFoldTokens,
     relax,
+    merge_notes: mergeNotes,
   }, planPayload(planNodes(nodes)), signal)
 
   const plan = planned.body
@@ -578,7 +615,8 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   // same: what did the planner actually see? One line answers it.
   log(
     'plan: ' + nodes.length + ' messages, ' + nodes.reduce((total, node) => total + node.tokens, 0) +
-    ' tokens, protect ' + cfg.protectMessages + ', floor ' + cfg.minFoldTokens + ' -> ' +
+    ' tokens, protect ' + cfg.protectMessages + ', floor ' + cfg.minFoldTokens +
+    (mergeNotes ? ', notes ' + noteZone + ' ≥ ' + noteAt + ' (merge eligible)' : '') + ' -> ' +
     (plan.reason ? String(plan.reason) : 'fold ' + String(plan.lower) + '..' + String(plan.upper) + ' (' + String(plan.tokens) + ' tokens)'),
   )
   const window = { messages: cfg.protectMessages }
@@ -665,6 +703,9 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
 
   // 3. Append the pricing record and the replacement adjacently.
   const compactionId = newCompactionId()
+  // Every earlier note the span swallowed keeps its own archived block; the merged
+  // note names them, so unfold still reaches each original through its child.
+  const mergedBlocks = span.filter((node) => node.checkpoint).map(blockOfNode).filter(Boolean)
   const noteMessage = userMessage({
     text: renderNote(note, {
       language: frame,
@@ -673,8 +714,9 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
       messages: span.length,
       fromTurn: span[0].turn,
       toTurn: span[span.length - 1].turn,
+      ...(mergedBlocks.length ? { merged: mergedBlocks } : {}),
     }),
-    source: { kind: 'compact-checkpoint', compactionId },
+    source: { kind: 'compact-checkpoint', compactionId, block },
   })
 
   let after = 0
@@ -918,6 +960,7 @@ function spanGuide(span) {
     first_text: snippet(first),
     last_role: String(last.role || 'unknown'),
     last_text: snippet(last),
+    notes: span.filter((node) => node && node.checkpoint).length,
   }
 }
 
@@ -1388,6 +1431,17 @@ function noticeArming(cfg, window) {
   const threshold = share > 0 ? Math.min(cfg.growthCeiling, share) : cfg.growthCeiling
   const step = cfg.noticeStep > 0 ? Math.min(cfg.noticeStep, threshold) : Math.max(1, Math.round(threshold / 3))
   return { threshold, step }
+}
+
+/**
+ * How big the folded notes may grow before the next fold merges them into one: the
+ * same "how much content is enough" story as the reminder threshold, turned on the
+ * note zone. A share of its own, or the reminder's when unset, under the same ceiling.
+ */
+function noteMergeThreshold(cfg, window) {
+  const ratio = cfg.noteFoldRatio > 0 ? cfg.noteFoldRatio : cfg.growthRatio
+  const share = window > 0 ? Math.round(window * ratio) : 0
+  return share > 0 ? Math.min(cfg.growthCeiling, share) : cfg.growthCeiling
 }
 
 // --------------------------------------------------- growth state (persisted)
