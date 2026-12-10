@@ -179,6 +179,23 @@ async function loadValidator() {
   return undefined
 }
 
+test('a host whose meter cannot price a message still counts the fold, and books no saving', async (t) => {
+  // A meter that can say how big the surface is but not what one message costs:
+  // the fold itself still has numbers (from the surface), yet the ledger must not
+  // turn a character guess into a saving it cannot measure (I38).
+  const priced = fakeMeter()
+  const meter = { measure: priced.measure, contextPressure: priced.contextPressure }
+  const { session } = fakeSession()
+  const mount_ = mount({ meter, llm: fakeLlm([]) })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.status, 'folded')
+  const record = (await mount_.provided.adgcStats.latest()).sessions['session-test']
+  assert.equal(record.folds, 1, 'the fold happened, so it is counted')
+  assert.equal(record.foldSaved, 0, 'a saving the meter could not price is 0, not a guess from another ruler')
+})
+
 test('a fold prices its span, then replaces it', async (t) => {
   const { session, appends } = fakeSession()
   const seen = []
@@ -306,6 +323,13 @@ test('the fold leaves its cost in the log and a record the banner can read', asy
   assert.deepEqual(record.usage, usage)
   assert.deepEqual(record.turns, [1, 1])
   assert.ok(record.endedAt >= record.startedAt)
+
+  // The ledger behind the composer strip takes the same fold, with the numbers the
+  // banner just reported: one fold, and what it took out of the spanned text.
+  const counted = (await mount_.provided.adgcStats.latest()).sessions['session-test']
+  assert.equal(counted.folds, 1)
+  assert.equal(counted.foldSaved, 12000 - 60)
+  assert.equal(counted.slims, 0)
 })
 
 test('a real fold persists the baseline, and a resumed session continues from it', async (t) => {
@@ -398,6 +422,9 @@ test('nothing is written when the span is too small', async (t) => {
   assert.equal(value.reason, 'too_small')
   assert.match(value.detail, /short of the minimum/)
   assert.equal(appends.length, 0)
+  // A fold that did not land is not a fold: the ledger has nothing to show, so the
+  // strip stays hidden rather than advertising a saving that never happened.
+  assert.deepEqual((await mount_.provided.adgcStats.latest()).sessions, {})
 })
 
 test('nothing is written when the note would not be smaller', async (t) => {

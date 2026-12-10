@@ -71,6 +71,34 @@ test('persists and replaces a session growth baseline', async (t) => {
   assert.equal(again.body.found, true)
 })
 
+test('the growth baseline and the ledger are two slots, listed one slot at a time', async (t) => {
+  const { kernel } = fresh(t)
+  await kernel.call('state.put', { session: 'sess-a' }, Buffer.from('{"tokens":100}'))
+  await kernel.call('state.put', { session: 'sess-a', slot: 'stats' }, Buffer.from('{"folds":2,"foldSaved":9000}'))
+  // No slot still means growth: every archive written before the ledger existed
+  // stores growth there, and a caller that never learned about slots keeps working.
+  assert.equal((await kernel.call('state.get', { session: 'sess-a' })).body.value, '{"tokens":100}')
+  assert.equal((await kernel.call('state.get', { session: 'sess-a', slot: 'stats' })).body.value, '{"folds":2,"foldSaved":9000}')
+  // Writing one slot leaves the other alone - the reason the ledger is a second
+  // table rather than a field in the baseline (counters only rise, the baseline is
+  // re-anchored, and a shared blob would let either write clobber the other).
+  await kernel.call('state.put', { session: 'sess-a' }, Buffer.from('{"tokens":250}'))
+  assert.equal((await kernel.call('state.get', { session: 'sess-a', slot: 'stats' })).body.value, '{"folds":2,"foldSaved":9000}')
+  await kernel.call('state.put', { session: 'sess-b', slot: 'stats' }, Buffer.from('{"folds":1}'))
+
+  // One call hands a fresh process every record of a slot, keyed the way the
+  // caller knows the session (its raw id, not the archive's hash).
+  const ledger = await kernel.call('state.list', { slot: 'stats' })
+  assert.deepEqual(ledger.body.items.map((item) => item.session).sort(), ['sess-a', 'sess-b'])
+  assert.equal(ledger.body.items.find((item) => item.session === 'sess-a').value, '{"folds":2,"foldSaved":9000}')
+  const growth = await kernel.call('state.list', {})
+  assert.deepEqual(growth.body.items.map((item) => item.session), ['sess-a'])
+
+  // An unknown slot is a named refusal, never an empty answer.
+  await assert.rejects(() => kernel.call('state.list', { slot: 'everything' }), (error) => error.code === 'bad_request')
+  await assert.rejects(() => kernel.call('state.get', { session: 'sess-a', slot: 'everything' }), (error) => error.code === 'bad_request')
+})
+
 test('stores a span, reads it back by line and by byte', async (t) => {
   const { kernel } = fresh(t)
   const put = await kernel.call('archive.put', { session: 's1', kind: 'fold' }, Buffer.from(SPAN))

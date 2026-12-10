@@ -36,6 +36,16 @@ window.__ModuleLoader__.load({
         invocation: { kind: "direct" },
         parameters: [],
         result: { mode: "src-json" },
+      }, {
+        // The composer's ledger, same zero-argument shape for the same reason: one
+        // call serves every Session, and the dock picks its own out of the table.
+        id: NS + "#stats",
+        service: "adgcStats",
+        namespace: "adgcStats",
+        method: "latest",
+        invocation: { kind: "direct" },
+        parameters: [],
+        result: { mode: "src-json" },
       }]),
     };
 
@@ -117,6 +127,10 @@ window.__ModuleLoader__.load({
       newsTook: "耗时 {sec} 秒",
       newsBlock: "块 {block}，unfold 可取回原文",
       newsTurns: "第 {from}–{to} 轮",
+      statsFolds: "折 {count}",
+      statsSlims: "裁 {count}",
+      statsSaved: "压 {tokens}",
+      statsDetail: "折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）",
       updateTitle: "更新与内核",
       updatePlugin: "插件版本",
       updateCheck: "检查更新",
@@ -216,6 +230,10 @@ window.__ModuleLoader__.load({
       newsTook: "took {sec}s",
       newsBlock: "block {block}; unfold brings the original back",
       newsTurns: "turns {from}–{to}",
+      statsFolds: "fold {count}",
+      statsSlims: "trim {count}",
+      statsSaved: "saved {tokens}",
+      statsDetail: "folds saved {fold} · trims saved {slim} · {segments} cuts ({lossy} lossy)",
       updateTitle: "Updates and kernel",
       updatePlugin: "Plugin version",
       updateCheck: "Check for updates",
@@ -722,6 +740,10 @@ window.__ModuleLoader__.load({
       tick: { flex: "none", color: "var(--dsw-alias-label-tertiary)" },
       chip: { flex: "none", padding: "0 6px", borderRadius: "999px", border: "1px solid var(--dsw-alias-border-l1)", fontSize: "11px", lineHeight: "18px" },
       close: { flex: "none", width: "18px", height: "18px", padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "14px", lineHeight: "1", cursor: "pointer", color: "var(--dsw-alias-label-tertiary)", background: "transparent", border: 0, borderRadius: "4px" },
+      // A plain reading in the composer's statistics row: the same size, line box
+      // and tertiary colour the shipped pills and the context meter use, so it
+      // sits between them without introducing a colour or a second type scale.
+      stat: { display: "inline-flex", alignItems: "center", flex: "none", minWidth: 0, fontSize: "calc(var(--dsh-content-font-size-secondary, 13px) - 1px)", lineHeight: "calc(20px + var(--dsh-content-font-delta-secondary, 0px))", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
     };
 
     /** 34k / 1.2M: a token count read in one glance. */
@@ -734,6 +756,27 @@ window.__ModuleLoader__.load({
       }
       const m = Math.round(total / 100000) / 10;
       return (Number.isInteger(m) ? String(m) : m.toFixed(1)) + "M";
+    }
+
+    /**
+     * A token saving read short: 999 / 1.2k / 3.4M / 1.0B / 2.5T.
+     *
+     * One decimal from k up, and a rounding that reaches 1000 of a unit promotes
+     * to the next one: 999,960 reads 1.0M, never 1000.0k.
+     */
+    function fmtSaved(value) {
+      let total = Math.max(0, Math.round(Number(value) || 0));
+      if (total < 1000) return String(total);
+      const units = ["k", "M", "B", "T"];
+      let index = 0;
+      let scaled = total / 1000;
+      let text = scaled.toFixed(1);
+      while (Number(text) >= 1000 && index < units.length - 1) {
+        index += 1;
+        scaled /= 1000;
+        text = scaled.toFixed(1);
+      }
+      return text + units[index];
     }
 
     /**
@@ -764,6 +807,49 @@ window.__ModuleLoader__.load({
       if (!answer || answer.ok !== true) return null;
       const value = answer.value;
       return value && typeof value === "object" && value.sessions ? value : null;
+    }
+
+    /** The ledger's table, unwrapped from the same {ok,value} envelope. */
+    function statsTableOf(answer) {
+      if (!answer || answer.ok !== true) return null;
+      const value = answer.value;
+      return value && typeof value === "object" && value.sessions ? value : null;
+    }
+
+    /** One Session's counters out of the ledger table, or null. */
+    function statsOf(table, sessionId) {
+      return table && table.sessions ? table.sessions[sessionId] || null : null;
+    }
+
+    /**
+     * The strip's reading, as data: 折 x 裁 y 压 z, in that order, separated by
+     * spaces. A count appears only when it is above zero; the saving appears as
+     * soon as either act has happened. Neither -> null, and the dock renders
+     * nothing at all - not an empty box, not a placeholder.
+     */
+    function statsLine(record, t) {
+      if (!record) return null;
+      const counter = (value) => {
+        const number = Math.round(Number(value) || 0);
+        return number > 0 ? number : 0;
+      };
+      const folds = counter(record.folds);
+      const slims = counter(record.slims);
+      if (folds === 0 && slims === 0) return null;
+      const foldSaved = counter(record.foldSaved);
+      const slimSaved = counter(record.slimSaved);
+      const parts = [];
+      if (folds > 0) parts.push(t("statsFolds").replace("{count}", String(folds)));
+      if (slims > 0) parts.push(t("statsSlims").replace("{count}", String(slims)));
+      parts.push(t("statsSaved").replace("{tokens}", fmtSaved(foldSaved + slimSaved)));
+      return {
+        text: parts.join(" "),
+        title: t("statsDetail")
+          .replace("{fold}", fmtSaved(foldSaved))
+          .replace("{slim}", fmtSaved(slimSaved))
+          .replace("{segments}", String(counter(record.segments)))
+          .replace("{lossy}", String(counter(record.lossy))),
+      };
     }
 
     /**
@@ -993,6 +1079,49 @@ window.__ModuleLoader__.load({
       });
     }
 
+    /**
+     * The dock entry under the composer card: 折 x 裁 y 压 z for this Session.
+     *
+     * It reads the ledger once on mount (a plugin reloaded mid-conversation shows
+     * the archive's counters before the Session has seen a turn), then follows a
+     * run once a second like the banner, so a fold or a trim lands in the strip
+     * inside the step that caused it. Nothing to say -> nothing rendered.
+     */
+    function SessionStatsDock(props) {
+      const t = typeof props.t === "function" ? props.t : ((key) => key);
+      const sessionId = typeof props.sessionId === "string" ? props.sessionId : "";
+      const latest = typeof props.latest === "function" ? props.latest : null;
+      const running = typeof props.useSession === "function" ? props.useSession(selectRunning) : false;
+      const [record, setRecord] = React.useState(null);
+      // A switched-to Session never inherits the previous one's counters.
+      React.useEffect(() => { setRecord(null); }, [sessionId]);
+      React.useEffect(() => {
+        if (!latest || !sessionId) return undefined;
+        let live = true;
+        let timer = null;
+        let followup = running ? 0 : 1;
+        const schedule = () => { if (live) timer = setTimeout(tick, 1000); };
+        const tick = async () => {
+          timer = null;
+          if (!live) return;
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") { schedule(); return; }
+          let table = null;
+          try { table = await latest(); } catch (error) { table = null; }
+          if (!live) return;
+          setRecord(statsOf(table, sessionId));
+          if (running) { schedule(); return; }
+          // Not running: this poll plus one more, then stop. A fold or trim that
+          // landed in the last step still reaches the strip.
+          if (followup > 0) { followup -= 1; schedule(); }
+        };
+        tick();
+        return () => { live = false; if (timer !== null) clearTimeout(timer); };
+      }, [latest, sessionId, running]);
+      const view = statsLine(record, t);
+      if (!view) return null;
+      return h("span", { "data-adgc-stats": "", title: view.title || undefined, style: n.stat }, view.text);
+    }
+
     function apply(ctx) {
       const t = ctx.locale.bind(NS);
       ctx.effect(() => ctx.locale.register(NS, { zh, en }), "dsh-adg-compact: dictionaries");
@@ -1016,12 +1145,17 @@ window.__ModuleLoader__.load({
       // before the namespace exists throws "without inject" and would blank the
       // composer row, so it stays empty until the mount resolves.
       let newsRemote;
+      let statsRemote;
       // A Remote call answers with an envelope: {ok:true, value} or {ok:false, error}.
       // The table lives in .value - reading it one level too high is how the banner
       // first shipped invisible.
       const latest = async () => {
         if (!newsRemote || typeof newsRemote.latest !== "function") return null;
         try { return newsTableOf(await newsRemote.latest()); } catch (error) { return null; }
+      };
+      const latestStats = async () => {
+        if (!statsRemote || typeof statsRemote.latest !== "function") return null;
+        try { return statsTableOf(await statsRemote.latest()); } catch (error) { return null; }
       };
       ctx.effect(() => {
         let disposed = false;
@@ -1031,8 +1165,8 @@ window.__ModuleLoader__.load({
           const unmount = await ctx.remote.$mount(REMOTE_CONTRIBUTION);
           if (disposed) { unmount(); return; }
           if (typeof ctx.inject !== "function") return;
-          // Two injects, not one: a namespace the Host cannot serve must not hold
-          // the other one back.
+          // One inject per namespace, not one for all: a namespace the Host cannot
+          // serve must not hold the others back.
           const followUpdate = ctx.inject(["remote.adgcUpdate"], (scope) => {
             publishUpdateRemote(scope.remote.adgcUpdate);
             return () => publishUpdateRemote(undefined);
@@ -1041,8 +1175,12 @@ window.__ModuleLoader__.load({
             newsRemote = scope.remote.adgcNews;
             return () => { newsRemote = undefined; };
           });
+          const followStats = ctx.inject(["remote.adgcStats"], (scope) => {
+            statsRemote = scope.remote.adgcStats;
+            return () => { statsRemote = undefined; };
+          });
           teardown = () => {
-            for (const follow of [followUpdate, followNews]) {
+            for (const follow of [followUpdate, followNews, followStats]) {
               try { if (follow && typeof follow.dispose === "function") follow.dispose(); } catch (error) { void error; }
             }
             unmount();
@@ -1072,9 +1210,14 @@ window.__ModuleLoader__.load({
       ctx.effect(
         () => ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-fold", order: 10, locale: NS, inject: () => ({ latest }) }, FoldNewsDock)),
         "dsh-adg-compact: fold news dock");
+      // The session ledger in the composer's statistics row: after the usage pill
+      // (order 1), before the context ring the bar appends after this list.
+      ctx.effect(
+        () => ctx.slots.inject("conversation.composer.dock", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: latestStats }) }, SessionStatsDock)),
+        "dsh-adg-compact: session stats dock");
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, newsTableOf, createNewsState, newsNext, FoldNewsView, FoldNewsDock };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, createNewsState, newsNext, FoldNewsView, FoldNewsDock, SessionStatsDock };
   },
 });

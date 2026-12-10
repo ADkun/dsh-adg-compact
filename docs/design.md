@@ -14,7 +14,7 @@ last_reviewed: 2026-12-09
 负责：
 - 自己算"能折哪一段"，不把区间选择交给模型（模型只给 `focus`）。
 - 用一次模型请求写笔记，把原文写进本地归档：块号内容寻址，`unfold` 原样读回，`recall` 全文检索。
-- 三个自动动作：增长提醒、临界强制折叠、会话静默后醒来时的冷折叠；并在输入框上方报这一次折叠的状态（正在摘要带秒数、折成多大、命中多少、没折成的原因——只报真等过模型的那次，几秒后自己消失）。
+- 三个自动动作：增长提醒、临界强制折叠、会话静默后醒来时的冷折叠；并在输入框上方报这一次折叠的状态（正在摘要带秒数、折成多大、命中多少、没折成的原因——只报真等过模型的那次，几秒后自己消失），在输入框下方报这本会话的账（折了几次、裁了几次工具输出、省了多少 token；按会话累计、落归档库、重载后仍在，一次都没发生过就整条不渲染）。
 - 在 `tools/post-execute` 里削过大的工具结果，只改模型看到的文字；被切掉的原文可暂存到独立的 `tool_spill` 存储（与折叠归档分表、分 payload 根），`unfold` 按块号取回。
 - 在设置页提供更新卡：检查插件版本、下载与当前版本匹配的内核、从 Releases 自更新插件；更新只替换安装副本的发布文件。
 - 一个只读视图 `budget`：占了多少、归档多少、这次能折多少。
@@ -127,10 +127,6 @@ stateDiagram-v2
     Archived --> Aborted: 替换被平台拒绝（start 与 summary 已写，补 end）
     Archived --> Applied: start、summary、替换三件写成功
     Applied --> Closed: 收尾标记写成功
-    note right of Applied
-        收尾标记写失败时停在 Applied：
-        只记日志，折叠仍算完成
-    end note
     Refused --> [*]
     Closed --> [*]
     Aborted --> [*]
@@ -205,16 +201,18 @@ stateDiagram-v2
 - 属性：`id`（= 本次 `compactionId`）、`phase`、`outcome`、`startedAt` / `endedAt`、`messages`、`before`、`after`、`block`、`model`、`warm`、`usage`、`turns`、`reason`。
 - 不变量：I32 只在摘要请求真的发出后才记（规划即拒不记、不弹）；I33 只报算出来的数，拿不到就留 `null`、客户端降级——绝不印 `undefined`，绝不把"没报 usage"写成 0%；I34 命中率 = `cacheRead ÷ (input + cacheRead + cacheWrite)`，三项互斥，`warm` 只证明前缀原样重放、不证明命中；chip 只在服务商报了 usage 时出现（需求原话：没报就不显示、不许写成 0%）；≥60% 写「缓存 X%」，其余写「未命中缓存」——真实的新输入/命中/写入桶只在悬停账单里给；I35 进程内、可丢、不落盘、不写日志、不参与折叠决策；I36 不改变折叠日志语义，`start` 仍在摘要之后写（提前写会留悬挂 start 变压缩锁），I13 一个字节不动。
 
+**`SessionStats`（会话台账，值对象）** 是它的反面：输入框下方那枚「折 x 裁 y 压 z」读的账，只增不减、按会话累计、落归档库（重载或重启后仍在；一次都没发生过就整条不渲染）。属性 `folds` / `foldSaved`（落地折叠次数与省下的 token）、`slims` / `slimSaved`（确实变小的工具输出次数与省下的 token）、`segments` / `lossy`（被切短的块数、其中行内字符截断的块数，只给悬停账单用）；存归档库的 `session_stats` 表（`session_hash` 主键 + `stats_json`），内核 `state.get` / `state.put` 按可选 `slot` 分两槽（缺省 `growth`，`stats` 指本表），`state.list` 整表按 `updated_at` 倒序取回，供新进程一次装填；`foldSpan` 落地后与 `tools/post-execute` 一轮削完时各记一次，首次 `adgcStats.latest()` 读库一次、之后进程内即真相源。不变量：I37 只记真正发生的动作（折被拒一次都不记、没变短的块不算裁）；I38 口径与横幅、上下文占用环同源（同一把平台启发式：折 = 同一次 `before − after`，裁 = 同一段文字被切前后的平台估计之差，内核的 `before/after` 只决定削多少、不直接进账；宿主没有平台 meter 时宁可不记，不拿另一把尺凑数）；I39 独立成表、独立成槽，绝不与增长基线共用一列（基线会被重锚下调、计数只增，挤进一个 blob 必有一方被悄悄覆盖）；I40 全程 best-effort（读不到就空账、写不进只记日志，绝不阻断折叠或工具返回，同 I35 那一条底线）；I41 旧内核不认这个槽时整个台账保持沉默（先发一次 `state.list` 探测，结果按内核进程终身缓存——一次拒绝即沉默到插件重载，宁可少一条统计也不赌第二次）：宁可整条不显示，也绝不把计数写进 `growth_json`——旧内核的 `state.put` 会忽略 `slot`、直接覆盖增长基线。
+
 ## 对外接口
 
 - 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）；`recall` 命中按所属块 `created_at` 升序（最新在最后）、每条前缀 `[YYYY-MM-DD HH:mm:ss]`（本地时间）；时间取自 `blocks.created_at`，无需新增存储——越新越靠后，旧信息一眼可辨，无需删块即可消除误导。
 - 用户命令 `/fold`（可选，仅当宿主组合了 `commands` 服务才注册）：handler 复用与 `fold` 工具相同的 `runFold` / `foldSpan`，`rawInput` 去首尾空白即 `focus`（空则不带）。折成或拒绝都以 `success` 回报（拒绝附原因，等同 `/compact` 的空历史），抛错才是 `error`；不产生新事件类型，也不写折叠四件套之外的任何事件。它与平台 `/compact` 各自是一套独立压缩引擎，可同时注册、名字不冲突，但两者之间没有跨引擎互斥。
-- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十三个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `state.get` / `state.put`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回）；失败统一 `{ok:false, code, message}`。
+- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十四个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `state.get` / `state.put` / `state.list`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回；三个 `state.*` 接受可选 `slot`：缺省 `growth`，`stats` 指会话台账，其它值报 `bad_request`）；失败统一 `{ok:false, code, message}`。
 - 配置 17 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。
 - 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续所有行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。减重分两段：**lossless 恒做**（`≥512` 字节、非报错 / 检索 / 非零退出）；**lossy 仅在 token 超过 `slimThresholdTokens`（默认 `8192`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
 - 增长提醒（模型可见）恒为英文，与折叠规则 / 指令同一原则——面向模型的行为引导不随会话语言变，否则同一段流程会中英混排；随内容语言变的只有笔记正文与笔记头（I7）。
 - 笔记输出预算由 `summaryBudgetPercent`（默认 `30`）决定：`maxTokens = round(before × 百分比 / 100)`，只作防跑飞的上限，不设下限也不设上限；不给模型任何目标长度参数（无 target），模型写到真话写完为止。
-- 两个前端通道都以本仓库的 `lib/*-service.mjs` 为准：更新卡（`update-service.mjs`）四个零参方法、失败一律收成 `{ok:false, reason, message}`，资产与版本规则在 `update.mjs`；折叠状态条（`news-service.mjs`）一个零参方法 `adgcNews.latest()` 返回 `{ sessions: { [sessionId]: FoldNews } }`（Remote 回答是 `{ok, value}` 信封，客户端取 `.value`，`ok:false` 当作没消息），客户端在会话运行中每秒取一次、结束后再取一次（当拍共两次），按 `id` 只播一次，刷新或换会话即清。
+- 三个前端通道都以本仓库的 `lib/*-service.mjs` 为准：更新卡（`update-service.mjs`）四个零参方法、失败一律收成 `{ok:false, reason, message}`，资产与版本规则在 `update.mjs`；折叠状态条（`news-service.mjs`）一个零参方法 `adgcNews.latest()` 返回 `{ sessions: { [sessionId]: FoldNews } }`（Remote 回答是 `{ok, value}` 信封，客户端取 `.value`，`ok:false` 当作没消息），客户端在会话运行中每秒取一次、结束后再取一次（当拍共两次），按 `id` 只播一次，刷新或换会话即清；输入框下方的会话台账（`stats-service.mjs`）同为零参 `adgcStats.latest()`，返回 `{sessions:{[id]:SessionStats}}`，与它共用一次 `$mount` 与同一种 `{ok,value}` 信封。
 - 平台契约不复写，只指向：折叠四事件、`surfaceOp`、`sourceEventSeqs` 归 `@deepseek-ai/dsh-session@0.2.2-rc.5`；日志关系归 `assertReleasedV4Relationships`；工具结果改写归 `assertToolResultRewrite`。
 ## 非功能红线
 
@@ -242,6 +240,7 @@ stateDiagram-v2
 | R20 | 工具输出减重：lossless 恒做、lossy 门槛默认 8192、尽量保留到门槛（最少分片、优先剥大块，标记成本计入取舍）；generic 按头尾比例兜底；碎片过多（>32 段省略）时退为连续头尾（1 段）——成功结果一律达门槛，真正的失败结果（isError/非零退出/检索）永不削 | [机检] `adgc` 的 `slim::tests::a_big_log_keeps_its_middle_error_and_lands_near_the_budget`、`repeated_short_lines_collapse_without_a_length_floor`、`code_shape_lands_under_the_threshold`、`table_shape_lands_under_the_threshold`、`a_wide_pretty_json_dump_lands_under_the_threshold`、`a_huge_stderr_tail_is_bounded`、`a_table_over_the_threshold_is_trimmed_not_returned_whole`；plugin 的削结果用例 | 削太狠会让模型为看一眼全貌多跑几轮；早先固定头尾+过切、代码/表格/宽 JSON/超大 stderr 形状超门槛却裁不动 |
 | R21 | recall 命中按块时间升序（最新在最后）并带本地时间戳；笔记头带「摘要于」时间 | [机检] `adgc-store` 的 `search_returns_context_and_cursor`（断言 Hit.created_at>0；升序由 blocks 的 ORDER BY created_at 保证）；`fold.test`「a note carries its summary time」 | 新、旧信息无时间标记时模型分不清谁过时；升序+时间戳让它一眼判新旧而无需删块 |
 | R22 | 折叠状态条只报内存里的现值，不写日志、不改 surface；折叠日志语义不为 UI 让步（start 仍在摘要之后） | [机检] fold-e2e 的四事件与平台校验用例仍绿；news 的存储与降级用例 | 状态条最容易诱人把 start 提前好让 UI 有进度；提前写 start 在模型调用崩溃时会留悬挂 start，被平台读成压缩锁 |
+| R23 | 会话台账独立成表、独立成槽（`session_stats` / `slot: stats`），绝不与增长基线共用一列；只记真正发生的动作、口径与横幅同源 | [机检] kernel 的「the growth baseline and the ledger are two slots…」；stats 的存取与降级用例；plugin 的削瘦入账与重载读回；fold-e2e 的折后读数与拒绝不记 | 基线会被重锚下调而计数只增；挤进一个 blob 时先写的一方会被另一方悄悄覆盖（需求当初的验收判据⑥就是要它别覆盖增长基线） |
 
 ## 测试与验证
 

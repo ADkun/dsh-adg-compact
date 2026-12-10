@@ -124,6 +124,7 @@ fn dispatch(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
         "spill.put" => spill_put_call(store, map, payload),
         "state.get" => state_get_call(store, map),
         "state.put" => state_put_call(store, map, payload),
+        "state.list" => state_list_call(store, map),
         "search" => search_call(store, map),
         "prompt.fold" => fold_call(map),
         "stats" => stats_call(store),
@@ -332,9 +333,28 @@ fn has_call(store: &Store, map: &Map<String, Value>) -> Reply {
     Ok((json!({ "present": store.has(block_id) || store.has_spill(block_id) }), Vec::new()))
 }
 
+/// The session-state slot a call names; growth when it names none.
+///
+/// Two slots share the methods instead of adding a parallel family: one keyed
+/// store, one shape of call. The growth baseline is the default because that is
+/// what every existing caller (and every stored archive) already means.
+fn state_slot<'a>(map: &'a Map<String, Value>) -> Result<&'a str, Fail> {
+    let slot = text_field(map, "slot").unwrap_or("growth");
+    match slot {
+        "growth" | "stats" => Ok(slot),
+        _ => Err(Fail::bad("slot must be growth or stats")),
+    }
+}
+
 fn state_get_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let session = text_field(map, "session").ok_or_else(|| Fail::bad("session is required"))?;
-    match store.get_state(session).map_err(fault)? {
+    let slot = state_slot(map)?;
+    let found = match slot {
+        "stats" => store.get_stats(session),
+        _ => store.get_state(session),
+    }
+    .map_err(fault)?;
+    match found {
         Some(value) => Ok((json!({ "found": true, "value": value }), Vec::new())),
         None => Ok((json!({ "found": false }), Vec::new())),
     }
@@ -342,9 +362,27 @@ fn state_get_call(store: &Store, map: &Map<String, Value>) -> Reply {
 
 fn state_put_call(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
     let session = text_field(map, "session").ok_or_else(|| Fail::bad("session is required"))?;
+    let slot = state_slot(map)?;
     let json = std::str::from_utf8(payload).map_err(|_| Fail::bad("state payload must be UTF-8"))?;
-    store.put_state(session, json).map_err(fault)?;
+    match slot {
+        "stats" => store.put_stats(session, json),
+        _ => store.put_state(session, json),
+    }
+    .map_err(fault)?;
     Ok((json!({ "saved": true }), Vec::new()))
+}
+
+/// Every stored value of one slot, newest first: the one call that lets a fresh
+/// plugin show old Sessions' counters before any of them has seen a turn.
+fn state_list_call(store: &Store, map: &Map<String, Value>) -> Reply {
+    let slot = state_slot(map)?;
+    let limit = number(map, "limit", 200).clamp(1, 2000) as usize;
+    let items = store.list_state(slot, limit).map_err(fault)?;
+    let rows: Vec<Value> = items
+        .into_iter()
+        .map(|(session, value)| json!({ "session": session, "value": value }))
+        .collect();
+    Ok((json!({ "items": rows }), Vec::new()))
 }
 
 fn search_call(store: &Store, map: &Map<String, Value>) -> Reply {

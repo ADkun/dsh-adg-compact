@@ -12,6 +12,8 @@ const scratch = join(pkg, '_tmp')
 function fakeContext(disposers, services = {}) {
   const tools = new Map()
   const handlers = new Map()
+  // What the plugin publishes for the client's Remote methods (adgcNews, adgcStats).
+  const provided = {}
   const ctx = {
     logger: {
       debug(line) {
@@ -35,6 +37,10 @@ function fakeContext(disposers, services = {}) {
     get(key) {
       return services[key]
     },
+    provide(key, service) {
+      provided[key] = service
+      return () => { delete provided[key] }
+    },
     // cordis mounts an optional plugin body once every requested service is
     // present; the /fold command opts in through exactly that seam.
     inject(deps, callback) {
@@ -45,27 +51,45 @@ function fakeContext(disposers, services = {}) {
       callback(scope)
     },
   }
-  return { ctx, tools, handlers }
+  return { ctx, tools, handlers, provided }
 }
 
 /**
- * Mount the plugin and make sure its kernel child dies with the test.
+ * Mount on a given archive, and tear down on demand.
  *
- * Each mount gets its own archive: two kernels on one SQLite file contend for the
- * write lock, and Windows keeps the handle open for a moment after the kill.
+ * A second mount on the same archive has to wait for the first kernel to die: two
+ * kernels on one SQLite file contend for the write lock, and Windows keeps the
+ * handle open for a moment after the kill. Teardown is idempotent so a test can
+ * close early and the cleanup hook can still run.
  */
+function mountOn(archive, config = {}, services = {}) {
+  const disposers = []
+  const { ctx, tools, handlers, provided } = fakeContext(disposers, services)
+  apply(ctx, { archive, ...config })
+  let closed = false
+  return {
+    tools,
+    handlers,
+    provided,
+    async close() {
+      if (closed) return
+      closed = true
+      for (const dispose of disposers.splice(0).reverse()) dispose()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    },
+  }
+}
+
+/** Mount the plugin on a scratch archive, and make sure its kernel dies with the test. */
 function mount(t, config = {}, services = {}) {
   mkdirSync(scratch, { recursive: true })
   const archive = mkdtempSync(join(scratch, 'plugin-'))
-  const disposers = []
-  const { ctx, tools, handlers } = fakeContext(disposers, services)
-  apply(ctx, { archive, ...config })
+  const mounted = mountOn(archive, config, services)
   t.after(async () => {
-    for (const dispose of disposers.reverse()) dispose()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await mounted.close()
     rmSync(archive, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
-  return { tools, handlers }
+  return mounted
 }
 
 test('declares what it needs and what it is called', () => {
@@ -308,6 +332,12 @@ function fakeMeter(readings) {
   return {
     measure: () => ({ totalTokens: readings.tokens }),
     contextPressure: () => (readings.window ? { contextWindow: readings.window } : {}),
+    // The platform's own cost of one message: four characters a token, plus role
+    // framing. Only the trim ledger reads it, and only to price what it removed.
+    estimateMessage: (message) => {
+      const text = (message.content || []).map((block) => (block.type === 'text' ? block.text : JSON.stringify(block))).join('')
+      return Math.ceil(text.length / 4) + 4
+    },
   }
 }
 
@@ -492,4 +522,65 @@ test('a custom cache lifetime moves the trigger', async (t) => {
   await stepOf(handlers, { session: wakingSession(6) }, 1)
   assert.equal(lines.filter((line) => /cold fold after 6 min idle/.test(line)).length, 1)
 })
+
+// ------------------------------------------------------------ the composer ledger
+//
+// The strip under the input box counts what actually happened: a trim that really
+// shortened a result, a fold that landed. It is persisted per Session, so a
+// reloaded plugin serves yesterday's counters before the Session has seen a turn.
+
+/** A result wide enough for the trimmer to cut, reused by both ledger tests. */
+const WIDE = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output').join('\n')
+
+const trimExec = (id) => ({ name: 'bash', signal: new AbortController().signal, agent: { session: { id } } })
+
+test('a trim lands in the ledger the composer strip reads', async (t) => {
+  const { handlers, provided } = mount(t, { slimThresholdTokens: 1000 }, { tokenMeter: fakeMeter({ tokens: 1000 }) })
+  const slim = handlers.get('tools/post-execute')
+  await slim(trimExec('sess-ledger-1'), { isError: false, content: [{ type: 'text', text: WIDE }] }, async () => ({ kind: 'accept' }))
+
+  const record = (await provided.adgcStats.latest()).sessions['sess-ledger-1']
+  assert.equal(record.slims, 1)
+  assert.ok(record.slimSaved > 1000, 'the saving is the platform estimate of the text that left')
+  assert.equal(record.segments, 1)
+  assert.equal(record.folds, 0, 'a Session that never folded has no folds')
+  // A Session that was never touched has no record at all: the strip stays hidden.
+  assert.equal((await provided.adgcStats.latest()).sessions['nobody'], undefined)
+})
+
+test('a result too small to cut is not counted', async (t) => {
+  const { handlers, provided } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  await slim(trimExec('sess-ledger-2'), { isError: false, content: [{ type: 'text', text: 'short output' }] }, async () => ({ kind: 'accept' }))
+  assert.deepEqual((await provided.adgcStats.latest()).sessions, {})
+})
+
+test('a reloaded plugin reads its counters back out of the archive', async (t) => {
+  mkdirSync(scratch, { recursive: true })
+  const meter = { tokenMeter: fakeMeter({ tokens: 1000 }) }
+  const archive = mkdtempSync(join(scratch, 'ledger-'))
+  // One cleanup hook, so the order of teardown never depends on registration.
+  const mounts = []
+  t.after(async () => {
+    for (const mounted of mounts.reverse()) await mounted.close()
+    rmSync(archive, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  })
+
+  const first = mountOn(archive, { slimThresholdTokens: 1000 }, meter)
+  mounts.push(first)
+  const slim = first.handlers.get('tools/post-execute')
+  await slim(trimExec('sess-kept'), { isError: false, content: [{ type: 'text', text: WIDE }] }, async () => ({ kind: 'accept' }))
+  const before = (await first.provided.adgcStats.latest()).sessions['sess-kept']
+  assert.equal(before.slims, 1)
+  await first.close()
+
+  // A fresh process on the same archive, with nothing folded or trimmed in it yet.
+  const second = mountOn(archive, { slimThresholdTokens: 1000 }, meter)
+  mounts.push(second)
+  const after = (await second.provided.adgcStats.latest()).sessions['sess-kept']
+  assert.deepEqual(after, before)
+  assert.equal((await second.provided.adgcNews.latest()).sessions['sess-kept'], undefined,
+    'the ledger survives a reload; the banner is news and does not')
+})
+
 

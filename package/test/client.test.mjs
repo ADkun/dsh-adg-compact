@@ -136,12 +136,12 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   }
 })
 
-test('it lands in all five places the UI can show it', () => {
+test('it lands in all six places the UI can show it', () => {
   const client = loadClient()
   const { ctx, registered } = fakeContext()
   client.apply(ctx)
   const names = registered.map((entry) => entry.meta.name).sort()
-  assert.deepEqual(names, ['conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
+  assert.deepEqual(names, ['conversation.composer.dock', 'conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
   const section = registered.find((entry) => entry.meta.name === 'settings.section')
   assert.equal(section.meta.id, client.NS)
   assert.equal(typeof section.component, 'function')
@@ -152,6 +152,14 @@ test('it lands in all five places the UI can show it', () => {
   assert.equal(dock.meta.order, 10)
   assert.equal(dock.meta.locale, client.NS)
   assert.equal(typeof dock.component, 'function')
+  // The ledger strip sits in the statistics row under the composer card, after
+  // the shipped usage pill (order 1) and before the context ring, which the bar
+  // renders after the whole list.
+  const ledger = registered.find((entry) => entry.meta.name === 'conversation.composer.dock')
+  assert.equal(ledger.meta.id, 'adgc-stats')
+  assert.equal(ledger.meta.order, 2)
+  assert.equal(ledger.meta.locale, client.NS)
+  assert.equal(typeof ledger.component, 'function')
 })
 
 test('one mounted contribution carries every zero-argument call the Host services answer', () => {
@@ -160,7 +168,7 @@ test('one mounted contribution carries every zero-argument call the Host service
   const client = loadClient()
   const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest')
   for (const descriptor of contribution.descriptors) {
     assert.equal(descriptor.invocation.kind, 'direct')
     assert.equal([...descriptor.parameters].length, 0)
@@ -171,8 +179,10 @@ test('one mounted contribution carries every zero-argument call the Host service
   }
   const update = contribution.descriptors.filter((entry) => entry.namespace === 'adgcUpdate')
   const news = contribution.descriptors.filter((entry) => entry.namespace === 'adgcNews')
+  const ledger = contribution.descriptors.filter((entry) => entry.namespace === 'adgcStats')
   assert.equal(update.length, 4)
   assert.equal(news.length, 1)
+  assert.equal(ledger.length, 1)
 })
 
 
@@ -267,6 +277,50 @@ test('token counts read short', () => {
   assert.equal(client.fmtTokens(3100), '3.1k')
   assert.equal(client.fmtTokens(34000), '34k')
   assert.equal(client.fmtTokens(1200000), '1.2M')
+})
+
+test('a saved-token count climbs k → M → B → T, one decimal, promoting at 1000', () => {
+  const client = loadClient()
+  assert.equal(client.fmtSaved(0), '0')
+  assert.equal(client.fmtSaved(999), '999')
+  assert.equal(client.fmtSaved(1000), '1.0k')
+  assert.equal(client.fmtSaved(1234), '1.2k')
+  assert.equal(client.fmtSaved(1250), '1.3k')
+  assert.equal(client.fmtSaved(999960), '1.0M')
+  assert.equal(client.fmtSaved(1200000), '1.2M')
+  assert.equal(client.fmtSaved(999999999), '1.0B')
+  assert.equal(client.fmtSaved(2500000000000), '2.5T')
+  // A negative or unusable figure is zero, never "-NaN".
+  assert.equal(client.fmtSaved(-5), '0')
+  assert.equal(client.fmtSaved(undefined), '0')
+})
+
+test('the strip reads 折 x 裁 y 压 z, and only counts what happened', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const t = (key) => ctx.dictionaries.zh[key]
+
+  // Nothing landed -> nothing at all: no empty box, no placeholder, no "0".
+  assert.equal(client.statsLine(null, t), null)
+  assert.equal(client.statsLine({}, t), null)
+  assert.equal(client.statsLine({ folds: 0, slims: 0, foldSaved: 0 }, t), null)
+
+  // A trim on its own still earns the strip: saving tokens is the reason it exists.
+  assert.equal(client.statsLine({ slims: 2, slimSaved: 400 }, t).text, '裁 2 压 400')
+
+  const foldsOnly = client.statsLine({ folds: 2, foldSaved: 34000 }, t)
+  assert.equal(foldsOnly.text, '折 2 压 34.0k')
+
+  const both = client.statsLine({ folds: 1, foldSaved: 12000, slims: 3, slimSaved: 400, segments: 4, lossy: 1 }, t)
+  assert.equal(both.text, '折 1 裁 3 压 12.4k')
+  // The hover bill splits the two savings and says what the trims cost.
+  assert.equal(both.title, '折叠省 12.0k · 削瘦省 400 · 裁 4 段（有损 1）')
+  assert.doesNotMatch(both.text + both.title, /undefined|null|NaN/)
+
+  // English is the same line in the same order.
+  const en = (key) => ctx.dictionaries.en[key]
+  assert.equal(client.statsLine({ folds: 1, foldSaved: 34000, slims: 2, slimSaved: 400 }, en).text, 'fold 1 trim 2 saved 34.4k')
 })
 
 test('the banner says one of exactly three states, and never prints undefined', () => {
@@ -366,6 +420,23 @@ test('a switched-to session with no news shows nothing, never the last one', () 
   assert.equal(state.record, null)
 })
 
+test('a switched-to session shows its own counters or nothing, never the last one', () => {
+  const client = loadClient()
+  const table = client.statsTableOf({ ok: true, value: { sessions: { a: { folds: 1, foldSaved: 5000 } } } })
+  assert.equal(client.statsOf(table, 'a').folds, 1)
+  // The other Session has no record: the strip renders nothing rather than
+  // inheriting the numbers the previous Session earned.
+  assert.equal(client.statsOf(table, 'b'), null)
+  assert.equal(client.statsOf(null, 'a'), null)
+  // An envelope that failed, or a value that is not a table, is no data at all.
+  assert.equal(client.statsTableOf({ ok: false, error: { message: 'boom' } }), null)
+  assert.equal(client.statsTableOf({ ok: true, value: {} }), null)
+  // And the dock itself renders nothing while it holds no record for this Session.
+  const t = (key) => key
+  assert.equal(client.SessionStatsDock({ t, sessionId: 'b', latest: async () => table }), null)
+  assert.equal(client.SessionStatsDock({ t, sessionId: '' }), null)
+})
+
 test('the row renders each state with role=status, and says nothing when empty', () => {
   const client = loadClient()
   const { ctx } = fakeContext()
@@ -398,6 +469,42 @@ test('the dock renders nothing at all until there is news', () => {
   // No record yet: the whole row is absent, not an empty one.
   assert.equal(client.FoldNewsDock({ t, sessionId: 'sess-a', latest: async () => null, useSession: () => false }), null)
   assert.equal(client.FoldNewsDock({ t }), null)
+})
+
+test('the ledger strip follows a run and never inherits another session', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const words = {
+    statsFolds: '折 {count}',
+    statsSlims: '裁 {count}',
+    statsSaved: '压 {tokens}',
+    statsDetail: '折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）',
+  }
+  const t = (key) => words[key]
+  let table = { a: { folds: 1, foldSaved: 12000, slims: 2, slimSaved: 400, segments: 3, lossy: 1 } }
+  const props = { t, sessionId: 'a', useSession: () => true, latest: async () => ({ sessions: table }) }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  assert.ok(strip, 'a Session with a ledger shows the strip')
+  assert.equal(renderToText(strip).join(''), '折 1 裁 2 压 12.4k')
+  assert.equal(strip.props.title, '折叠省 12.0k · 削瘦省 400 · 裁 3 段（有损 1）')
+
+  // A trim lands mid-run: the strip catches up within the second, which is the
+  // whole reason it polls instead of reading once.
+  table = { a: { folds: 1, foldSaved: 12000, slims: 3, slimSaved: 3000, segments: 4, lossy: 1 } }
+  clock.advance(1000)
+  await flush()
+  assert.equal(renderToText(findStats(mount.tree)).join(''), '折 1 裁 3 压 15.0k')
+
+  // The next Session has its own账 - or none at all. It never inherits these.
+  props.sessionId = 'b'
+  mount.rerender()
+  await flush()
+  assert.equal(findStats(mount.tree), null, 'nothing for a Session that has no ledger')
+  table = { b: { folds: 0, slims: 1, slimSaved: 900 } }
+  clock.advance(1000)
+  await flush()
+  assert.equal(renderToText(findStats(mount.tree)).join(''), '裁 1 压 900')
 })
 
 test('it mounts exactly one Remote contribution, never a second for the same package', async () => {
@@ -522,6 +629,15 @@ function loadWithHooks() {
     return { get tree() { return tree }, rerender: () => pass(), clock, props }
   }
   return { client: exports, clock, render }
+}
+
+/** The ledger strip's <span> inside the component tree. */
+function findStats(node) {
+  if (!node) return null
+  if (typeof node.type === 'function') return findStats(node.type(node.props))
+  if (node.props && node.props['data-adgc-stats'] !== undefined) return node
+  for (const child of node.children || []) { const found = findStats(child); if (found) return found }
+  return null
 }
 
 /** The banner's <div> inside the component tree (FoldNewsView is a stateless function). */

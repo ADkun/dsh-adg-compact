@@ -100,6 +100,8 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-K04 | KernelProcess | 每次 spawn 重新解析二进制路径 | I20 | `kernel.test`「the binary is looked up again for each spawn」 |
 | T-K08 | KernelProcess | 停止应答的内核被杀掉，下一次调用能拉起新的 | I19 | `kernel.test`「a kernel that stops answering is killed, and the next call starts a new one」 |
 | T-K09 | KernelProcess | 两个调用排队不交错：应答时最多只有一个在路上 | I18 | `kernel.test`「two calls in flight are queued, not interleaved」 |
+| T-C16 | SessionStats | 旧内核（不认 `slot`）下台账完全不写：先发一次 `state.list` 探测，探测失败即整条静默，绝不落到增长基线 | SessionStats·I41 | `stats.test`「an older kernel that does not know the slot turns the ledger off, not on」；[人] 真机：旧内核 + 新插件，折叠后 `session_state` 不变、状态条不出现 |
+| T-K10 | KernelProcess | `state.get` / `state.put` / `state.list` 的 `slot` 分两槽（缺省 growth / stats）：写入互不覆盖、`list` 按槽整表倒序列出、未知槽报 `bad_request` | SessionStats·I39 | `kernel.test`「the growth baseline and the ledger are two slots, listed one slot at a time」 |
 | T-K05 | KernelProcess | 头里的超长字段与畸形 UTF-8 都被安全处理 | — | `adgc` 的 `frame::tests` 三条 |
 | T-K06 | StagedBinary | 副本被运行；换源得新副本并淘汰旧份 | StagedBinary·I21 / ·I22 / ·I23 | `stage.test`「the kernel is copied out of the workspace and run from the copy」/「a rebuilt kernel gets its own copy and the old ones are pruned」 |
 | T-K07 | StagedBinary | 裸名、缺失文件、不可写缓存都不致命 | StagedBinary·I21 | `stage.test`「a missing or bare name is left alone」/「an unwritable cache keeps the original path and says so」 |
@@ -127,6 +129,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-S17 | Slim | 宽 JSON 对象转储（4000 键 pretty）超门槛后按字符兜底到 ≤ 门槛，不被结构性收缩原样放过 | R20 | `adgc` 的 `slim::tests::a_wide_pretty_json_dump_lands_under_the_threshold` |
 | T-S18 | Slim | 超大 `[stderr]` 尾段也被压到 ≤ 门槛（不再无界追加）；错误/告警密集的尾段同样退连续头尾到 ≤ 门槛 | R20 | `adgc` 的 `slim::tests::a_huge_stderr_tail_is_bounded`、`an_error_dense_stderr_tail_is_bounded` |
 | T-S19 | Slim | 门槛边缘(略超 8192)的表被裁到 ≤ 门槛，不退成 mode=none 原样 | R20 | `adgc` 的 `slim::tests::a_table_over_the_threshold_is_trimmed_not_returned_whole` |
+| T-S20 | Slim → 台账 | 削瘦被记进台账（次数 / 省下的 token / 段数；裁省按平台 `estimateMessage` 计，与横幅、占用环同源）；小到不用削的结果不记；同一归档重载后仍读得回 | SessionStats·I37 / ·I38 / ·I39 | `plugin.test`「a trim lands in the ledger the composer strip reads」/「a result too small to cut is not counted」/「a reloaded plugin reads its counters back out of the archive」 |
 
 ### 触发时机（冷路 / 强制折叠 / 提醒）
 
@@ -167,7 +170,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-C02 | 配置 | 中英词条齐全；表单拒绝的与 schema 拒绝的一致 | — | `client.test`「it offers both languages for every label it renders」/「the form refuses exactly what the schema refuses」 |
 | T-C03 | 配置 | 会话中途改值下一次调用即生效 | — | `plugin.test`「a setting saved mid-session is already in force on the next call」 |
 | T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
-| T-C05 | 界面 | 五个槽位都注册（含输入框上方的折叠状态条，id `adgc-fold`、order 10）；客户端与宿主同名 | — | `client.test`「it lands in all five places the UI can show it」/「the client names the same plugin the server does」 |
+| T-C05 | 界面 | 六个槽位都注册（输入框上方折叠状态条 id `adgc-fold`、order 10；输入框下方统计条 id `adgc-stats`、order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in all six places the UI can show it」/「the client names the same plugin the server does」 |
 | T-C06 | 工具 | 四个工具的 schema 与输出契约完整 | — | `plugin.test`「registers four tools with complete output contracts」/「the fold tool says why it needs a session」 |
 | T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
 | T-C08 | 总开关 | 关掉之后不碰任何东西 | — | `plugin.test`「a disabled plugin touches nothing」 |
@@ -175,6 +178,9 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-C10 | 界面 | 命中率 = `cacheRead ÷ (input + cacheRead + cacheWrite)`，三项互斥；服务商没报 usage 就不显示 chip，绝不写成 0% | FoldNews·I34 | `client.test`「the cache share is cacheRead over the three exclusive buckets」 |
 | T-C11 | FoldNews | 一条记录从 working 走到 folded / unchanged，没算出来的字段留 null；每会话一条、最多 8 条、可丢 | FoldNews·I32 / ·I33 / ·I35 | `news.test`「a fold is one record that walks from working to folded」/「a fold that did not land keeps the reason and loses nothing else」/「only the newest eight sessions are kept」 |
 | T-C12 | FoldNews | `adgcNews.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；折后能读回同一块号与成本 | FoldNews·I35 / ·I36 | `news.test`「the service serves the table, and a broken store is still not an error」/「a host without a Gateway keeps the fold and registers nothing」；`fold-e2e`「the fold leaves its cost in the log and a record the banner can read」 |
+| T-C13 | 界面 | 统计条只读三样：折 x / 裁 y / 压 z，空格分隔；只显示 >0 的项，皆 0 时整条不渲染；悬停给出折叠省 / 削瘦省 / 段数 / 有损；运行中每秒跟上新数、换会话不继承上一会话的数 | SessionStats·I37 / ·I38 | `client.test`「the strip reads 折 x 裁 y 压 z, and only counts what happened」/「a switched-to session shows its own counters or nothing, never the last one」/「the ledger strip follows a run and never inherits another session」 |
+| T-C14 | SessionStats | `adgcStats.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；存储坏了也只是空账 | SessionStats·I40 | `stats.test`「the service publishes one zero-argument method, and a broken store is not an error」/「a host without a Gateway keeps the ledger and registers nothing」/「a broken or junk archive starts the ledger empty instead of refusing」 |
+| T-C15 | SessionStats | 折叠落地才入账（省额与横幅同一组数字），被拒的折一条都不记 | SessionStats·I37 / ·I38 | `fold-e2e`「the fold leaves its cost in the log and a record the banner can read」/「nothing is written when the span is too small」 |
 
 ### 更新与内核下载
 
@@ -219,7 +225,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
 | 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04 |
-| 两个服务的方法与返回形状 | 设置页更新卡与折叠状态条（`client.js` 的 `REMOTE_CONTRIBUTION`，两个命名空间共用一次 `$mount`） | T-D07、T-C12、`client.test` |
+| 三个服务的方法与返回形状 | 设置页更新卡、折叠状态条与会话台账（`client.js` 的 `REMOTE_CONTRIBUTION`，三个命名空间共用一次 `$mount`） | T-D07、T-C12、T-C14、`client.test` |
 | 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
 
 ## 人工 review 项
@@ -263,6 +269,13 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | M-1 | 通过 | `dsh adgtry --json` 真会话读三份大文件后调 `fold`（9 条 → 1 条笔记，9,601 → 184 token，块 `bab8af96a12`）；日志四事件相邻有序（start → summary → 带 `surfaceOp: replace` 的 user/message → end），`compaction/summary.usage` 被平台校验器接受；`--session-id` resume 同会话，模型能看到那条笔记并继续 |
 | M-13 | 通过 | 真 web 实例折一次：出现「正在折叠对话 · 8 条消息 · 约 5.1k token / 已 4 秒」，折成后显示「已折叠 N 条消息 · Xk → Yk」+「缓存 97%」chip；与输入卡同宽同中线、一行 30px；8 秒后自行消失。芯片的 97% 来自真热路 usage（新输入 753 / 命中 21.1k / 输出 952），非猜测 |
 
+**下一版（未发布）真机留档（独立 headless profile，2026-12-11）**：本次新增输入框下方会话台账统计条（`client.js` 的 `SessionStatsDock`、`lib/stats-service.mjs`、内核 `session_stats` 表），折叠决策与减重规则未动，M-10 / M-12 继续适用。
+
+| 项 | 结果（未发布 · 独立 headless profile） | 复核做法与判据 |
+| --- | --- | --- |
+| M-14 | 通过 | 独立 profile（从现成 headless profile 复制，package 以 `link:` 指向开发树，archive 独立，`minFoldTokens 600`、`protectMessages 0`、`slimThresholdTokens 1500`、`summaryEffort low`）：run1 用 `read` 读 4 个中文大文件（各 11,532 字），run2 `--session-id` 复用同一会话调 `fold`（10 条 → 1 条笔记，4,862 → 125 token，块 `b72818cb4be`）。归档 `session_stats` 记 `folds 1 / foldSaved 4737 / slims 4 / slimSaved 10404 / segments 4 / lossy 4`，压 = 4,737 + 10,404 = 15,141；`foldSaved` 与横幅 4,862→125 完全一致，`slimSaved` 从内核尺下的 39,215 落到平台尺下的 10,404（同一段中文：平台估 2,883 / 内核估 11,089，约 3.8 倍）；同库 `session_state.growth_json` 仍是 11,628、独立一行未被覆盖；换一个进程重开同一归档（run2 就是新进程）读数累加正确 |
+| M-15 | 待用户 | 统计条在真实 web GUI 的落点（「用量」pill 与占用环之间）、字色与 hover 文案，刷新页面后肉眼确认 |
+
 本次由真机 GUI 抓出两个单测漏掉的缺陷并已修：同一 package 二次 `$mount` 被 typert 注册表拒绝（两个命名空间改用一次 `$mount`）、Remote 返回是 `{ok, value}` 信封而原代码把信封当表读（状态条因此恒不可见）。对应机检是 `client.test` 的「it mounts exactly one Remote contribution…」与「a Remote answer is unwrapped only when it succeeded」。
 
 ## 变更时要求
@@ -275,7 +288,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 用户命令入口（`/fold`） | `plugin.test` 的注册有无两条；`command.test` 的执行四条（四事件、focus 透传、空输入、拒绝为 success、无会话为 error） |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条、README 配置表，四处同改；T-C01 会自动抓到漏改 |
-| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染，以及用假时钟驱动有状态外壳的轮询/切会话清空/8s·20s 自动消失/悬停暂停；`news.test` 的存储与降级；`fold-e2e` 的"折后能读回记录"一条；design 的 FoldNews 不变量与 R22 同步 |
+| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |

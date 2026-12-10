@@ -126,6 +126,12 @@ impl Store {
              CREATE INDEX IF NOT EXISTS blocks_created ON blocks(created_at, block_id);
              CREATE TABLE IF NOT EXISTS session_state(
                 session_hash TEXT PRIMARY KEY, growth_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+             -- The composer's cumulative fold/trim counters. A separate table from
+             -- session_state on purpose: growth is re-anchored and rewritten during a
+             -- session, counters only ever go up. Sharing one blob would let either
+             -- write clobber the other.
+             CREATE TABLE IF NOT EXISTS session_stats(
+                session_hash TEXT PRIMARY KEY, stats_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS tool_spill(
                 block_id TEXT PRIMARY KEY, session_hash TEXT NOT NULL, kind TEXT NOT NULL,
                 created_at INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL,
@@ -424,6 +430,54 @@ impl Store {
             .context("put session state")?;
         Ok(())
     }
+
+    /// Read the persisted cumulative fold/trim counters for a session.
+    pub fn get_stats(&self, session: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT stats_json FROM session_stats WHERE session_hash = ?1")?;
+        let value = stmt
+            .query_row(params![session_key(session)], |row| row.get::<_, String>(0))
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Write (or replace) the cumulative fold/trim counters for a session.
+    pub fn put_stats(&self, session: &str, json: &str) -> Result<()> {
+        self.touch_session(session)?;
+        self.conn
+            .execute(
+                "INSERT INTO session_stats(session_hash, stats_json, updated_at) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(session_hash) DO UPDATE SET stats_json = ?2, updated_at = ?3",
+                params![session_key(session), json, now()],
+            )
+            .context("put session stats")?;
+        Ok(())
+    }
+
+    /// Every stored value of one session-state slot, newest first.
+    ///
+    /// The caller hydrates an in-memory view from this once per plugin load, so the
+    /// composer can show an old Session's counters before that Session has seen a
+    /// turn. The slot is a closed set, never caller-formatted SQL.
+    pub fn list_state(&self, slot: &str, limit: usize) -> Result<Vec<(String, String)>> {
+        let (table, column) = match slot {
+            "growth" => ("session_state", "growth_json"),
+            "stats" => ("session_stats", "stats_json"),
+            other => return Err(anyhow!("unknown state slot {other}")),
+        };
+        let sql = format!(
+            "SELECT s.raw_id, t.{column} FROM {table} t JOIN sessions s ON s.hash = t.session_hash
+             ORDER BY t.updated_at DESC LIMIT ?1"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
 }
 
 fn line_of(starts: &[usize], offset: usize) -> usize {
@@ -522,6 +576,26 @@ mod tests {
         assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("alpha"));
         store.put_state("s1", "beta").unwrap();
         assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("beta"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stats_state_is_separate_from_growth_and_lists_newest_first() {
+        let root = temp_root("stats-state");
+        let store = Store::open(&root).unwrap();
+        assert_eq!(store.get_stats("s1").unwrap(), None);
+        store.put_state("s1", "growth-one").unwrap();
+        store.put_stats("s1", "counters-one").unwrap();
+        // Two slots, one session: writing one never replaces the other.
+        assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("growth-one"));
+        assert_eq!(store.get_stats("s1").unwrap().as_deref(), Some("counters-one"));
+        store.put_stats("s1", "counters-two").unwrap();
+        assert_eq!(store.get_stats("s1").unwrap().as_deref(), Some("counters-two"));
+        assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("growth-one"));
+        // A list maps the opaque hash back to the raw id the Host keys Sessions by.
+        let listed = store.list_state("stats", 10).unwrap();
+        assert_eq!(listed, vec![("s1".to_string(), "counters-two".to_string())]);
+        assert!(store.list_state("nonsense", 10).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

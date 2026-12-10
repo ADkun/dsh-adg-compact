@@ -31,6 +31,7 @@ import { binaryCandidates, binaryName } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
 import { createFoldNews, registerNewsService } from './lib/news-service.mjs'
+import { createSessionStats, createSlotGate, registerStatsService } from './lib/stats-service.mjs'
 
 export const name = 'dsh-adg-compact'
 export const inject = ['tools']
@@ -399,6 +400,13 @@ export function apply(ctx, config) {
   const news = createFoldNews()
   ctx.effect(() => registerNewsService(ctx, { news, log }), NS + ': news service')
 
+  // The composer's ledger: per Session, how many folds landed and how much the
+  // folds and trims have taken out. Persistent (the archive holds it), unlike the
+  // news above. loadAll runs on the first read only, so an idle Composer pays
+  // nothing and a Session with no turn yet still shows its old counters.
+  const stats = createSessionStats({ loadAll: () => loadAllStats({ kernel, log }) })
+  ctx.effect(() => registerStatsService(ctx, { stats, log }), NS + ': stats service')
+
   const meter = () => ctx.get('tokenMeter')
   const llm = () => ctx.get('llm')
 
@@ -407,7 +415,7 @@ export function apply(ctx, config) {
   // instead of starting from zero. See ensureGrowthState / saveGrowthState.
   const baselines = new WeakMap()
 
-  const foldDeps = { cfg, kernel, meter, llm, log, baselines, news }
+  const foldDeps = { cfg, kernel, meter, llm, log, baselines, news, stats }
   ctx.effect(() => ctx.tools.register(foldTool(foldDeps)), NS + ': register fold')
   ctx.effect(() => ctx.tools.register(unfoldTool({ kernel })), NS + ': register unfold')
   ctx.effect(() => ctx.tools.register(recallTool({ cfg, kernel })), NS + ': register recall')
@@ -419,11 +427,11 @@ export function apply(ctx, config) {
     scope.effect(() => scope.commands.register(foldCommand(foldDeps)), NS + ': register the /fold command')
   })
 
-  const slimmer = createSlimmer({ cfg, kernel, log })
+  const slimmer = createSlimmer({ cfg, kernel, log, stats, meter })
   ctx.on('tools/post-execute', (exec, result, next) => slimmer(exec, result, next))
 
-  const forceFold = createForcedFold({ cfg, kernel, meter, llm, baselines, log, news })
-  const coldFold = createColdFolder({ cfg, kernel, meter, llm, baselines, log, news })
+  const forceFold = createForcedFold({ cfg, kernel, meter, llm, baselines, log, news, stats })
+  const coldFold = createColdFolder({ cfg, kernel, meter, llm, baselines, log, news, stats })
 
   // A notice rides the step it was computed for: appending after the inner
   // listener lets every other context source settle first.
@@ -546,8 +554,8 @@ function foldText(value) {
  * resume from the stale archive self-heals the same way.
  */
 async function runFold(deps, session, focus, signal) {
-  const { cfg, kernel, meter, llm, log, baselines, news } = deps
-  const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news })
+  const { cfg, kernel, meter, llm, log, baselines, news, stats } = deps
+  const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats })
   if (result.status === 'folded') {
     const settled = currentTokens(meter(), session)
     baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
@@ -654,7 +662,7 @@ function foldCommand(deps) {
  * only irreversible act - the append - comes last, after the note is known to be
  * smaller than what it replaces.
  */
-async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, signal, log, news = null }) {
+async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, signal, log, news = null, stats = null }) {
   const nodes = readSurface(session, meter)
   // An empty surface is not a kernel error: it is the ordinary answer for a
   // session that has barely started, and saying so beats a failed round trip.
@@ -880,6 +888,14 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     }
 
     if (news) news.landed(session)
+    // The fold is real, so the ledger takes it: one fold, and the tokens it took
+    // out - priced by the platform meter, like the banner and the trim side. A
+    // host with no meter still gets the fold counted, but its price is unknown,
+    // so it books 0 rather than a second ruler's guess (I38). Awaited (a few
+    // milliseconds) so a reload right after cannot lose it; the helper swallows
+    // its own failures, so this can never refuse the fold.
+    const priced = !!(meter && typeof meter.estimateMessage === 'function')
+    await recordFoldStat({ kernel, stats, log }, session, priced ? before - after : 0)
 
     log('folded ' + span.length + ' messages into ' + block + ' (' + before + ' -> ' + after + ' tokens, ' +
       (summary.warm ? 'warm prompt: the session prefix was reused' : 'cold prompt: rules, span and ask only') + ')')
@@ -1683,6 +1699,109 @@ async function saveGrowthState({ kernel, meter, baselines, log }, session) {
   else state.dirty = true
 }
 
+// --------------------------------------------------- session stats (persisted)
+//
+// The composer's ledger behind the dock: per Session, folds / trims / tokens
+// saved. It lives in its own table (`session_stats`), never in the growth
+// baseline's row: growth is re-anchored and rewritten during a session, counters
+// only go up, and one shared blob would let either write clobber the other (the
+// failure SessionStats·I39 forbids outright).
+//
+// Reads are one bulk call on the first client poll, so a Session opened right
+// after a reload shows its old counters before it has seen a turn; writes are one
+// best-effort call per counted act and never touch the conversation.
+
+/** Every persisted record, parsed; a row that will not decode is skipped. */
+async function loadAllStats({ kernel, log }) {
+  try {
+    const reply = await call(kernel, 'state.list', { slot: 'stats' })
+    const items = reply && reply.body && Array.isArray(reply.body.items) ? reply.body.items : []
+    const out = []
+    for (const item of items) {
+      if (!item || typeof item.session !== 'string' || typeof item.value !== 'string') continue
+      let record
+      try {
+        record = JSON.parse(item.value)
+      } catch {
+        continue
+      }
+      out.push({ session: item.session, record })
+    }
+    return out
+  } catch (error) {
+    log('stats read skipped: ' + message(error))
+    return []
+  }
+}
+
+async function writeStats(kernel, session, record, log) {
+  const id = sessionIdOf(session)
+  if (!id) return false
+  try {
+    await call(kernel, 'state.put', { session: id, slot: 'stats' }, Buffer.from(JSON.stringify(record), 'utf8'))
+    return true
+  } catch (error) {
+    log('stats write skipped: ' + message(error))
+    return false
+  }
+}
+
+/**
+ * Whether this kernel knows the ledger's slot - asked once per kernel process.
+ *
+ * A plugin updated on its own can meet an older core binary whose `state.put`
+ * ignores `slot` and writes into the growth baseline. Probe with a read; if the
+ * kernel predates `state.list`, the ledger goes quiet instead of corrupting a
+ * baseline that the reminder depends on.
+ */
+const statsSlotByKernel = new WeakMap()
+async function statsSlotsReady(kernel, log) {
+  let entry = statsSlotByKernel.get(kernel)
+  if (!entry) {
+    entry = { gate: createSlotGate((method, fields) => call(kernel, method, fields)), said: false }
+    statsSlotByKernel.set(kernel, entry)
+  }
+  const ok = await entry.gate()
+  if (!ok && !entry.said) {
+    entry.said = true
+    log('stats slot not understood by this kernel; the composer ledger stays off')
+  }
+  return ok
+}
+
+/** A landed fold, counted where it landed. Never throws, so it cannot refuse a fold. */
+async function recordFoldStat({ kernel, stats, log }, session, saved) {
+  if (!stats) return
+  try {
+    if (!(await statsSlotsReady(kernel, log))) return
+    const record = await stats.addFold(session, saved)
+    if (record) await writeStats(kernel, session, record, log)
+  } catch (error) {
+    log('fold stat skipped: ' + message(error))
+  }
+}
+
+/** A trim that really shortened a result. Never throws, so it cannot block a tool. */
+async function recordSlimStat({ kernel, stats, log }, session, delta) {
+  if (!stats) return
+  try {
+    if (!(await statsSlotsReady(kernel, log))) return
+    const record = await stats.addSlim(session, delta)
+    if (record) await writeStats(kernel, session, record, log)
+  } catch (error) {
+    log('trim stat skipped: ' + message(error))
+  }
+}
+
+/** The session a hook was handed, or undefined - quietly, unlike sessionOf. */
+function quietSessionOf(exec) {
+  try {
+    return sessionOf(exec)
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * What to say, or nothing.
  *
@@ -1725,7 +1844,7 @@ function growthText({ cfg, meter, baselines }, session) {
  * fails leaves the conversation untouched and lets the step proceed - an
  * exception here would turn a full window into a stopped session.
  */
-function createForcedFold({ cfg, kernel, meter, llm, baselines, log, news }) {
+function createForcedFold({ cfg, kernel, meter, llm, baselines, log, news, stats }) {
   const running = new WeakSet()
   return async function forceFold(session, signal) {
     if (!cfg.enabled || !session) return undefined
@@ -1740,7 +1859,7 @@ function createForcedFold({ cfg, kernel, meter, llm, baselines, log, news }) {
     try {
       // A forced fold drops the soft window: at the ceiling the choice is folding
       // or overflowing, and the newest user message is still protected.
-      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, relax: true, signal, log, news })
+      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, relax: true, signal, log, news, stats })
       if (result.status === 'folded') {
         const settled = currentTokens(service, session)
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
@@ -1771,7 +1890,7 @@ function createForcedFold({ cfg, kernel, meter, llm, baselines, log, news }) {
  * It fires at the first step of a turn and nowhere else: mid-turn the cache is
  * warm by definition, and the ordinary forced fold owns that decision.
  */
-function createColdFolder({ cfg, kernel, meter, llm, baselines, log, news }) {
+function createColdFolder({ cfg, kernel, meter, llm, baselines, log, news, stats }) {
   const running = new WeakSet()
   return async function coldFold(session, payload) {
     if (!cfg.enabled || !session || !payload) return false
@@ -1788,7 +1907,7 @@ function createColdFolder({ cfg, kernel, meter, llm, baselines, log, news }) {
     const quiet = Math.round(idle)
     try {
       const service = meter()
-      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, cold: true, signal: payload.signal, log, news })
+      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, cold: true, signal: payload.signal, log, news, stats })
       if (result.status === 'folded') {
         const settled = currentTokens(service, session)
         baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
@@ -1820,7 +1939,7 @@ function createColdFolder({ cfg, kernel, meter, llm, baselines, log, news }) {
 /** Tools whose results the model asked to read: never shortened. */
 const RECALL_LIKE = /search|recall|find|grep/i
 
-function createSlimmer({ cfg, kernel, log }) {
+function createSlimmer({ cfg, kernel, log, stats, meter }) {
   return async function slim(exec, result, next) {
     const decision = await next()
     if (!cfg.enabled || !result || result.isError) return decision
@@ -1870,6 +1989,20 @@ function createSlimmer({ cfg, kernel, log }) {
       return session
     }
 
+    // What the rebuilt result really saved, read with the platform's own heuristic
+    // - the same ruler that draws the context ring and the fold banner. The kernel's
+    // before/after only decide WHERE to cut; counting them here would add a second
+    // ruler to the same strip, and for CJK the two differ by ~3.8x. A block handed
+    // back whole saves nothing and does not count as a segment.
+    const estimateText = (text) => {
+      const service = meter && meter()
+      if (!service || typeof service.estimateMessage !== 'function') return null
+      const tokens = Number(service.estimateMessage({ role: 'tool', content: [{ type: 'text', text }] }))
+      return Number.isFinite(tokens) && tokens >= 0 ? tokens : null
+    }
+    let savedTokens = 0
+    let cutSegments = 0
+    let lossySegments = 0
     // Only the changed items ride the payload, in order, so the offset walks it.
     let offset = 0
     const rebuilt = []
@@ -1908,7 +2041,19 @@ function createSlimmer({ cfg, kernel, log }) {
         }
         text += blockId ? (charCut ? charHint(blockId) : spillHint(blockId)) : rereadHint()
       }
+      // The act counts either way; only its price needs the platform meter. No
+      // meter (or no estimateMessage) -> the saving reads 0, exactly like a fold
+      // whose before/after the meter could not price.
+      const beforeTokens = estimateText(texts[index])
+      const afterTokens = estimateText(text)
       rebuilt.push(text)
+      savedTokens += beforeTokens === null || afterTokens === null ? 0 : Math.max(0, beforeTokens - afterTokens)
+      cutSegments += 1
+      if (outcome.mode === 'lossy') lossySegments += 1
+    }
+    if (cutSegments > 0) {
+      const sess = quietSessionOf(exec)
+      if (sess) await recordSlimStat({ kernel, stats, log }, sess, { saved: savedTokens, segments: cutSegments, lossy: lossySegments })
     }
     return { kind: 'accept', content: rebuilt.map((text) => ({ type: 'text', text })) }
   }
