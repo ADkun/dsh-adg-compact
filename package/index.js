@@ -821,8 +821,13 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     // compaction lock, and a `compaction/summary` with no start before it makes the
     // whole session log unloadable - a fold that looks fine today and a session that
     // will not open tomorrow.
+    //
+    // The start and end also name the turn the compaction is enclosed by. Inside a
+    // turn that is the open one; a settled fold (/fold after the last turn/end) runs
+    // outside every turn and must name none - the platform refuses a start whose
+    // `turn` is not the open one, so the fallback is `null`, never the last turn.
     const state = turnState(session)
-    const lifecycle = { compactionId, turn: state.openTurn !== undefined ? state.openTurn : state.lastTurn || null }
+    const lifecycle = { compactionId, turn: state.openTurn !== undefined ? state.openTurn : null }
     session.append('compaction/start', lifecycle)
     try {
       const summaryEvent = session.append('compaction/summary', {

@@ -75,12 +75,15 @@ export function readSurface(session, meter) {
 }
 
 /**
- * The turn a log-recorded compaction belongs to: the open one, or the last one.
+ * The turn state a log-recorded compaction is judged against: the open turn (or
+ * none), plus the last turn that ever opened.
  *
- * `compaction/start` must name the turn it is enclosed by, and a start that
- * names nothing is a corrupt log. A fold runs inside a tool call, so the open
- * turn is normally right there; the last turn is the honest fallback for a log
- * whose `turn/end` already landed.
+ * A fold that runs inside a turn names that turn. A fold that runs after the last
+ * turn already ended - the /fold command at rest - runs outside every turn and must
+ * name none: `turn: null` is the platform's own value for a compaction with no open
+ * turn, and a start whose `turn` is not the open one makes the log corrupt. `lastTurn`
+ * is kept only to answer "has any turn happened yet" for the plan call; it is never
+ * a compaction owner.
  */
 export function turnState(session) {
   const state = { openTurn: undefined, lastTurn: 0 }

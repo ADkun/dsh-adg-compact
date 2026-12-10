@@ -20,7 +20,7 @@ const scratch = join(pkg, '_tmp')
  * pricing event must come first, the replacement must sit immediately after it,
  * and the replacement must name every node it shadows.
  */
-function fakeSession() {
+function fakeSession(options = {}) {
   // The log is shaped like a real one: a turn opens with turn/start and step/start,
   // a user message *is* its own data, and the two model-authored kinds wrap their
   // message beside the turn and step they belong to.
@@ -36,6 +36,13 @@ function fakeSession() {
     { type: 'step/start', data: { turn: 2, step: 1 } },
     { type: 'user/message', data: msg('user', 'now write it') },
   ]
+  // A settled log: every turn, including the newest, has already closed. This is the
+  // state /fold runs in when typed at rest, and the compaction it writes must name no
+  // turn - not the last turn number.
+  if (options.settled) {
+    log.push({ type: 'step/end', data: { turn: 2, step: 1 } })
+    log.push({ type: 'turn/end', data: { turn: 2 } })
+  }
   const events = log
   const surfaceSeqs = [2, 3, 4, 9]
   const appends = []
@@ -641,6 +648,43 @@ test('budget reports the window and the archive', async (t) => {
   assert.equal(value.min_fold_tokens, 8000)
   assert.equal(value.blocks, 0)
 })
+test('a fold after every turn has ended names no turn, and the log still loads', async (t) => {
+  // The reported corruption: /fold typed when the last turn had already closed. The
+  // compaction must name no turn (null), not the last turn number - the platform
+  // refuses a start whose turn is not the open one, so naming turn 2 here makes the
+  // whole session unloadable the next time it is opened.
+  const { session, appends, events } = fakeSession({ settled: true })
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm([]) })
+  t.after(mount_.close)
+
+  const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(value.status, 'folded')
+  const [start, , , end] = appends
+  assert.equal(start.type, 'compaction/start')
+  assert.equal(start.data.turn, null)
+  assert.equal(end.type, 'compaction/end')
+  assert.equal(end.data.turn, null)
+
+  const validator = await loadValidator()
+  if (!validator) {
+    t.diagnostic('the platform validator is not installed next to this CLI; skipped loader check')
+    return
+  }
+  const artifact = (rows) => ({
+    header: { version: 4, id: 'session-settled', createdAt: 1, isSeeded: false, delegationDepth: 0 },
+    inheritedEventCount: 0,
+    events: rows.map((row, seq) => ({
+      seq,
+      type: row.type,
+      data: row.data,
+      surfaceOp: row.options ? row.options.surfaceOp : 'append',
+      ...(row.options && row.options.sourceEventSeqs ? { sourceEventSeqs: row.options.sourceEventSeqs } : {}),
+    })),
+  })
+  const known = new Set(events.map((event) => event.type))
+  assert.doesNotThrow(() => validator.assertReleasedV4Relationships(artifact(events), known))
+})
+
 test('the log this plugin writes is a log the platform can load', async (t) => {
   const validator = await loadValidator()
   if (!validator) {
