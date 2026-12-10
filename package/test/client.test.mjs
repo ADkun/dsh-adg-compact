@@ -545,6 +545,41 @@ test('the ledger strip follows a run and never inherits another session', async 
   assert.equal(renderToText(findStats(mount.tree)).join(''), '裁 1 压 900')
 })
 
+test('the strip claims room the page can spare, and none it cannot', () => {
+  const client = loadClient()
+  // Everything in that row needs 573px of page; 640 is where the strip has ~67px
+  // of headroom for its counters to grow into before the host readings pay for it.
+  assert.equal(client.statsRowFits(390), false, 'a phone is no place for it')
+  assert.equal(client.statsRowFits(639), false)
+  assert.equal(client.statsRowFits(640), true)
+  assert.equal(client.statsRowFits(1666), true)
+  // A Host that cannot answer (no window, a test) is no reason to hide: guess
+  // nothing, render.
+  assert.equal(client.statsRowFits(0), true)
+  assert.equal(client.statsRowFits(undefined), true)
+  assert.equal(client.statsRowFits(Number.NaN), true)
+})
+
+test('a page too narrow for the strip hides it instead of narrowing the host readings', async () => {
+  const { client, render, resizeTo } = loadWithHooks()
+  const words = { statsFolds: '折 {count}', statsSlims: '裁 {count}', statsSaved: '压 {tokens}' }
+  const t = (key) => words[key] || key
+  const table = { a: { folds: 1, foldSaved: 12000, slims: 2, slimSaved: 400 } }
+  const props = { t, sessionId: 'a', useSession: () => false, latest: async () => ({ sessions: table }) }
+  resizeTo(390)
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  assert.equal(findStats(mount.tree), null, 'no strip on a phone, though the numbers are there')
+  // Rotated to a tablet: same Session, same numbers, now there is room to say them.
+  resizeTo(1024)
+  await flush()
+  assert.equal(renderToText(findStats(mount.tree)).join(''), '折 1 裁 2 压 12.4k')
+  // And back down to a phone, without a remount: out again.
+  resizeTo(360)
+  await flush()
+  assert.equal(findStats(mount.tree), null)
+})
+
 test('it mounts exactly one Remote contribution, never a second for the same package', async () => {
   // The client registry keys a contribution by package and refuses a reuse of the
   // name, so a second $mount for a second namespace silently breaks that
@@ -623,8 +658,21 @@ function loadWithHooks() {
     },
   }
   const require_ = createRequire(import.meta.url)
+  // The page's width and its resize channel: the strip listens on `window` for
+  // both, so the harness must be able to change them mid-test.
+  const viewport = { innerWidth: 0 }
+  const listeners = new Map()
   const sandbox = {
-    window: { __ModuleLoader__: { load: ({ factory }) => { exports = factory((id) => (id === 'react' ? react : require_(id))) } } },
+    window: {
+      get innerWidth() { return viewport.innerWidth },
+      addEventListener(type, fn) { listeners.set(type, (listeners.get(type) || []).concat(fn)) },
+      removeEventListener(type, fn) {
+        const rest = (listeners.get(type) || []).filter((entry) => entry !== fn)
+        if (rest.length) listeners.set(type, rest)
+        else listeners.delete(type)
+      },
+      __ModuleLoader__: { load: ({ factory }) => { exports = factory((id) => (id === 'react' ? react : require_(id))) } },
+    },
     console,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
@@ -666,7 +714,12 @@ function loadWithHooks() {
     pass()
     return { get tree() { return tree }, rerender: () => pass(), clock, props }
   }
-  return { client: exports, clock, render }
+  /** A page resize: set the width, then fire the event the strip listens on. */
+  function resizeTo(width) {
+    viewport.innerWidth = width
+    for (const fn of listeners.get('resize') || []) fn()
+  }
+  return { client: exports, clock, render, resizeTo, listeners }
 }
 
 /** The ledger strip's <span> inside the component tree. */

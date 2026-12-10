@@ -13,10 +13,9 @@ last_reviewed: 2026-12-11
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 193 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 195 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
-| 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
 
 三条前置：
 
@@ -184,6 +183,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-C14 | SessionStats | `adgcStats.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；存储坏了也只是空账 | SessionStats·I40 | `stats.test`「the service publishes one zero-argument method, and a broken store is not an error」/「a host without a Gateway keeps the ledger and registers nothing」/「a broken or junk archive starts the ledger empty instead of refusing」 |
 | T-C15 | SessionStats | 折叠落地才入账（省额与横幅同一组数字），被拒的折一条都不记 | SessionStats·I37 / ·I38 | `fold-e2e`「the fold leaves its cost in the log and a record the banner can read」/「nothing is written when the span is too small」 |
 | T-C17 | 清理面板 | 存活会话集从 `sessions` 目录与回收站索引读、UUID 归一；面板把报告读成一句话（已删会话数 / 暂存段数 / 块数 / 释放量），输入天数校验、二次点击确认 | R24 | `cleanup.test` 的 `scanLiveSessionIds` / `normalizeSessionId`；`client.test`「the cleanup panel reads a report into one sentence」 |
+| T-C18 | 界面 | 页面窄于 640px 时统计条整条不渲染（不再把宿主读数挤成省略号）；视口变宽带回来、再变窄再让位，全程不重挂载；宿主没有窗口时按宽处理 | SessionStats·I43 | `client.test`「the strip claims room the page can spare, and none it cannot」/「a page too narrow for the strip hides it instead of narrowing the host readings」 |
 
 ### 更新与内核下载
 
@@ -250,6 +250,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | M-11 | 真机：从父会话「创建分支会话」，子会话首步增长从自身 token 起算（不继承父，符合平台约束）；父子之后各算各的 | 发版人 |
 | M-12 | 真机：一个会话反复折到积累出多张笔记后，下一次折叠把全部旧笔记并成一条更高层笔记（现在有笔记就并、无阈值）；新笔记头列出被吞各块号与「摘要于」时间，`unfold` 任一子块号仍取回原始字节；平台能重开该会话 | 发版人 |
 | M-13 | 真机：折一次时输入框上方出现「正在折叠对话 · … · 已 N 秒」，折成后显示「已折叠 N 条消息 · Xk → Yk」与命中率 chip，8 秒后自己消失；强制折到 90% 时按输入框「停止」，状态条 1 秒内消失；没折成时显示原因与「对话未改动」，20 秒后消失 | 发版人 |
+| M-17 | 真机：手机宽度（页面 ≤640px）下统计条整条不显示，输入框下方那行只剩宿主自己的读数与占用环，且「N 轮 … 步」不再被压成只剩几个字；把窗口拉宽到 640px 以上它自动回来，缩回去再让位 | 发版人 |
 
 ## 真机验证留档
 
@@ -262,8 +263,6 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | M-12 | 通过 | 连续多次 `fold` 累积成多张笔记；有笔记后下一次折叠即把旧笔记并成一条（无阈值），新笔记头列出被吞块号与「摘要于」时间，`unfold` 任一子块取回原文；平台能重开该会话 |
 
 说明：为在短会话里可观测 M-10 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `minFoldTokens` 并置 `summaryEffort: low`（M-12 现在有笔记就并，无需阈值）；被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立。
-
-版本沿用：v0.4.0 只改工具输出减重与暂存（`slim.rs`、`shape.rs`、store 的 `tool_spill`、server 的 `spill.put`），当时折叠决策未动，故 v0.3.1 的 M-1 / M-10 / M-12 结论对 v0.4.0 继续适用。**v0.4.1 起折叠决策有变**：规划器改由 `Tail` / `open_turn` 判定保护区间（`plan.rs`、`fold.mjs`、`index.js` 的 open_turn 接线），"折哪一段"与 M-1 / M-12 直接相关，发 v0.4.1 前应按上表判据重跑 M-1 与 M-12；作者已在另一真机会话中验证功能通过，但未留正式判据，发版时应补跑并记录。
 
 **v0.6.0 真机留档（本机 Windows，2026-12-10）**：本次只新增折叠状态条（`client.js` 的 `FoldNewsDock` 与 `lib/news-service.mjs`），不碰折叠决策本身，故 M-10 / M-12 的 v0.3.1 结论继续适用。
 
@@ -279,20 +278,19 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | M-14 | 通过 | 独立 profile（从现成 headless profile 复制，package 以 `link:` 指向开发树，archive 独立，`minFoldTokens 600`、`protectMessages 0`、`slimThresholdTokens 1500`、`summaryEffort low`）：run1 用 `read` 读 4 个中文大文件（各 11,532 字），run2 `--session-id` 复用同一会话调 `fold`（10 条 → 1 条笔记，4,862 → 125 token，块 `b72818cb4be`）。归档 `session_stats` 记 `folds 1 / foldSaved 4737 / slims 4 / slimSaved 10404 / segments 4 / lossy 4`，压 = 4,737 + 10,404 = 15,141；`foldSaved` 与横幅 4,862→125 完全一致，`slimSaved` 从内核尺下的 39,215 落到平台尺下的 10,404（同一段中文：平台估 2,883 / 内核估 11,089，约 3.8 倍）；同库 `session_state.growth_json` 仍是 11,628、独立一行未被覆盖；换一个进程重开同一归档（run2 就是新进程）读数累加正确 |
 | M-15 | 待用户 | 统计条在真实 web GUI 的落点（「用量」pill 与占用环之间）、字色与 hover 文案，刷新页面后肉眼确认 |
 | M-16 | 通过 | 独立 web profile（adgcleanweb，link: 开发树、归档隔离、minFoldTokens 600）：设置→上下文折叠→清理面板可见（天数额 30、`?` 说明已删会话数据也会删）；点「立即清理」变「再点一次确认」，4 秒不点自动退回；两次点完显示「已清理 1 个已删会话、2 段暂存、1 个折叠块，释放 68」。归档核对：孤儿块/孤儿暂存/活会话 40 天老暂存均删，活会话折叠块与新暂存保留，sessions 仅剩活会话。 |
-
-本次由真机 GUI 抓出两个单测漏掉的缺陷并已修：同一 package 二次 `$mount` 被 typert 注册表拒绝（两个命名空间改用一次 `$mount`）、Remote 返回是 `{ok, value}` 信封而原代码把信封当表读（状态条因此恒不可见）。对应机检是 `client.test` 的「it mounts exactly one Remote contribution…」与「a Remote answer is unwrapped only when it succeeded」。
+| M-17 | 通过 | 真 web GUI（web profile，package 以 `link:` 指向开发树）：手机尺寸 390×844 下输入框下方只剩宿主自己的两枚读数与占用环，统计条整条不在；同一页面把视口按 1666 → 600 → 390 → 640 → 1666 逐档改并触发 `resize`，统计条严格按 640 阈值显隐（600 / 390 不在，640 / 1666 在「折 1 裁 113 压 167.1k」），全程未重挂载；`documentElement.scrollWidth == innerWidth`，无横向溢出。窄屏行宽 358px（=390 − 两侧各 16px）下宿主两枚读数的可见宽度从 33px / 44px 回到 91px / 111px——让出来的正是统计条那 113px |
 
 ## 变更时要求
 
 | 改什么 | 必须补什么 |
 | --- | --- |
-| 规划规则 | `adgc-core` 的 `plan` 用例，外加一条 `fold-e2e` 端到端 |
+| 规划规则 | `adgc-core` 的 `plan` 用例，外加一条 `fold-e2e` 端到端；动了保护区判定（v0.4.1 起由 `Tail` / `open_turn` 决定"折哪一段"）还要按 M-1 / M-12 的判据在真机重跑并留档——只做过临时验证不算 |
 | 笔记区合并 | `adgc-core` 的 `plan` 用例（`merge_notes` 开关两态；现在有笔记即置真、无阈值）+ `prompt` 用例（含笔记措辞）+ `fold-e2e` 的「合并折仍被平台校验器接受」用例 |
 | 提示词模板 | `adgc-core` 的 `prompt` 用例（冷热各一），外加 `fold-e2e` 的 focus 用例 |
 | 用户命令入口（`/fold`） | `plugin.test` 的注册有无两条；`command.test` 的执行四条（四事件、focus 透传、空输入、拒绝为 success、无会话为 error） |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条，三处同改；T-C01 会自动抓到漏改 |
-| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |
+| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、统计条窄页让位（`statsRowFits` 阈值与视口变化翻转）、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |

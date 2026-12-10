@@ -1217,13 +1217,45 @@ window.__ModuleLoader__.load({
       });
     }
 
+    // -------------------------------------------------------- the strip's room
+    // The statistics row under the composer is one line that never wraps, and
+    // the host shares it: two readings and a context ring sit there with 折 x
+    // 裁 y 压 z, 12px apart. The row shrinks to fit and keeps everyone at their
+    // natural width until their sum passes the page, and then it is the host's
+    // own numbers that give way first - they are the ones allowed to ellipsize.
+    // On a 390px phone the shipped row read "2 轮…" and "10M …" beside a fully
+    // drawn strip: our numbers were eating theirs.
+    // Measured on a 1666px page ("折 1 裁 113 压 167.1k"): 113px strip + 154px
+    // and 171px host readings + 61px context ring + three 12px gaps = 535px of
+    // row, and the composer keeps 16px of clearance on each side - 567px of page
+    // holds it all. Longer counters (折 101 裁 232 压 1.2M) reach ~600px, so 640
+    // leaves room for them to grow. Under it the strip is not rendered at all:
+    // a reading that eats the host's readings is not worth having.
+    const STATS_MIN_PAGE_WIDTH = 640;
+
+    /** Whether the page is wide enough for the strip beside the host's readings. */
+    function statsRowFits(width) {
+      const page = Number(width);
+      // Nothing to ask (a Host without a window, a test): render, never hide by guess.
+      if (!Number.isFinite(page) || page <= 0) return true;
+      return page >= STATS_MIN_PAGE_WIDTH;
+    }
+
+    /** The page's inner width, or 0 when this Host has no window to measure. */
+    function pageWidth() {
+      if (typeof window === "undefined") return 0;
+      const size = Number(window.innerWidth);
+      return Number.isFinite(size) && size > 0 ? size : 0;
+    }
+
     /**
      * The dock entry under the composer card: 折 x 裁 y 压 z for this Session.
      *
      * It reads the ledger once on mount (a plugin reloaded mid-conversation shows
      * the archive's counters before the Session has seen a turn), then follows a
      * run once a second like the banner, so a fold or a trim lands in the strip
-     * inside the step that caused it. Nothing to say -> nothing rendered.
+     * inside the step that caused it. Nothing to say -> nothing rendered; no
+     * room for it -> nothing rendered either (see STATS_MIN_PAGE_WIDTH).
      */
     function SessionStatsDock(props) {
       const t = typeof props.t === "function" ? props.t : ((key) => key);
@@ -1231,6 +1263,16 @@ window.__ModuleLoader__.load({
       const latest = typeof props.latest === "function" ? props.latest : null;
       const running = typeof props.useSession === "function" ? props.useSession(selectRunning) : false;
       const [record, setRecord] = React.useState(null);
+      // Whether this page can hold the strip at all. A phone rotated, a window
+      // dragged or a sidebar folded changes that without this Session changing,
+      // so it is re-decided on every viewport change, not once at mount.
+      const [fits, setFits] = React.useState(() => statsRowFits(pageWidth()));
+      React.useEffect(() => {
+        if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+        const read = () => setFits(statsRowFits(pageWidth()));
+        window.addEventListener("resize", read);
+        return () => { window.removeEventListener("resize", read); };
+      }, []);
       // A switched-to Session never inherits the previous one's counters.
       React.useEffect(() => { setRecord(null); }, [sessionId]);
       React.useEffect(() => {
@@ -1256,7 +1298,8 @@ window.__ModuleLoader__.load({
         return () => { live = false; if (timer !== null) clearTimeout(timer); };
       }, [latest, sessionId, running]);
       const view = statsLine(record, t);
-      if (!view) return null;
+      // Nothing to say, or nowhere to say it.
+      if (!view || !fits) return null;
       return h("span", { "data-adgc-stats": "", title: view.title || undefined, style: n.stat }, view.text);
     }
 
@@ -1372,6 +1415,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, createNewsState, newsNext, FoldNewsView, FoldNewsDock, SessionStatsDock, CleanupCard, cleanupResultText };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, SessionStatsDock, CleanupCard, cleanupResultText };
   },
 });
