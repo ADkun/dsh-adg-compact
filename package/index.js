@@ -1,11 +1,12 @@
 /**
- * dsh-adg-compact - four tools and two hooks over a Rust kernel.
+ * dsh-adg-compact - four tools, a /fold command, and two hooks over a Rust kernel.
  *
  * fold      fold a settled span of the conversation into one note, archive the
  *           original, leave the cached prompt prefix alone.
  * unfold    read an archived span back, whole or by line range.
  * recall    full-text search across every archived span, with context lines.
  * budget    how full the context is, what the archive holds, what fold protects.
+ * /fold     the same fold as a human command: type it, optionally with a focus.
  *
  * Plus two automatic behaviours: a growth notice when the context has grown by a
  * configured step without a fold, and shape-aware slimming of oversized tool
@@ -406,10 +407,17 @@ export function apply(ctx, config) {
   // instead of starting from zero. See ensureGrowthState / saveGrowthState.
   const baselines = new WeakMap()
 
-  ctx.effect(() => ctx.tools.register(foldTool({ cfg, kernel, meter, llm, log, baselines, news })), NS + ': register fold')
+  const foldDeps = { cfg, kernel, meter, llm, log, baselines, news }
+  ctx.effect(() => ctx.tools.register(foldTool(foldDeps)), NS + ': register fold')
   ctx.effect(() => ctx.tools.register(unfoldTool({ kernel })), NS + ': register unfold')
   ctx.effect(() => ctx.tools.register(recallTool({ cfg, kernel })), NS + ': register recall')
   ctx.effect(() => ctx.tools.register(budgetTool({ cfg, kernel, meter })), NS + ': register budget')
+  // A second, human-driven door onto the same fold: `/fold`, optionally with a focus.
+  // It rides in only where a command registry is composed, so a host without one still
+  // gets the four tools and the automatic behaviours and nothing breaks.
+  ctx.inject(['commands'], (scope) => {
+    scope.effect(() => scope.commands.register(foldCommand(foldDeps)), NS + ': register the /fold command')
+  })
 
   const slimmer = createSlimmer({ cfg, kernel, log })
   ctx.on('tools/post-execute', (exec, result, next) => slimmer(exec, result, next))
@@ -509,8 +517,35 @@ function currentTokens(meter, session) {
 
 // ------------------------------------------------------------------ fold tool
 
-function foldTool(deps) {
+/** The one line a fold prints, whoever ran it: the tool or the /fold command. */
+function foldText(value) {
+  if (!value || value.status !== 'folded') {
+    return 'nothing folded: ' + (value && value.detail ? value.detail : 'no reason given')
+  }
+  const turns = value.from_turn === value.to_turn
+    ? 'turn ' + value.from_turn
+    : 'turns ' + value.from_turn + '\u2013' + value.to_turn
+  return 'folded ' + value.messages + ' messages (' + turns + '): ' +
+    compactNumber(value.before) + ' \u2192 ' + compactNumber(value.after) + ' tokens, original in ' + value.block
+}
+
+/**
+ * One fold, shared by the tool and the /fold command: fold the span, and on a real
+ * fold reset the growth baseline so the next notice counts from here. Returns the
+ * raw foldSpan result, still carrying the internal `foldable` diagnostic.
+ */
+async function runFold(deps, session, focus, signal) {
   const { cfg, kernel, meter, llm, log, baselines, news } = deps
+  const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news })
+  if (result.status === 'folded') {
+    const settled = currentTokens(meter(), session)
+    baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
+    await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
+  }
+  return result
+}
+
+function foldTool(deps) {
   return {
     name: 'fold',
     description:
@@ -547,34 +582,54 @@ function foldTool(deps) {
         required: ['status'],
       },
       render(_args, value) {
-        if (!value || value.status !== 'folded') {
-          return [{ type: 'text', text: 'nothing folded: ' + (value && value.detail ? value.detail : 'no reason given') }]
-        }
-        const turns = value.from_turn === value.to_turn
-          ? 'turn ' + value.from_turn
-          : 'turns ' + value.from_turn + '\u2013' + value.to_turn
-        return [{
-          type: 'text',
-          text: 'folded ' + value.messages + ' messages (' + turns + '): ' +
-            compactNumber(value.before) + ' \u2192 ' + compactNumber(value.after) + ' tokens, original in ' + value.block,
-        }]
+        return [{ type: 'text', text: foldText(value) }]
       },
     },
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const session = sessionOf(exec)
       const focus = args && typeof args.focus === 'string' ? args.focus : undefined
-      const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal: exec.signal, log, news })
-      if (result.status === 'folded') {
-        const settled = currentTokens(meter(), session)
-        baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
-        await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
-      }
-      // The tool's output contract (output.schema) has no place for `foldable`; it is
-      // an internal diagnostic kept for the forced/cold fold logs. Drop it at the tool
-      // boundary so the harness's output check (additionalProperties: false) accepts it.
+      const result = await runFold(deps, session, focus, exec.signal)
+      // `foldable` is an internal diagnostic for the forced/cold fold logs; the tool's
+      // output contract (additionalProperties: false) has no place for it. Drop it here.
       const { foldable: _foldable, ...toolValue } = result
       return toolValue
+    },
+  }
+}
+
+/**
+ * `/fold` - the fold tool's behaviour behind a human command, so a person can fold
+ * on demand instead of waiting for the model or a threshold. The text after the
+ * command is the same `focus`. A refusal (nothing foldable) is a success carrying the
+ * reason, the way `/compact` reports an empty history; a fold that throws is an error.
+ * No second code path: it runs the exact `runFold` the tool does.
+ */
+function foldCommand(deps) {
+  // One fold at a time per session. The command path bypasses the tool scheduler
+  // (the tool is isConcurrencySafe:false, but commands go straight through the
+  // registry), so without this a fast double invocation would pay for two model
+  // summaries and hand the loser a misleading "conversation changed" error.
+  const folding = new Set()
+  return {
+    name: 'fold',
+    description: 'Fold older conversation history into one note (optional focus)',
+    input: { hint: '[focus - what the note must not lose]' },
+    async handler(invocation) {
+      const session = invocation.agent && invocation.agent.session
+      if (!session) return { kind: 'error', text: 'This command needs a live session.' }
+      if (folding.has(session)) return { kind: 'error', text: 'A fold is already running in this session.' }
+      const focus = typeof invocation.rawInput === 'string' ? invocation.rawInput.trim() : ''
+      folding.add(session)
+      try {
+        const result = await runFold(deps, session, focus.length > 0 ? focus : undefined, invocation.signal)
+        return { kind: 'success', text: foldText(result) }
+      } catch (error) {
+        if (invocation.signal && invocation.signal.aborted) return { kind: 'error', text: 'Fold cancelled.' }
+        return { kind: 'error', text: message(error) }
+      } finally {
+        folding.delete(session)
+      }
     },
   }
 }

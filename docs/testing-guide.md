@@ -13,7 +13,7 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 156 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 162 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 92 通过（2 + 83 + 7） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
@@ -80,6 +80,15 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-R04 | FoldRun | 摘要失败不写事件、不落块 | I14 | `fold-e2e`「a failed summary writes neither an event nor a block」 |
 | T-R05 | FoldRun | 替换被拒也要写带原因的收尾标记 | I15 | `fold-e2e`「a replacement the log refuses still closes the bracket」 |
 | T-R06 | FoldRun | 区间在摘要期间变了就整次放弃，连 start 都不写 | I16 | `fold-e2e`「a span that moved while it was being folded is left alone」 |
+
+### 用户命令与触发入口
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-U01 | `/fold` 命令 | 有 `commands` 服务时注册、无则缺省不报错，四工具照旧 | — | `plugin.test`「the /fold command rides in only when a command registry is present」/「no command registry, no /fold command - and the tools still load」 |
+| T-U02 | `/fold` 命令 | 命令走与工具相同的 `runFold`：四事件齐全，回报文案与工具一致 | I13 | `command.test`「the registered /fold command runs and reports the same way the tool does」 |
+| T-U03 | `/fold` 命令 | 命令后的文字逐字作为 `focus` 进摘要请求；空输入不带 focus | — | `command.test`「the registered /fold command runs and reports the same way the tool does」/「an empty /fold still folds, and sends no focus line」 |
+| T-U04 | `/fold` 命令 | 无可折以 `success` 带原因回报（同 `/compact` 空历史）；无会话为 `error` | — | `command.test`「a /fold with nothing to fold is a success carrying the reason」/「a /fold without a live session is an error, not a throw」 |
 
 ### 内核与二进制
 
@@ -263,6 +272,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 规划规则 | `adgc-core` 的 `plan` 用例，外加一条 `fold-e2e` 端到端 |
 | 笔记区合并 | `adgc-core` 的 `plan` 用例（`merge_notes` 开关两态；现在有笔记即置真、无阈值）+ `prompt` 用例（含笔记措辞）+ `fold-e2e` 的「合并折仍被平台校验器接受」用例 |
 | 提示词模板 | `adgc-core` 的 `prompt` 用例（冷热各一），外加 `fold-e2e` 的 focus 用例 |
+| 用户命令入口（`/fold`） | `plugin.test` 的注册有无两条；`command.test` 的执行四条（四事件、focus 透传、空输入、拒绝为 success、无会话为 error） |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条、README 配置表，四处同改；T-C01 会自动抓到漏改 |
 | 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染，以及用假时钟驱动有状态外壳的轮询/切会话清空/8s·20s 自动消失/悬停暂停；`news.test` 的存储与降级；`fold-e2e` 的"折后能读回记录"一条；design 的 FoldNews 不变量与 R22 同步 |

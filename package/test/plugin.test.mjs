@@ -35,6 +35,15 @@ function fakeContext(disposers, services = {}) {
     get(key) {
       return services[key]
     },
+    // cordis mounts an optional plugin body once every requested service is
+    // present; the /fold command opts in through exactly that seam.
+    inject(deps, callback) {
+      const names = Array.isArray(deps) ? deps : Object.keys(deps)
+      if (names.some((key) => services[key] === undefined)) return
+      const scope = { ...ctx }
+      for (const key of names) scope[key] = services[key]
+      callback(scope)
+    },
   }
   return { ctx, tools, handlers }
 }
@@ -98,6 +107,28 @@ test('registers four tools with complete output contracts', (t) => {
   }
   assert.equal(tools.get('fold').isConcurrencySafe(), false)
   assert.equal(tools.get('recall').isConcurrencySafe(), true)
+})
+
+test('the /fold command rides in only when a command registry is present', (t) => {
+  const registered = new Map()
+  const commands = {
+    register(definition) {
+      registered.set(definition.name, definition)
+      return () => registered.delete(definition.name)
+    },
+  }
+  mount(t, {}, { commands })
+  const def = registered.get('fold')
+  assert.ok(def, 'a command registry means the /fold command is registered')
+  assert.equal(def.name, 'fold')
+  assert.equal(typeof def.handler, 'function')
+  assert.equal(typeof def.input.hint, 'string')
+  assert.match(def.description, /fold/i)
+})
+
+test('no command registry, no /fold command - and the tools still load', (t) => {
+  const { tools } = mount(t)
+  assert.deepEqual([...tools.keys()].sort(), ['budget', 'fold', 'recall', 'unfold'])
 })
 
 test('the fold tool says why it needs a session', async (t) => {

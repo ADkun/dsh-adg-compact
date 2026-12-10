@@ -129,6 +129,9 @@ function mount({ meter, llm, config }) {
       if (service === 'llm') return llm
       return undefined
     },
+    // This fixture composes no command registry, so the plugin's optional /fold
+    // command stays out and these tests stay about the tool and the log contract.
+    inject() {},
   }
   const archive = mkdtempSync(join(scratch, 'archive-'))
   // The fixture is four nodes long; these tests pin the protected tail to one
