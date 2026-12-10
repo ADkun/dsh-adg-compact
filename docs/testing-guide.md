@@ -13,7 +13,7 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 162 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 166 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 92 通过（2 + 83 + 7） |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |

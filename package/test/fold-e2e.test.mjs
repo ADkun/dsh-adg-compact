@@ -331,6 +331,28 @@ test('a real fold persists the baseline, and a resumed session continues from it
   assert.equal(decision.messages.length, 1, 'the folded baseline survives into the next process')
 })
 
+test('a fold that settled high self-heals: a warm session re-anchors down and reminds on time', async (t) => {
+  const { session } = fakeSession()
+  const readings = { tokens: 83699 } // the inflated settle the fold leaves behind
+  const base = fakeMeter()
+  const meter = { ...base, measure: () => ({ ...base.measure(), totalTokens: readings.tokens }) }
+  const m = mount({ meter, llm: fakeLlm([]) })
+  t.after(m.close)
+  const folded = await m.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(folded.status, 'folded')
+  // Same mount, same session object: the in-memory cache is warm, so only the new
+  // downward re-anchor in ensureGrowthState can correct the inflated 83,699 settle.
+  // The threshold here is 20% of the 100k window = 20,000.
+  const preStep = m.handlers.get('agent/pre-step')
+  const step = () => preStep({ agent: { session }, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  readings.tokens = 26000 // the real post-fold remainder: a drop below the anchor
+  assert.deepEqual((await step()).messages, [], 'the re-anchor is silent')
+  readings.tokens = 26000 + 20000 - 1
+  assert.deepEqual((await step()).messages, [], 'not yet: it counts from 26,000')
+  readings.tokens = 26000 + 20000
+  assert.equal((await step()).messages.length, 1, 'reminds at 26,000 + 20k, not 83,699 + 20k')
+})
+
 test('a non-default summary budget flows into the request and the event', async (t) => {
   const { session, appends } = fakeSession()
   const seen = []

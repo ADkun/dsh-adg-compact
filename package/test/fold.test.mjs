@@ -9,7 +9,6 @@ import {
   planNodes,
   planTail,
   readSurface,
-  recentText,
   renderGrowthNotice,
   renderNote,
   spanText,
@@ -167,12 +166,12 @@ test('refusals read like sentences', () => {
 })
 
 test('the growth notice carries real numbers', () => {
-  const text = renderGrowthNotice({ grown: 40000, total: 400000, window: 1000000, language: 'en' })
+  const text = renderGrowthNotice({ grown: 40000, total: 400000, window: 1000000 })
   assert.match(text, /40,000 tokens/)
   assert.match(text, /40% of 1,000,000/)
-  const zh = renderGrowthNotice({ grown: 40000, total: 400000, window: 0, language: 'zh' })
-  assert.match(zh, /40,000 tokens/)
-  assert.doesNotMatch(zh, /%/)
+  const noWindow = renderGrowthNotice({ grown: 40000, total: 400000, window: 0 })
+  assert.match(noWindow, /40,000 tokens/)
+  assert.doesNotMatch(noWindow, /%/)
 })
 
 test('a reminder is a checkpoint, never an ending', () => {
@@ -180,45 +179,42 @@ test('a reminder is a checkpoint, never an ending', () => {
   // and a reminder that gets obeyed as an ending closes turns that should have gone
   // on. Every voice has to leave the work open, say so out loud, and keep the one
   // constraint that stops a model from opening new work before it folds.
-  const banned = /open nothing new|do not start anything new|do not wait for the next reminder|不要开始新的活，也不要|不要开新的线，也不要等下一次提醒/
-  for (const language of ['zh', 'en']) {
-    const zh = language === 'zh'
-    for (const notices of [1, 2, 5]) {
-      const where = language + ' reminded ' + notices + ' time(s)'
-      const text = renderGrowthNotice({ grown: 45000, total: 80000, window: 300000, threshold: 45000, notices, language })
-      assert.doesNotMatch(text, banned, where)
-      assert.match(text, zh ? /检查点，不是收工/ : /checkpoint, not the end of the task/, where)
+  const banned = /open nothing new|do not start anything new|do not wait for the next reminder/
+  for (const notices of [1, 2, 5]) {
+    const where = 'reminded ' + notices + ' time(s)'
+    const text = renderGrowthNotice({ grown: 45000, total: 80000, window: 300000, threshold: 45000, notices })
+    assert.doesNotMatch(text, banned, where)
+    assert.match(text, /checkpoint, not the end of the task/, where)
 
-      // Folding now, not eventually: the first ask is the cheapest one, so it is
-      // the last place to go soft.
-      const foldAt = text.indexOf(zh ? '立刻调用 fold' : 'call fold immediately')
-      assert.ok(foldAt > 0, where + ' says to fold immediately')
+    // Folding now, not eventually: the first ask is the cheapest one, so it is
+    // the last place to go soft.
+    const foldAt = text.indexOf('call fold immediately')
+    assert.ok(foldAt > 0, where + ' says to fold immediately')
 
-      if (notices <= 1) {
-        // One ask, one stage: finish it, open nothing new until the fold, then
-        // carry on. The order matters - a fold that comes before the finishing
-        // step splits the stage it was supposed to close.
-        const finish = zh ? '把手头这一段做完' : 'finish the stage you are on'
-        const bound = zh ? '在调用 fold 之前不要开始新的活' : 'start nothing new until you have called fold'
-        const carryOn = zh ? '再接着往下做' : 'carry on with your work'
-        assert.ok(text.indexOf(finish) >= 0 && text.indexOf(finish) < foldAt, where + ' finishes before it folds')
-        assert.ok(text.indexOf(bound) > text.indexOf(finish) && text.indexOf(bound) < foldAt, where + ' bounds new work: ' + bound)
-        assert.ok(text.indexOf(carryOn) > foldAt, where + ' carries on after it folds')
-      } else {
-        // A repeat says the same thing with the count attached, and its bound is
-        // the same one moved to the other side of the fold.
-        const bound = zh ? '折完再开下一段，别提前开' : 'then start the next stage, not before'
-        assert.ok(text.indexOf(bound) > foldAt, where + ' continues after it folds')
-      }
+    if (notices <= 1) {
+      // One ask, one stage: finish it, open nothing new until the fold, then
+      // carry on. The order matters - a fold that comes before the finishing
+      // step splits the stage it was supposed to close.
+      const finish = 'finish the stage you are on'
+      const bound = 'start nothing new until you have called fold'
+      const carryOn = 'carry on with your work'
+      assert.ok(text.indexOf(finish) >= 0 && text.indexOf(finish) < foldAt, where + ' finishes before it folds')
+      assert.ok(text.indexOf(bound) > text.indexOf(finish) && text.indexOf(bound) < foldAt, where + ' bounds new work: ' + bound)
+      assert.ok(text.indexOf(carryOn) > foldAt, where + ' carries on after it folds')
+    } else {
+      // A repeat says the same thing with the count attached, and its bound is
+      // the same one moved to the other side of the fold.
+      const bound = 'then start the next stage, not before'
+      assert.ok(text.indexOf(bound) > foldAt, where + ' continues after it folds')
+    }
 
-      // The reassurance earns its words on the second ask: by then the model has
-      // already decided that folding would cost it something. The first ask is a
-      // step short of that and stays short.
-      if (notices > 1) {
-        assert.match(text, zh ? /unfold 和 recall 取回来/ : /retrievable with unfold and recall/, where)
-      } else {
-        assert.doesNotMatch(text, /unfold|取回来|retrievable/, where)
-      }
+    // The reassurance earns its words on the second ask: by then the model has
+    // already decided that folding would cost it something. The first ask is a
+    // step short of that and stays short.
+    if (notices > 1) {
+      assert.match(text, /retrievable with unfold and recall/, where)
+    } else {
+      assert.doesNotMatch(text, /unfold|retrievable/, where)
     }
   }
 })
@@ -227,12 +223,6 @@ test('language follows the text, in the kernel\'s own words', () => {
   assert.equal(detectLanguage('这是一段中文对话，用来测试语言判断是否足够准确，字要够多才判得出来。'.repeat(4)), 'Chinese')
   assert.equal(detectLanguage('this is an English span with plenty of letters in it'.repeat(4)), 'English')
   assert.equal(detectLanguage(''), 'English')
-})
-
-test('the recent tail is the end of the conversation', () => {
-  const text = recentText(session(events), 2)
-  assert.match(text, /now the tests/)
-  assert.doesNotMatch(text, /you are a tool/)
 })
 
 test('compaction ids are unique and readable', () => {

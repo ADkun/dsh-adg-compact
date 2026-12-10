@@ -335,21 +335,24 @@ test('the reminder threshold scales with the window and stops at the ceiling', a
 
 test('an unheeded notice repeats every step, plainer each time', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
+  // noteLanguage 'zh' would make the note Chinese; the reminder text itself stays English.
   const { handlers } = mount(t, { noteLanguage: 'zh' }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 61000 // 60k of growth: 20% of a 300k window
   const first = (await settle(handlers, agent)).messages[0].content[0].text
-  assert.match(first, /检查点，不是收工/)
-  assert.doesNotMatch(first, /第 \d+ 次提醒/)
+  assert.match(first, /checkpoint, not the end of the task/)
+  assert.doesNotMatch(first, /Reminder \d+/)
+  assert.doesNotMatch(first, /[\u4e00-\u9fff]/, 'the reminder carries no Chinese even under noteLanguage zh')
 
   readings.tokens = 80999 // inside the 20k step
   assert.deepEqual((await settle(handlers, agent)).messages, [])
   readings.tokens = 81000
   const second = (await settle(handlers, agent)).messages[0].content[0].text
-  assert.match(second, /第 2 次提醒/)
-  assert.match(second, /立刻调用 fold/)
-  assert.match(second, /取回来/)
+  assert.match(second, /Reminder 2:/)
+  assert.match(second, /call fold immediately/)
+  assert.match(second, /retrievable/)
+  assert.doesNotMatch(second, /[\u4e00-\u9fff]/, 'the repeat reminder carries no Chinese either')
 })
 
 test('a step wider than the threshold is clamped to it', async (t) => {
@@ -416,6 +419,23 @@ test('a subagent session does not inherit the baseline of its parent', async (t)
   await settle(handlers, agent) // a subagent seeds its own baseline here
   readings.tokens = 182000 // only 30k of its own growth, under the 60k threshold
   assert.equal((await settle(handlers, agent)).messages.length, 0, 'a subagent starts from its own token count')
+})
+
+test('a baseline left high by a fold re-anchors down, so growth counts from the real size', async (t) => {
+  // Reproduces the fold bug: runFold settles the baseline from a provider-anchored
+  // total that overstates the small post-fold remainder (83,000 here, truth 26,000).
+  // A warm session used to keep that inflated anchor forever; it must re-anchor down
+  // so the reminder fires at 26,000 + threshold, not 83,000 + threshold.
+  const readings = { tokens: 83000, window: 1048576 }
+  const { handlers } = mount(t, { growthRatio: 0.3, growthCeiling: 256000 }, { tokenMeter: fakeMeter(readings) })
+  const agent = { session: { id: 'fold-inflated-1', surface: { nodes: [] } } }
+  await settle(handlers, agent) // seed: baseline recorded as 83,000
+  readings.tokens = 26000 // the fold lands and the meter re-reads the real remainder
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'the downward re-anchor is silent')
+  readings.tokens = 26000 + 256000 - 1
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'still under the threshold from the real size')
+  readings.tokens = 26000 + 256000
+  assert.equal((await settle(handlers, agent)).messages.length, 1, 'fires at 26,000 + 256k, proving the 83k anchor was dropped')
 })
 
 function wakingSession(idle) {

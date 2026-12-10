@@ -528,25 +528,17 @@ export function describeReason(reason, need, window, { advice = false } = {}) {
  * fold is the cheap move here, not the exit. The second voice adds how often it
  * has been said and the one reassurance that makes folding mid-task attractive -
  * the note is not a loss, unfold and recall bring the text back.
+ *
+ * English, like the fold rules and directive themselves: the notice is
+ * scaffolding that steers the model, so it reads the same whether the
+ * conversation runs in Chinese or English. Only a note's body and frame follow
+ * the span's language; the surrounding instructions never do.
  */
-export function renderGrowthNotice({ grown, total, window, threshold, notices, language }) {
-  const zh = language === 'zh'
-  // The share reads as one sentence in each language, not as a number with an
-  // English label stuck on it.
+export function renderGrowthNotice({ grown, total, window, threshold, notices }) {
   const share = window > 0
-    ? (zh ? '（占 ' + fmt(window) + ' 的 ' + Math.round((total / window) * 100) + '%）' : ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')')
+    ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
   const over = Math.max(0, grown - threshold)
-  if (zh) {
-    if (notices <= 1) {
-      return '上下文自上次折叠后增长了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share + '，提醒阈值 ' + fmt(threshold) + '。' +
-        '折叠是一个检查点，不是收工：把手头这一段做完——在调用 fold 之前不要开始新的活——然后立刻调用 fold，再接着往下做。'
-    }
-    return '第 ' + notices + ' 次提醒：上下文自上次折叠后增长了 ' + fmt(grown) + ' tokens，现在 ' + fmt(total) + share +
-      '，已超出阈值 ' + fmt(over) + '。' +
-      '折叠是一个检查点，不是收工。手头这一段已经做完，就现在调用 fold；还要几步才能收尾，就把这几步做完、立刻调用 fold——折完再开下一段，别提前开。' +
-      '折掉的内容都能用 unfold 和 recall 取回来，折了不会丢掉后面还要用的东西。'
-  }
   if (notices <= 1) {
     return 'The context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share +
       ', against a ' + fmt(threshold) + '-token reminder threshold. ' +
@@ -573,23 +565,6 @@ export function detectLanguage(text) {
   const cjkCount = cjk ? cjk.length : 0
   const latinCount = latin ? latin.length : 0
   return cjkCount > 40 && cjkCount * 2 >= latinCount ? 'Chinese' : 'English'
-}
-
-/** The tail of the conversation, for noticing which language it is written in. */
-export function recentText(session, count = 6) {
-  const seqs = (session.surface.nodes || []).slice(-count * 3)
-  const out = []
-  for (const seq of seqs) {
-    let event
-    try {
-      event = session.eventAt(seq)
-    } catch {
-      continue
-    }
-    const message = event ? session.deriveEventMessage(event) : undefined
-    if (message) out.push(flat(message.content))
-  }
-  return out.slice(-count).join('\n').slice(-8000)
 }
 
 /** A transaction identity the compaction events and the checkpoint note share. */

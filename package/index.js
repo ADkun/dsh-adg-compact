@@ -26,7 +26,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
-import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, recentText, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
 import { binaryCandidates, binaryName } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
@@ -533,6 +533,17 @@ function foldText(value) {
  * One fold, shared by the tool and the /fold command: fold the span, and on a real
  * fold reset the growth baseline so the next notice counts from here. Returns the
  * raw foldSpan result, still carrying the internal `foldable` diagnostic.
+ *
+ * The settle reads `measure().totalTokens` the instant the fold lands, when the
+ * token meter is still anchored to the request that preceded it: totalTokens mixes
+ * that provider sample with a heuristic delta for the folded span, so after a large
+ * fold it overstates the small remainder (a provider/heuristic gap, tens of
+ * thousands of tokens, survives the delta). Persisting that inflated number would
+ * delay the next reminder by the same margin. We do not try to guess the true
+ * remainder here - no fresh provider sample exists yet. The baseline is allowed to
+ * read high for this one write, and ensureGrowthState re-anchors it down on the
+ * first step whose measurement proves lower (see the downward re-anchor there). A
+ * resume from the stale archive self-heals the same way.
  */
 async function runFold(deps, session, focus, signal) {
   const { cfg, kernel, meter, llm, log, baselines, news } = deps
@@ -1592,6 +1603,21 @@ function sessionIdOf(session) {
 }
 
 /**
+ * A stored baseline that no longer describes this surface: the window moved under it
+ * (a model swap), or the freshly measured count fell below the anchor (the surface
+ * shrank under a baseline that overstates it - see runFold). Either way `grown`
+ * would be meaningless, so the baseline is re-anchored to the current count.
+ */
+function baselineStale(state, tokens, window) {
+  return (window > 0 && state.window > 0 && state.window !== window) || state.tokens > tokens
+}
+
+/** A baseline that counts growth from this measurement, silently (no notice yet). */
+function freshBaseline(tokens, window) {
+  return { tokens, noticeTokens: tokens, notices: 0, window }
+}
+
+/**
  * Load or seed this session's baseline, then cache it. Called once per session
  * per process, before the notice is computed; the cache answers after.
  */
@@ -1599,14 +1625,26 @@ async function ensureGrowthState({ cfg, kernel, meter, baselines, log }, session
   if (!cfg.enabled || !session || !meter) return
   const id = sessionIdOf(session)
   const cached = baselines.get(session)
+  const window = Number(pressureOf(meter, session).contextWindow) || 0
   if (cached && !cached.pending) {
-    // Already settled. If an earlier write failed, retry it now; never re-read, so a
-    // transient write failure cannot reset a baseline this process already holds.
+    // Already settled; never re-read the archive, so a transient write failure cannot
+    // reset a baseline this process already holds. But the surface can shrink below
+    // the baseline mid-process: a fold (runFold / forced / cold) settles from a
+    // provider-anchored total that overstates the small post-fold remainder, so the
+    // stored anchor can sit tens of thousands of tokens above the truth. Left alone,
+    // growth would count from that inflated anchor and the reminder would fire far too
+    // late, or never. The first measurement that proves lower re-anchors it down.
+    const now = currentTokens(meter, session)
+    if (now > 0 && baselineStale(cached, now, window)) {
+      const fresh = freshBaseline(now, window || cached.window)
+      baselines.set(session, fresh)
+      if (id && !(await writeGrowth(kernel, id, fresh, log))) fresh.dirty = true
+      return
+    }
     if (cached.dirty && id && (await writeGrowth(kernel, id, cached, log))) delete cached.dirty
     return
   }
   const tokens = currentTokens(meter, session)
-  const window = Number(pressureOf(meter, session).contextWindow) || 0
   let state
   let pending = false
   if (id) {
@@ -1623,9 +1661,7 @@ async function ensureGrowthState({ cfg, kernel, meter, baselines, log }, session
   }
   // A swapped model (window changed), or a stored baseline above the current count,
   // makes the number meaningless; re-anchor instead of reporting a negative growth.
-  if ((window > 0 && state.window > 0 && state.window !== window) || state.tokens > tokens) {
-    state = { tokens, noticeTokens: tokens, notices: 0, window }
-  }
+  if (baselineStale(state, tokens, window)) state = freshBaseline(tokens, window)
   state.window = window || state.window
   if (pending) state.pending = true
   else delete state.pending
@@ -1672,19 +1708,12 @@ function growthText({ cfg, meter, baselines }, session) {
   if (since < step) return undefined
   state.noticeTokens = tokens
   state.notices = (Number(state.notices) || 0) + 1
-  let language = 'en'
-  try {
-    language = (noteLanguageName(cfg.noteLanguage) || detectLanguage(recentText(session))) === 'Chinese' ? 'zh' : 'en'
-  } catch {
-    // a session without readable history speaks English
-  }
   return renderGrowthNotice({
     grown,
     total: tokens,
     window: Number(pressureOf(meter, session).contextWindow) || 0,
     threshold,
     notices: state.notices,
-    language,
   })
 }
 
