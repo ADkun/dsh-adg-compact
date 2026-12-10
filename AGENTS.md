@@ -45,8 +45,8 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 185 通过、0 失败 |
-| 内核用例 | [机检] `cargo test --release` | 93 通过 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 193 通过、0 失败 |
+| 内核用例 | [机检] `cargo test --release` | 95 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
 | 设置页更新/下载 | [人] `docs/testing-guide.md` 的 M-8 / M-9 | 状态、检查更新、下载核心、更新（非 link 安装）都走通 |
@@ -69,6 +69,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 - `/fold` 命令只在宿主提供 `commands` 注册表时就地注册，缺席即静默不注册——四工具与自动行为不受影响。
 - 不做请求级成本账（`acp_cache` 那类）；`budget` 只回答占用、归档与保护窗口。
 - 不改工具的规范 `value`，只改模型读到的那段文字。
+- 设置页清理面板只清两样：本地已删会话的整卷归档（blocks / tool_spill / state / stats / sessions）与用户给定天数之前的工具输出暂存；活会话的块永不删（见 design 的 R24）。
 - 不判断任务做完没做完：何时折由模型或调用者决定。
 - 不接管插件生命周期：设置页的更新只替换安装副本的发布文件，不改 profile 依赖；开发树拒绝覆盖。
 - 不做 `mNNNNN` 消息号寻址：块号 + 行号已经能精确取回原文。

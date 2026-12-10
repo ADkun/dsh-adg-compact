@@ -38,7 +38,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { threshold_tokens: 8192, head_lines: 30, tail_lines: 15 }
+        Self { threshold_tokens: 4096, head_lines: 30, tail_lines: 15 }
     }
 }
 

@@ -128,6 +128,7 @@ fn dispatch(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
         "search" => search_call(store, map),
         "prompt.fold" => fold_call(map),
         "stats" => stats_call(store),
+        "cleanup" => cleanup_call(store, map, payload),
         other => Err(Fail::new("unknown_method", format!("no method named {other}"))),
     }
 }
@@ -207,7 +208,7 @@ fn slim_call(map: &Map<String, Value>, payload: &[u8]) -> Reply {
         _ => return Err(Fail::bad("items must be an array")),
     };
     let options = slim::Options {
-        threshold_tokens: number(map, "threshold_tokens", 8192) as usize,
+        threshold_tokens: number(map, "threshold_tokens", 4096) as usize,
         head_lines: number(map, "head_lines", 30) as usize,
         tail_lines: number(map, "tail_lines", 15) as usize,
     };
@@ -464,6 +465,21 @@ fn fold_call(map: &Map<String, Value>) -> Reply {
         guide.as_ref().map(GuideParts::borrowed).as_ref(),
     );
     Ok((json!({ "rules": rules, "directive": directive }), Vec::new()))
+}
+
+/// Reclaim space. `days` and `orphans` ride the header; the live Session ids ride
+/// the payload (newline-joined), because a thousand UUIDs would overflow the
+/// 16-bit header. The kernel owns no policy: it trims exactly what it is told.
+fn cleanup_call(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
+    let days = number(map, "days", 0);
+    let orphans = map.get("orphans").and_then(Value::as_bool).unwrap_or(false);
+    let live: Vec<String> = payload
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| String::from_utf8_lossy(line).to_string())
+        .collect();
+    let report = store.cleanup(days, orphans, &live).map_err(fault)?;
+    Ok((serde_json::to_value(report).map_err(fault)?, Vec::new()))
 }
 
 fn stats_call(store: &Store) -> Reply {

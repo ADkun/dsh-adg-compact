@@ -492,20 +492,20 @@ const stepOf = (handlers, agent, step) => handlers.get('agent/pre-step')(
 )
 
 test('a session that wakes up after the cache expired folds before the step runs', async (t) => {
-  // Fifteen minutes is the shipped default; twenty is past it. The fold is tried
-  // once, on the first step of the turn, and the log says how long the silence was.
+  // Fifteen minutes set explicitly; twenty is past it. The fold is tried once, on
+  // the first step of the turn, and the log says how long the silence was.
   const lines = []
-  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  const { handlers } = mount(t, { coldCompactAfterMinutes: 15 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
   await stepOf(handlers, { session: wakingSession(20) }, 1)
   assert.equal(lines.filter((line) => /cold fold after 20 min idle/.test(line)).length, 1)
 })
 
 test('a short silence, a later step and a zero setting all leave the cache alone', async (t) => {
   const lines = []
-  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  const { handlers } = mount(t, { coldCompactAfterMinutes: 15 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
   const cold = () => lines.filter((line) => /cold fold/.test(line))
 
-  await stepOf(handlers, { session: wakingSession(14) }, 1) // inside the default 15
+  await stepOf(handlers, { session: wakingSession(14) }, 1) // inside the configured 15
   assert.deepEqual(cold(), [])
   await stepOf(handlers, { session: wakingSession(20) }, 2) // mid-turn: the cache is warm
   assert.deepEqual(cold(), [])

@@ -32,6 +32,7 @@ import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
 import { createFoldNews, registerNewsService } from './lib/news-service.mjs'
 import { createSessionStats, createSlotGate, registerStatsService } from './lib/stats-service.mjs'
+import { createCleanupService, registerCleanupService, scanLiveSessionIds } from './lib/cleanup-service.mjs'
 
 export const name = 'dsh-adg-compact'
 export const inject = ['tools']
@@ -47,14 +48,14 @@ const DEFAULTS = {
   growthCeiling: 180000,
   noticeStep: 0,
   forceFoldAt: 0.9,
-  coldCompactAfterMinutes: 15,
+  coldCompactAfterMinutes: 0,
   minFoldTokens: 8000,
-  slimThresholdTokens: 8192,
+  slimThresholdTokens: 4096,
   slimSpillSkipTools: 'read, glob',
   contextLines: 5,
   summaryModel: '',
   summaryEffort: '',
-  summaryBudgetPercent: 30,
+  summaryBudgetPercent: 50,
   noteLanguage: '',
   binary: '',
   archive: '',
@@ -407,6 +408,21 @@ export function apply(ctx, config) {
   const stats = createSessionStats({ loadAll: () => loadAllStats({ kernel, log }) })
   ctx.effect(() => registerStatsService(ctx, { stats, log }), NS + ': stats service')
 
+  // The cleanup panel. One action does two jobs: it drops tool-output spill older
+  // than N days, and it purges the whole archive of a session that no longer
+  // exists on this machine (a third-party plugin can delete a session's local log;
+  // its blocks, ledger, state and spills are then dead weight). The live set is
+  // read from disk here, so the kernel never has to know the Host's layout.
+  const cleanup = createCleanupService({
+    run: async (days) => {
+      const live = scanLiveSessionIds(dshHome())
+      const payload = Buffer.from([...live.ids].join('\n'), 'utf8')
+      const result = await call(kernel, 'cleanup', { days, orphans: live.scanned }, payload)
+      return Object.assign({}, result.body, { orphansSkipped: !live.scanned })
+    },
+  })
+  ctx.effect(() => registerCleanupService(ctx, { cleanup, log }), NS + ': cleanup service')
+
   const meter = () => ctx.get('tokenMeter')
   const llm = () => ctx.get('llm')
 
@@ -715,9 +731,9 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   const original = Buffer.from(spanText(span), 'utf8')
   const before = span.reduce((total, node) => total + node.tokens, 0)
   const shadowedHeuristic = span.reduce((total, node) => total + (node.heuristic || node.tokens), 0)
-  // The note's budget: a configurable share of the span (default 30%), with no
-  // floor and no ceiling. It is a cap on a runaway, not an aim - the model writes
-  // what is true and stops, and a big span is simply allowed a bigger note.
+  // The fold output cap: a configurable share of the span (default 50%), with no
+  // floor and no ceiling. It is a guard against a summariser looping into endless
+  // output, not an aim - the model writes what is true and stops.
   const budget = Math.round((before * cfg.summaryBudgetPercent) / 100)
   const language = noteLanguageName(cfg.noteLanguage) || detectLanguage(original.toString('utf8'))
   // Which shape this request will really take, decided once: the guide sentence has

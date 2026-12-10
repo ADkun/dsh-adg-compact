@@ -2,7 +2,7 @@
 title: dsh-adg-compact 测试与验证
 owner: adg
 status: current
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-11
 ---
 
 # 测试与验证
@@ -13,8 +13,8 @@ last_reviewed: 2026-12-09
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 166 通过、0 失败 |
-| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 92 通过（2 + 83 + 7） |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 193 通过、0 失败 |
+| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 平台日志契约 | 已含在 Node 单测的 `the log this plugin writes is a log the platform can load` | 找不到平台包时跳过 |
 
@@ -105,6 +105,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-K05 | KernelProcess | 头里的超长字段与畸形 UTF-8 都被安全处理 | — | `adgc` 的 `frame::tests` 三条 |
 | T-K06 | StagedBinary | 副本被运行；换源得新副本并淘汰旧份 | StagedBinary·I21 / ·I22 / ·I23 | `stage.test`「the kernel is copied out of the workspace and run from the copy」/「a rebuilt kernel gets its own copy and the old ones are pruned」 |
 | T-K07 | StagedBinary | 裸名、缺失文件、不可写缓存都不致命 | StagedBinary·I21 | `stage.test`「a missing or bare name is left alone」/「an unwritable cache keeps the original path and says so」 |
+| T-K11 | KernelProcess | `cleanup` 走通：删本地已删会话的整卷归档、保留仍存在会话的块与暂存 | R24 | `kernel.test`「cleanup purges a deleted session and keeps the live one」 |
 
 ### 工具结果减重
 
@@ -128,8 +129,9 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-S16 | Slim 形状 | 表格 2000 行超门槛后裁到 ≤ 门槛且保留大半表体（非塌成残片） | R20 | `adgc` 的 `slim::tests::table_shape_lands_under_the_threshold` |
 | T-S17 | Slim | 宽 JSON 对象转储（4000 键 pretty）超门槛后按字符兜底到 ≤ 门槛，不被结构性收缩原样放过 | R20 | `adgc` 的 `slim::tests::a_wide_pretty_json_dump_lands_under_the_threshold` |
 | T-S18 | Slim | 超大 `[stderr]` 尾段也被压到 ≤ 门槛（不再无界追加）；错误/告警密集的尾段同样退连续头尾到 ≤ 门槛 | R20 | `adgc` 的 `slim::tests::a_huge_stderr_tail_is_bounded`、`an_error_dense_stderr_tail_is_bounded` |
-| T-S19 | Slim | 门槛边缘(略超 8192)的表被裁到 ≤ 门槛，不退成 mode=none 原样 | R20 | `adgc` 的 `slim::tests::a_table_over_the_threshold_is_trimmed_not_returned_whole` |
+| T-S19 | Slim | 门槛边缘(夹具 8192)的表被裁到 ≤ 门槛，不退成 mode=none 原样 | R20 | `adgc` 的 `slim::tests::a_table_over_the_threshold_is_trimmed_not_returned_whole` |
 | T-S20 | Slim → 台账 | 削瘦被记进台账（次数 / 省下的 token / 段数；裁省按平台 `estimateMessage` 计，与横幅、占用环同源）；小到不用削的结果不记；同一归档重载后仍读得回 | SessionStats·I37 / ·I38 / ·I39 | `plugin.test`「a trim lands in the ledger the composer strip reads」/「a result too small to cut is not counted」/「a reloaded plugin reads its counters back out of the archive」 |
+| T-S21 | ToolSpill → 清理 | 删本地已删会话整卷（blocks / tool_spill / state / stats / sessions）与超龄 spill，保留仍存在会话的块与新鲜暂存；live 集未知时只按龄清、不清孤儿 | R24 | `adgc-store` 的 `cleanup_tests::purges_deleted_sessions_and_aged_spills_but_keeps_live` / `unknown_live_set_only_trims_by_age` |
 
 ### 触发时机（冷路 / 强制折叠 / 提醒）
 
@@ -181,6 +183,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-C13 | 界面 | 统计条只读三样：折 x / 裁 y / 压 z，空格分隔；只显示 >0 的项，皆 0 时整条不渲染；悬停给出折叠省 / 削瘦省 / 段数 / 有损；运行中每秒跟上新数、换会话不继承上一会话的数 | SessionStats·I37 / ·I38 | `client.test`「the strip reads 折 x 裁 y 压 z, and only counts what happened」/「a switched-to session shows its own counters or nothing, never the last one」/「the ledger strip follows a run and never inherits another session」 |
 | T-C14 | SessionStats | `adgcStats.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；存储坏了也只是空账 | SessionStats·I40 | `stats.test`「the service publishes one zero-argument method, and a broken store is not an error」/「a host without a Gateway keeps the ledger and registers nothing」/「a broken or junk archive starts the ledger empty instead of refusing」 |
 | T-C15 | SessionStats | 折叠落地才入账（省额与横幅同一组数字），被拒的折一条都不记 | SessionStats·I37 / ·I38 | `fold-e2e`「the fold leaves its cost in the log and a record the banner can read」/「nothing is written when the span is too small」 |
+| T-C17 | 清理面板 | 存活会话集从 `sessions` 目录与回收站索引读、UUID 归一；面板把报告读成一句话（已删会话数 / 暂存段数 / 块数 / 释放量），输入天数校验、二次点击确认 | R24 | `cleanup.test` 的 `scanLiveSessionIds` / `normalizeSessionId`；`client.test`「the cleanup panel reads a report into one sentence」 |
 
 ### 更新与内核下载
 
@@ -236,7 +239,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | --- | --- | --- |
 | M-1 | 真机会话跑一次折叠后，用平台的日志读取器重开该会话，能正常续接 | 发版人 |
 | M-2 | 热路日志里 `cacheReadTokens > 0`：说"复用了前缀"就必须有命中证据，为 0 就是冷路伪装成热路 | 发版人 |
-| M-3 | 归档只增不减、id 不复用：存储层没有任何删除语句，也没有删除工具暴露出去；内容寻址下同一段字节永远同一个 id，因而没有"复用"的入口 | 发版人 |
+| M-3 | 仍存在会话的归档只增不减、id 不复用：存储层唯一的删除路径是清理面板（只清本地已删会话的整卷归档与超龄 spill，见 R24）；内容寻址下同一段字节永远同一个 id，仍存在会话的块没有删除或"复用"的入口 | 发版人 |
 | M-4 | 受限会话（工作区可写）默认配置下能折：日志不出现"拒绝访问"；Linux / macOS 尚未验过，首次在别的平台跑要留档 | 发版人 |
 | M-5 | 提醒文案通读一遍：只说"折"，不说"收工"；升级档才提 `unfold` / `recall` | 文案改动者 |
 | M-6 | 设置页每个 `?` 气泡的话与实际行为一致（尤其"只用于唤醒时那次折叠"这类范围限定） | 文案改动者 |
@@ -275,6 +278,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | --- | --- | --- |
 | M-14 | 通过 | 独立 profile（从现成 headless profile 复制，package 以 `link:` 指向开发树，archive 独立，`minFoldTokens 600`、`protectMessages 0`、`slimThresholdTokens 1500`、`summaryEffort low`）：run1 用 `read` 读 4 个中文大文件（各 11,532 字），run2 `--session-id` 复用同一会话调 `fold`（10 条 → 1 条笔记，4,862 → 125 token，块 `b72818cb4be`）。归档 `session_stats` 记 `folds 1 / foldSaved 4737 / slims 4 / slimSaved 10404 / segments 4 / lossy 4`，压 = 4,737 + 10,404 = 15,141；`foldSaved` 与横幅 4,862→125 完全一致，`slimSaved` 从内核尺下的 39,215 落到平台尺下的 10,404（同一段中文：平台估 2,883 / 内核估 11,089，约 3.8 倍）；同库 `session_state.growth_json` 仍是 11,628、独立一行未被覆盖；换一个进程重开同一归档（run2 就是新进程）读数累加正确 |
 | M-15 | 待用户 | 统计条在真实 web GUI 的落点（「用量」pill 与占用环之间）、字色与 hover 文案，刷新页面后肉眼确认 |
+| M-16 | 通过 | 独立 web profile（adgcleanweb，link: 开发树、归档隔离、minFoldTokens 600）：设置→上下文折叠→清理面板可见（天数额 30、`?` 说明已删会话数据也会删）；点「立即清理」变「再点一次确认」，4 秒不点自动退回；两次点完显示「已清理 1 个已删会话、2 段暂存、1 个折叠块，释放 68」。归档核对：孤儿块/孤儿暂存/活会话 40 天老暂存均删，活会话折叠块与新暂存保留，sessions 仅剩活会话。 |
 
 本次由真机 GUI 抓出两个单测漏掉的缺陷并已修：同一 package 二次 `$mount` 被 typert 注册表拒绝（两个命名空间改用一次 `$mount`）、Remote 返回是 `{ok, value}` 信封而原代码把信封当表读（状态条因此恒不可见）。对应机检是 `client.test` 的「it mounts exactly one Remote contribution…」与「a Remote answer is unwrapped only when it succeeded」。
 
@@ -287,8 +291,8 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 提示词模板 | `adgc-core` 的 `prompt` 用例（冷热各一），外加 `fold-e2e` 的 focus 用例 |
 | 用户命令入口（`/fold`） | `plugin.test` 的注册有无两条；`command.test` 的执行四条（四事件、focus 透传、空输入、拒绝为 success、无会话为 error） |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
-| 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条、README 配置表，四处同改；T-C01 会自动抓到漏改 |
-| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步 |
+| 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条，三处同改；T-C01 会自动抓到漏改 |
+| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |

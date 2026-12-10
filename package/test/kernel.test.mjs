@@ -57,6 +57,22 @@ test('hello names the protocol and where the archive lives', async (t) => {
   assert.equal(ping.body.pong, true)
 })
 
+test('cleanup purges a deleted session and keeps the live one', async (t) => {
+  const { kernel } = fresh(t)
+  const liveBlock = await kernel.call('archive.put', { session: 'session-11111111-1111-4111-8111-111111111111', kind: 'fold' }, Buffer.from('live\n'))
+  const liveSpill = await kernel.call('spill.put', { session: 'session-11111111-1111-4111-8111-111111111111' }, Buffer.from('live spill\n'))
+  const deadBlock = await kernel.call('archive.put', { session: 'session-22222222-2222-4222-8222-222222222222', kind: 'fold' }, Buffer.from('dead\n'))
+  const deadSpill = await kernel.call('spill.put', { session: 'session-22222222-2222-4222-8222-222222222222' }, Buffer.from('dead spill\n'))
+  const report = await kernel.call('cleanup', { days: 30, orphans: true }, Buffer.from('session-11111111-1111-4111-8111-111111111111'))
+  assert.equal(report.body.orphanSessions, 1)
+  assert.equal(report.body.blocks, 1)
+  assert.equal(report.body.orphanSpills, 1)
+  assert.equal((await kernel.call('archive.has', { block_id: liveBlock.body.block_id })).body.present, true)
+  assert.equal((await kernel.call('archive.has', { block_id: liveSpill.body.block_id })).body.present, true)
+  assert.equal((await kernel.call('archive.has', { block_id: deadBlock.body.block_id })).body.present, false)
+  assert.equal((await kernel.call('archive.has', { block_id: deadSpill.body.block_id })).body.present, false)
+})
+
 test('persists and replaces a session growth baseline', async (t) => {
   const { kernel } = fresh(t)
   const missing = await kernel.call('state.get', { session: 'sess-a' })

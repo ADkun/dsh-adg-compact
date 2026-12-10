@@ -237,7 +237,7 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.deepEqual(summary.data.shadowedRange, { start: 3, end: 4 })
   assert.deepEqual(summary.data.shadowedSeqs, [3, 4])
   assert.equal(summary.data.shadowedTokenCount, 12000)
-  assert.equal(summary.data.maxTokens, 3600)
+  assert.equal(summary.data.maxTokens, 6000)
   assert.equal(summary.data.provider, 'deepseek')
   assert.equal(summary.data.model, 'deepseek-chat')
   assert.equal(summary.data.llmStreamCall, true)
@@ -262,8 +262,8 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.equal(seen[0].purpose, 'compaction')
   assert.equal(seen[0].provider, 'deepseek')
   assert.equal(seen[0].model, 'deepseek-chat')
-  // The cap is the configured share of the span (default 30%).
-  assert.equal(seen[0].maxTokens, 3600)
+  // The cap is the configured share of the span (default 50%).
+  assert.equal(seen[0].maxTokens, 6000)
   assert.equal(seen[0].messages[0].role, 'system')
   // The head is the session's own, verbatim - that is the cache hit.
   assert.equal(seen[0].messages[0].content[0].text, 'you are a tool')
@@ -380,16 +380,16 @@ test('a fold that settled high self-heals: a warm session re-anchors down and re
 test('a non-default summary budget flows into the request and the event', async (t) => {
   const { session, appends } = fakeSession()
   const seen = []
-  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm(seen), config: { summaryBudgetPercent: 50 } })
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm(seen), config: { summaryBudgetPercent: 20 } })
   t.after(mount_.close)
 
   const value = await mount_.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
   assert.equal(value.status, 'folded')
   assert.equal(value.before, 12000)
-  // 50% of 12000, not the 30% default: proves cfg.summaryBudgetPercent is really read.
-  assert.equal(seen[0].maxTokens, 6000)
+  // 20% of 12000, not the 50% default: proves cfg.summaryBudgetPercent is really read.
+  assert.equal(seen[0].maxTokens, 2400)
   const summary = appends.find((event) => event.type === 'compaction/summary')
-  assert.equal(summary.data.maxTokens, 6000)
+  assert.equal(summary.data.maxTokens, 2400)
 })
 
 test('the focus line rides at the end of the summarising request, not in its system prompt', async (t) => {

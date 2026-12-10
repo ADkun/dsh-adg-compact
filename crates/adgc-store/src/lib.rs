@@ -77,6 +77,22 @@ pub struct Stats {
     pub stored_bytes: i64,
 }
 
+/// What one cleanup pass reclaimed.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupReport {
+    /// Sessions whose whole archive was purged because they no longer exist locally.
+    pub orphan_sessions: i64,
+    /// Fold blocks removed (each belonged to a purged Session).
+    pub blocks: i64,
+    /// Tool-output spills removed because their Session was deleted.
+    pub orphan_spills: i64,
+    /// Tool-output spills removed because they were older than the day threshold.
+    pub aged_spills: i64,
+    /// Bytes released on disk: the stored payload sizes of everything removed.
+    pub freed_bytes: i64,
+}
+
 pub struct Store {
     conn: Connection,
     root: PathBuf,
@@ -97,6 +113,31 @@ fn now() -> i64 {
 pub fn session_key(raw_id: &str) -> String {
     let hash = blake3::hash(raw_id.as_bytes());
     hash.to_hex().chars().take(32).collect()
+}
+
+/// The trailing UUID of a Session id, when it carries one. The Host may prefix
+/// ids (`session-`, `h:session:`) while a log directory is the bare UUID; the UUID
+/// is what both forms share. An id with no UUID cannot be matched to a directory,
+/// so callers must leave it alone rather than guess it is gone.
+fn find_uuid(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 36 {
+        return None;
+    }
+    for start in 0..=(bytes.len() - 36) {
+        let window = &bytes[start..start + 36];
+        let dashes = window[8] == b'-' && window[13] == b'-' && window[18] == b'-' && window[23] == b'-';
+        if !dashes {
+            continue;
+        }
+        let hex = window.iter().enumerate().all(|(index, byte)| {
+            index == 8 || index == 13 || index == 18 || index == 23 || byte.is_ascii_hexdigit()
+        });
+        if hex {
+            return Some(String::from_utf8_lossy(window).to_string());
+        }
+    }
+    None
 }
 
 fn block_id_for(bytes: &[u8]) -> String {
@@ -478,6 +519,104 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// Reclaim space: drop every archive row of Sessions that no longer exist
+    /// locally, then drop tool-output spill older than `days` for the rest.
+    ///
+    /// `orphans` is false when the caller could not read the live Session set at
+    /// all. Then only the age-based trim runs: guessing that every Session is gone
+    /// would delete the whole archive. Rows are deleted before their payload files,
+    /// so a crash leaves an unreferenced file, never a row that points at nothing.
+    pub fn cleanup(&self, days: u64, orphans: bool, live: &[String]) -> Result<CleanupReport> {
+        use std::collections::HashSet;
+
+        let mut report = CleanupReport { orphan_sessions: 0, blocks: 0, orphan_spills: 0, aged_spills: 0, freed_bytes: 0 };
+        let live_set: HashSet<String> = live
+            .iter()
+            .filter_map(|id| find_uuid(&id.trim().to_ascii_lowercase()))
+            .collect();
+
+        // 1. Which Sessions are in the archive but absent from the live set.
+        let mut orphan_hashes: HashSet<String> = HashSet::new();
+        if orphans {
+            let mut stmt = self.conn.prepare("SELECT hash, raw_id FROM sessions")?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+            for row in rows {
+                let (hash, raw_id) = row?;
+                // Only a raw id carrying a UUID can be matched to a log directory.
+                // Anything else is left alone: purging a Session we cannot map is far
+                // worse than keeping a dead archive a little longer.
+                if let Some(uuid) = find_uuid(&raw_id.to_ascii_lowercase()) {
+                    if !live_set.contains(&uuid) {
+                        orphan_hashes.insert(hash);
+                    }
+                }
+            }
+        }
+
+        let mut files: Vec<(&'static str, String)> = Vec::new();
+
+        // 2. The rows of those Sessions: blocks and spills (plus their files), then
+        // the state/ledger/session rows.
+        for hash in &orphan_hashes {
+            {
+                let mut stmt = self.conn.prepare("SELECT block_id, stored_bytes FROM blocks WHERE session_hash = ?1")?;
+                let rows = stmt.query_map(params![hash], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+                for row in rows {
+                    let (block_id, stored) = row?;
+                    report.blocks += 1;
+                    report.freed_bytes += stored;
+                    files.push(("payload", block_id));
+                }
+            }
+            {
+                let mut stmt = self.conn.prepare("SELECT block_id, stored_bytes FROM tool_spill WHERE session_hash = ?1")?;
+                let rows = stmt.query_map(params![hash], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+                for row in rows {
+                    let (block_id, stored) = row?;
+                    report.orphan_spills += 1;
+                    report.freed_bytes += stored;
+                    files.push(("payload-spill", block_id));
+                }
+            }
+        }
+        for hash in &orphan_hashes {
+            self.conn.execute("DELETE FROM blocks WHERE session_hash = ?1", params![hash])?;
+            self.conn.execute("DELETE FROM tool_spill WHERE session_hash = ?1", params![hash])?;
+            self.conn.execute("DELETE FROM session_state WHERE session_hash = ?1", params![hash])?;
+            self.conn.execute("DELETE FROM session_stats WHERE session_hash = ?1", params![hash])?;
+            self.conn.execute("DELETE FROM sessions WHERE hash = ?1", params![hash])?;
+        }
+        report.orphan_sessions = orphan_hashes.len() as i64;
+
+        // 3. Spill older than the threshold, among the Sessions that remain. days ==
+        // 0 means "all of it", so the cutoff sits past every created_at.
+        let cutoff = if days == 0 { i64::MAX } else { now() - (days as i64).saturating_mul(86_400) };
+        {
+            let mut stmt = self.conn.prepare("SELECT block_id, stored_bytes FROM tool_spill WHERE created_at < ?1")?;
+            let rows = stmt.query_map(params![cutoff], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?;
+            let mut aged: Vec<(String, i64)> = Vec::new();
+            for row in rows {
+                aged.push(row?);
+            }
+            drop(stmt);
+            for (block_id, stored) in aged {
+                self.conn.execute("DELETE FROM tool_spill WHERE block_id = ?1", params![block_id])?;
+                report.aged_spills += 1;
+                report.freed_bytes += stored;
+                files.push(("payload-spill", block_id));
+            }
+        }
+
+        // 4. Files last. A missing file after a committed delete is harmless; a row
+        // whose file is gone would break unfold, which is why rows go first.
+        for (subroot, block_id) in files {
+            let path = self.payload_path_in(subroot, &block_id);
+            let _ = fs::remove_file(&path);
+        }
+
+        Ok(report)
+    }
 }
 
 fn line_of(starts: &[usize], offset: usize) -> usize {
@@ -609,6 +748,85 @@ mod tests {
         assert_eq!(stats.blocks, 2);
         assert_eq!(stats.sessions, 1);
         assert!(stats.raw_bytes >= 8);
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+
+    const LIVE: &str = "session-11111111-1111-4111-8111-111111111111";
+    const DEAD: &str = "session-22222222-2222-4222-8222-222222222222";
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("adgc-store-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    // Build a store with one live Session and one deleted Session, plus an aged spill.
+    fn seeded(tag: &str) -> (PathBuf, Store, Put, Put, Put, Put, Put) {
+        let root = temp_root(tag);
+        let store = Store::open(&root).unwrap();
+        let live_block = store.put(LIVE, "fold", b"live block\n").unwrap();
+        let live_spill = store.put_spill(LIVE, b"live spill\n").unwrap();
+        let old_spill = store.put_spill(LIVE, b"old spill\n").unwrap();
+        store.put_state(LIVE, "{}").unwrap();
+        store.put_stats(LIVE, "{}").unwrap();
+        let dead_block = store.put(DEAD, "fold", b"dead block\n").unwrap();
+        let dead_spill = store.put_spill(DEAD, b"dead spill\n").unwrap();
+        store.put_state(DEAD, "{}").unwrap();
+        store.put_stats(DEAD, "{}").unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE tool_spill SET created_at = created_at - 40*86400 WHERE block_id = ?1",
+                rusqlite::params![old_spill.block_id],
+            )
+            .unwrap();
+        (root, store, live_block, live_spill, old_spill, dead_block, dead_spill)
+    }
+
+    #[test]
+    fn purges_deleted_sessions_and_aged_spills_but_keeps_live() {
+        let (root, store, live_block, live_spill, old_spill, dead_block, dead_spill) = seeded("cleanup");
+        let report = store.cleanup(30, true, &[LIVE.to_string()]).unwrap();
+        assert_eq!(report.orphan_sessions, 1, "one Session no longer on disk");
+        assert_eq!(report.blocks, 1, "the dead Session's fold block");
+        assert_eq!(report.orphan_spills, 1, "the dead Session's spill");
+        assert_eq!(report.aged_spills, 1, "the 40-day-old spill of the live Session");
+        assert!(report.freed_bytes > 0);
+        // Live data survives; the old spill is gone; the dead block is gone.
+        assert!(store.fetch(&live_block.block_id, Mode::All, 0, 0).is_ok());
+        assert!(store.has_spill(&live_spill.block_id));
+        assert!(!store.has_spill(&old_spill.block_id));
+        assert!(!store.has(&dead_block.block_id));
+        assert!(!store.has_spill(&dead_spill.block_id));
+        assert_eq!(store.get_state(DEAD).unwrap(), None);
+        assert_eq!(store.get_stats(DEAD).unwrap(), None);
+        assert!(store.get_state(LIVE).unwrap().is_some());
+        assert_eq!(store.stats().unwrap().sessions, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unknown_live_set_only_trims_by_age() {
+        let root = temp_root("cleanup-skip");
+        let store = Store::open(&root).unwrap();
+        let keep = store.put(LIVE, "fold", b"keep block\n").unwrap();
+        let old = store.put_spill(LIVE, b"old\n").unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE tool_spill SET created_at = created_at - 40*86400 WHERE block_id = ?1",
+                rusqlite::params![old.block_id],
+            )
+            .unwrap();
+        let report = store.cleanup(30, false, &[]).unwrap();
+        assert_eq!(report.orphan_sessions, 0, "orphan purge disabled when live set unknown");
+        assert_eq!(report.aged_spills, 1);
+        assert!(store.fetch(&keep.block_id, Mode::All, 0, 0).is_ok(), "live block untouched");
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -46,6 +46,27 @@ window.__ModuleLoader__.load({
         invocation: { kind: "direct" },
         parameters: [],
         result: { mode: "src-json" },
+      }, {
+        // The cleanup panel: one call that drops old tool-output spill and also
+        // purges the archive of sessions already deleted from this machine. One
+        // number in (days), one report out.
+        id: NS + "#cleanupRun",
+        service: "adgcCleanup",
+        namespace: "adgcCleanup",
+        method: "run",
+        invocation: { kind: "direct" },
+        // A parameterised Remote must carry a strict codec even though the result
+        // is src-json: the client gateway validates every parameter's codec at
+        // mount and rejects the whole namespace otherwise (src-json is fine for the
+        // result only). require("zod") is lazy so the unit-test loader never needs it.
+        parameters: [{
+          name: "days",
+          wire: "days",
+          source: "json",
+          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#cleanupDays", create: () => require("zod").number().int().min(0), jsonSchema: { type: "integer", minimum: 0 } },
+          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#cleanupDays", create: () => require("zod").number().int().min(0), jsonSchema: { type: "integer", minimum: 0 } },
+        }],
+        result: { mode: "src-json" },
       }]),
     };
 
@@ -64,9 +85,9 @@ window.__ModuleLoader__.load({
       minFoldTokens: "折叠下限（token）",
       minFoldTokensHint: "这段小于这个数就不值得花一次模型调用去折。",
       slimThresholdTokens: "减重门槛（token）",
-      slimThresholdTokensHint: "工具结果超过这么多 token 才掐；报错的、退出码非零的、检索类结果永远不动。",
+      slimThresholdTokensHint: "工具结果超过这么多 token 才掐；报错的、退出码非零的、检索类结果永远不动。默认 4096。",
       slimSpillSkipTools: "免暂存工具列表",
-      slimSpillSkipToolsHint: "这些工具的输出被裁剪后不暂存原文（如 read、glob：源头就在本地，带 offset/limit 重读即可）。逗号分隔；留空 = 全都不跳过（全部暂存）。默认：read、glob。",
+      slimSpillSkipToolsHint: "这些工具的输出被裁剪后不暂存原文（如 read、glob：源头就在本地，带 offset/limit 重读即可）。逗号分隔；留空 = 全都不跳过（全部暂存）。默认：read、glob。注意：行内字符截断（单行过长或超宽结构被字符级切）无论如何都会暂存原文，不受这个列表影响——这里只免除整行省略的暂存。",
       growthRatio: "提醒阈值（占窗口 %）",
       growthRatioHint: "自上次折叠增长到窗口的这个比例就提醒；对 20 万窗口是 4 万，对 100 万窗口是 18 万（有上限）。",
       growthCeiling: "提醒阈值上限（token）",
@@ -76,7 +97,7 @@ window.__ModuleLoader__.load({
       forceFoldAt: "强制折叠阈值（占窗口 %）",
       forceFoldAtHint: "用量到了这个比例就不再问模型，插件自己折一次（先归档，仍可 unfold）。默认 90%；填 100 等于关掉强制折叠——窗口占用永远到不了 100%。",
       coldCompactAfterMinutes: "缓存过期时间（分钟）",
-      coldCompactAfterMinutesHint: "会话静默超过这么久，下次唤醒时先折一次：这时上游的前缀缓存多半已经失效，重发前缀要按全价算，换便宜的模型来折反而更省。各家的缓存寿命口径不同（这是个估计），按你常用的服务商量。填 0 = 关掉这条路。默认 15 分钟。",
+      coldCompactAfterMinutesHint: "会话静默超过这么久，下次唤醒时先折一次（默认 0 = 不开启）：这时上游的前缀缓存多半已经失效，重发前缀要按全价算，换便宜的模型来折反而更省。各家的缓存寿命口径不同（这是个估计），按你常用的服务商量。填 0 = 关掉这条路。",
       contextLines: "recall 上下文行数",
       contextLinesHint: "recall 命中行前后各带几行。",
       summaryModel: "摘要用模型",
@@ -85,8 +106,8 @@ window.__ModuleLoader__.load({
       summaryModelId: "模型",
       summaryEffort: "摘要思考档位",
       summaryEffortHint: "只用于唤醒时的那次折叠。固定七档；模型只支持其中一部分时取最接近的一档，同样接近取更低那档。留空：选了摘要模型就用最低档（思考常常比模型本身更贵），没选模型就跟随会话。",
-      summaryBudgetPercent: "笔记上限（占被折段 %）",
-      summaryBudgetPercentHint: "笔记最多用到被折段这么多 token（默认 30%），不设下限也不设上限。它只是防跑飞的上限，不是要求写多长——模型按该写的写、写完就停。",
+      summaryBudgetPercent: "折叠输出上限（占被折段 %）",
+      summaryBudgetPercentHint: "折叠输出的笔记最多用到被折段这么多 token（默认 50%），不设下限也不设上限。它只是防止后台折叠模型陷入死循环、无限输出的上限，不是要求写多长——模型按该写的写、写完就停。",
       followSession: "跟随会话",
       catalogLoading: "正在读取模型列表…",
       catalogFailed: "读不到模型列表，仍可跟随会话。",
@@ -151,6 +172,17 @@ window.__ModuleLoader__.load({
       coreFailed: "下载失败：{reason}",
       coreUnsupported: "当前平台没有预编译内核。",
       updateRetry: "重试",
+      coldWarn: "唯一适用场景：上游缓存已经过期——此时用更便宜的模型来折叠可以省资费。注意：用这个功能可能让模型提前丢掉必要的上下文，导致重读、忘记历史；缓存过期时间请设成你能确定缓存确实已经过期的时间长度，避免缓存还没过期就做冷折叠。",
+      cleanupTitle: "清理",
+      cleanupDays: "清理 n 天前（天）",
+      cleanupDaysHint: "只清工具输出暂存（tool_spill）里超过 n 天的原始文本；同时会删除所有已经从本地删除的会话对应的归档数据（折叠原文 blocks、台账、状态与它们的暂存）——已删会话对应的数据也会被删除。填 0 = 清掉全部工具输出暂存。",
+      cleanupButton: "立即清理",
+      cleanupConfirm: "再点一次确认",
+      cleanupRunning: "正在清理…",
+      cleanupDone: "已清理 {sessions} 个已删会话、{spills} 段暂存、{blocks} 个折叠块，释放 {freed}",
+      cleanupSkipped: "（没找到会话目录，本次只按天数清暂存，未动已删会话数据）",
+      cleanupFailed: "清理失败：{reason}",
+      cleanupInvalid: "请填一个不小于 0 的整数天数",
     };
     const en = {
       nav: "Context folding",
@@ -167,9 +199,9 @@ window.__ModuleLoader__.load({
       minFoldTokens: "Fold floor (tokens)",
       minFoldTokensHint: "A span below this is not worth a model call.",
       slimThresholdTokens: "Trim threshold (tokens)",
-      slimThresholdTokensHint: "Tool results above this are cut; errors, non-zero exits and recall-like output never are.",
+      slimThresholdTokensHint: "Tool results above this are cut; errors, non-zero exits and recall-like output never are. Default 4096.",
       slimSpillSkipTools: "Tools kept out of spill",
-      slimSpillSkipToolsHint: "These tools' outputs are trimmed but never spilled (e.g. read, glob: the source is local - re-read it with offset/limit). Comma-separated; blank means no tool is skipped (everything spills). Default: read, glob.",
+      slimSpillSkipToolsHint: "These tools' outputs are trimmed but never spilled (e.g. read, glob: the source is local - re-read it with offset/limit). Comma-separated; blank means no tool is skipped (everything spills). Default: read, glob. Note a character-level cut (an over-long line or too-wide structure) is always spilled regardless of this list - this only skips spilling whole-line elisions.",
       growthRatio: "Reminder threshold (% of window)",
       growthRatioHint: "Remind once growth since the last fold reaches this share of the window: 40k of a 200k window, 180k of a million.",
       growthCeiling: "Reminder ceiling (tokens)",
@@ -179,7 +211,7 @@ window.__ModuleLoader__.load({
       forceFoldAt: "Forced fold threshold (% of window)",
       forceFoldAtHint: "At this share the plugin stops asking and folds once itself (archive first, still reversible with unfold). Default 90%; 100 turns forced folding off, since usage never reaches the whole window.",
       coldCompactAfterMinutes: "Cache lifetime (minutes)",
-      coldCompactAfterMinutesHint: "A session silent for longer than this folds once when it wakes: by then the upstream prefix cache has most likely expired, so the prefix costs full price anyway and a cheaper model is the better deal. Cache lifetimes differ by provider (this is an estimate); set it by the one you use. 0 turns this path off. Default 15 minutes.",
+      coldCompactAfterMinutesHint: "A session silent for longer than this folds once when it wakes (default 0 = off): by then the upstream prefix cache has most likely expired, so the prefix costs full price anyway and a cheaper model is the better deal. Cache lifetimes differ by provider (this is an estimate); set it by the one you use. 0 turns this path off.",
       contextLines: "recall context lines",
       contextLinesHint: "Lines of context on each side of a recall hit.",
       summaryModel: "Summariser model",
@@ -188,8 +220,8 @@ window.__ModuleLoader__.load({
       summaryModelId: "Model",
       summaryEffort: "Summariser effort",
       summaryEffortHint: "Only the fold on waking uses this. Seven fixed levels; a model that publishes only some of them gets the nearest, the lower of two equally near. Left empty: the lowest level when a summariser model is chosen (thinking often costs more than the model), and the session's own level when none is.",
-      summaryBudgetPercent: "Note cap (% of span)",
-      summaryBudgetPercentHint: "The note may take up to this share of the folded span's tokens (default 30%), with no floor or ceiling. It is a runaway cap, not an aim: the model writes what is true and stops.",
+      summaryBudgetPercent: "Fold output cap (% of span)",
+      summaryBudgetPercentHint: "The folded note may take up to this share of the span's tokens (default 50%), with no floor or ceiling. It is a cap against a summariser looping into endless output, not an aim: the model writes what is true and stops.",
       followSession: "Follow the session",
       catalogLoading: "Reading the model list…",
       catalogFailed: "No model list available; following the session still works.",
@@ -254,6 +286,17 @@ window.__ModuleLoader__.load({
       coreFailed: "Download failed: {reason}",
       coreUnsupported: "There is no prebuilt kernel for this platform.",
       updateRetry: "Retry",
+      coldWarn: "The only case it helps: the upstream cache has already expired - then a cheaper model folds for less. Beware: it can make the model lose context it still needed, causing re-reads and forgotten history; set the cache lifetime to a length you are sure the cache has expired, so a cold fold never runs while the cache is still warm.",
+      cleanupTitle: "Cleanup",
+      cleanupDays: "Clean older than (days)",
+      cleanupDaysHint: "Deletes tool-output spill originals older than this many days; it also removes every archive row (folded blocks, ledger, state and their spills) belonging to sessions already deleted on this machine - the data of deleted sessions is deleted too. 0 clears all spill.",
+      cleanupButton: "Clean now",
+      cleanupConfirm: "Click again to confirm",
+      cleanupRunning: "Cleaning…",
+      cleanupDone: "Cleaned {sessions} deleted sessions, {spills} spills and {blocks} folded blocks, freed {freed}",
+      cleanupSkipped: " (no session folder found: only spills were cleaned)",
+      cleanupFailed: "Cleanup failed: {reason}",
+      cleanupInvalid: "Enter a whole number of days, 0 or more.",
     };
 
     // The seven names the Host understands, least to greatest. Shown verbatim:
@@ -385,7 +428,7 @@ window.__ModuleLoader__.load({
           onFocus: () => setOpen(true),
           onBlur: () => setOpen(false),
           onClick: () => setOpen((was) => !was),
-        }, "?"),
+        }, props.symbol || "?"),
         open ? h("span", { role: "tooltip", style: s.bubble }, props.text) : null);
     }
 
@@ -571,7 +614,9 @@ window.__ModuleLoader__.load({
       }
 
       const groups = GROUPS.map((group) => h("div", { key: group.label, style: s.group },
-        h("div", { style: s.groupTitle }, t(group.label)),
+        h("div", { style: s.groupTitle },
+          t(group.label),
+          group.label === "cold" ? h(Hint, { text: t("coldWarn"), symbol: "!" }) : null),
         group.fields.map((field) => h(Field, { key: field.key, t, field, snap, catalog, value: current(field), disabled, onEdit: edit }))));
 
       return h("div", { style: s.root },
@@ -708,13 +753,93 @@ window.__ModuleLoader__.load({
         note ? h("div", { style: note.kind === "ok" ? s.ok : note.kind === "warn" ? s.warn : s.err }, note.text) : null);
     }
 
+    /**
+     * The cleanup panel: one number and one button. The number is how many days
+     * of tool-output spill to drop; the same action also removes every archive row
+     * of a session that has been deleted from this machine. A destructive action,
+     * so the button must be pressed twice (the second press within a few seconds).
+     */
+    function cleanupResultText(report, t) {
+      const v = report || {};
+      const whole = (value) => Math.max(0, Math.round(Number(value) || 0));
+      const spills = whole(v.agedSpills) + whole(v.orphanSpills);
+      let text = t("cleanupDone")
+        .replace("{sessions}", String(whole(v.orphanSessions)))
+        .replace("{spills}", String(spills))
+        .replace("{blocks}", String(whole(v.blocks)))
+        .replace("{freed}", fmtSaved(v.freedBytes));
+      if (v.orphansSkipped) text += t("cleanupSkipped");
+      return text;
+    }
+
+    function CleanupCard(props) {
+      const t = props.t || ((key) => key);
+      const handle = props.cleanupRemote;
+      const [remote, setRemote] = React.useState(() => (handle && typeof handle.get === "function" ? handle.get() : undefined));
+      const [days, setDays] = React.useState("30");
+      const [armed, setArmed] = React.useState(false);
+      const [busy, setBusy] = React.useState(false);
+      const [note, setNote] = React.useState(null);
+      const timer = React.useRef(null);
+      React.useEffect(() => {
+        if (!handle || typeof handle.subscribe !== "function") return undefined;
+        setRemote(handle.get());
+        return handle.subscribe(() => setRemote(handle.get()));
+      }, [handle]);
+      React.useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+      if (!remote) return null;
+      const disarm = () => { setArmed(false); if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
+      const click = async () => {
+        setNote(null);
+        const raw = String(days).trim();
+        const n = Number(raw);
+        if (raw === "" || !Number.isInteger(n) || n < 0) { setNote({ kind: "err", text: t("cleanupInvalid") }); disarm(); return; }
+        if (!armed) { setArmed(true); timer.current = setTimeout(disarm, 4000); return; }
+        disarm();
+        setBusy(true);
+        try {
+          const answer = await remote.run(n);
+          if (!answer || !answer.ok) throw (answer && answer.error) || new Error(t("saveFailed"));
+          setNote({ kind: "ok", text: cleanupResultText(answer.value, t) });
+        } catch (error) {
+          setNote({ kind: "err", text: t("cleanupFailed").replace("{reason}", (error && error.message) || String(error)) });
+        } finally {
+          setBusy(false);
+        }
+      };
+      const label = busy ? t("cleanupRunning") : armed ? t("cleanupConfirm") : t("cleanupButton");
+      return h("div", { style: s.group },
+        h("div", { style: s.groupTitle }, t("cleanupTitle")),
+        h("div", { style: s.field },
+          h(LabelRow, { htmlFor: NS + "-cleanup-days", text: t("cleanupDays"), hint: t("cleanupDaysHint") }),
+          h("div", { style: s.row },
+            h("input", {
+              id: NS + "-cleanup-days",
+              type: "text",
+              inputMode: "numeric",
+              value: days,
+              disabled: busy,
+              spellCheck: false,
+              style: Object.assign({}, s.input, { width: "120px", flex: "none" }),
+              onChange: (e) => { setDays(e.target.value); disarm(); },
+            }),
+            h("button", {
+              type: "button",
+              disabled: busy,
+              style: Object.assign({}, s.btn, armed ? s.primary : s.ghost, busy ? { opacity: 0.5, cursor: "default" } : {}),
+              onClick: click,
+            }, label))),
+        note ? h("div", { style: note.kind === "ok" ? s.ok : s.err }, note.text) : null);
+    }
+
     function SettingsPage(props) {
       const t = props.t || ((key) => key);
       return h("div", { style: s.root },
         h("div", { style: s.head },
           h("div", { style: s.title }, t("title")),
           h("div", { style: s.desc }, t("desc"))),
-        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx, updateRemote: props.updateRemote }) : h("div", { style: s.note }, t("unavailable")));
+        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx, updateRemote: props.updateRemote }) : h("div", { style: s.note }, t("unavailable")),
+        props.cleanupRemote ? h(CleanupCard, { t, cleanupRemote: props.cleanupRemote }) : null);
     }
 
     function CompactIcon(props) {
@@ -931,7 +1056,7 @@ window.__ModuleLoader__.load({
      */
     /** The banner's visible state: one record plus where that record is in its own short life. */
     function createNewsState() {
-      return { seeded: false, shown: "", record: null, expired: "", closed: "" };
+      return { seeded: false, shown: "", record: null, expired: "", closed: "", history: "" };
     }
 
     /**
@@ -950,11 +1075,24 @@ window.__ModuleLoader__.load({
       }
       const id = next.id || "";
       if (!state.seeded) {
-        return Object.assign({}, state, { seeded: true, shown: id, record: next.phase === "working" ? next : null });
+        // A fold that already finished before this dock mounted is history, not
+        // news: remember it by id so the one follow-up poll this dock always
+        // makes after a run cannot surface the same finished fold a second later.
+        const historical = next.phase !== "working";
+        return Object.assign({}, state, {
+          seeded: true,
+          shown: id,
+          record: historical ? null : next,
+          expired: historical ? id : "",
+          history: historical ? id : "",
+        });
       }
       if (id !== state.shown) {
-        return { seeded: true, shown: id, record: next, expired: "", closed: "" };
+        return { seeded: true, shown: id, record: next, expired: "", closed: "", history: "" };
       }
+      // The same pre-existing id stays silent. A live fold that began after the
+      // mount still updates in place (working -> done) and shows.
+      if (state.history === id) return state;
       return Object.assign({}, state, { record: next });
     }
 
@@ -1141,6 +1279,18 @@ window.__ModuleLoader__.load({
         get: () => updateRemote,
         subscribe: (listener) => { updateListeners.add(listener); return () => updateListeners.delete(listener); },
       };
+      // The cleanup panel follows a handle of the same shape; the namespace may be
+      // absent on a Host without the gateway, in which case the panel renders nothing.
+      let cleanupRemote;
+      const cleanupListeners = new Set();
+      const publishCleanupRemote = (next) => {
+        cleanupRemote = next;
+        for (const listener of cleanupListeners) listener();
+      };
+      const cleanupHandle = {
+        get: () => cleanupRemote,
+        subscribe: (listener) => { cleanupListeners.add(listener); return () => cleanupListeners.delete(listener); },
+      };
       // The banner's channel, read off the same handle the card follows. A read
       // before the namespace exists throws "without inject" and would blank the
       // composer row, so it stays empty until the mount resolves.
@@ -1179,8 +1329,12 @@ window.__ModuleLoader__.load({
             statsRemote = scope.remote.adgcStats;
             return () => { statsRemote = undefined; };
           });
+          const followCleanup = ctx.inject(["remote.adgcCleanup"], (scope) => {
+            publishCleanupRemote(scope.remote.adgcCleanup);
+            return () => publishCleanupRemote(undefined);
+          });
           teardown = () => {
-            for (const follow of [followUpdate, followNews, followStats]) {
+            for (const follow of [followUpdate, followNews, followStats, followCleanup]) {
               try { if (follow && typeof follow.dispose === "function") follow.dispose(); } catch (error) { void error; }
             }
             unmount();
@@ -1200,7 +1354,7 @@ window.__ModuleLoader__.load({
       // And its own entry in the settings sidebar, so it can be found without
       // knowing which bundle it arrived in.
       ctx.effect(
-        () => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, (props) => h(SettingsPage, Object.assign({ t }, props)))),
+        () => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: updateHandle, cleanupRemote: cleanupHandle }) }, (props) => h(SettingsPage, Object.assign({ t }, props)))),
         "dsh-adg-compact: settings section");
       ctx.effect(
         () => ctx.slots.inject("settings.section.icon", () => ctx.slots.register({ name: "settings.section.icon", id: NS }, CompactIcon)),
@@ -1218,6 +1372,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, createNewsState, newsNext, FoldNewsView, FoldNewsDock, SessionStatsDock };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, createNewsState, newsNext, FoldNewsView, FoldNewsDock, SessionStatsDock, CleanupCard, cleanupResultText };
   },
 });

@@ -17,13 +17,13 @@
         noticeStep: 0
         forceFoldAt: 0.9
         minFoldTokens: 8000
-        slimThresholdTokens: 8192
+        slimThresholdTokens: 4096
         slimSpillSkipTools: 'read, glob'
-        coldCompactAfterMinutes: 15
+        coldCompactAfterMinutes: 0
         contextLines: 5
         summaryModel: ''
         summaryEffort: ''
-        summaryBudgetPercent: 30
+        summaryBudgetPercent: 50
         noteLanguage: ''
         binary: ''
         archive: ''

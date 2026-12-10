@@ -162,21 +162,31 @@ test('it lands in all six places the UI can show it', () => {
   assert.equal(typeof ledger.component, 'function')
 })
 
-test('one mounted contribution carries every zero-argument call the Host services answer', () => {
+test('one mounted contribution carries every Host-service call this plugin answers', () => {
   // The registry keys a Remote contribution by package and refuses a second
   // registration of the same name, so both namespaces must ship together.
   const client = loadClient()
   const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run')
   for (const descriptor of contribution.descriptors) {
     assert.equal(descriptor.invocation.kind, 'direct')
-    assert.equal([...descriptor.parameters].length, 0)
     // A src-json result is what a plain-JavaScript source service publishes;
     // a strict result would need a create() factory the registry can call.
     assert.equal(descriptor.result.mode, 'src-json')
     assert.equal(descriptor.service, descriptor.namespace)
   }
+  // Every method but cleanup is a zero-argument call; cleanup takes one number.
+  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup')) {
+    assert.equal([...descriptor.parameters].length, 0)
+  }
+  const cleanupMethods = contribution.descriptors.filter((entry) => entry.namespace === 'adgcCleanup')
+  assert.equal(cleanupMethods.length, 1)
+  // Cross-realm objects: compare as text, the way the other realm-bound checks do.
+  assert.equal(
+    JSON.stringify(cleanupMethods[0].parameters.map((parameter) => ({ name: parameter.name, wire: parameter.wire, source: parameter.source, mode: parameter.codec.mode }))),
+    JSON.stringify([{ name: 'days', wire: 'days', source: 'json', mode: 'strict' }]),
+  )
   const update = contribution.descriptors.filter((entry) => entry.namespace === 'adgcUpdate')
   const news = contribution.descriptors.filter((entry) => entry.namespace === 'adgcNews')
   const ledger = contribution.descriptors.filter((entry) => entry.namespace === 'adgcStats')
@@ -410,12 +420,40 @@ test('a poll folds into the banner state without replaying history', () => {
   assert.equal(state.closed, '')
 })
 
+test('a pre-existing finished fold stays hidden across the follow-up poll', () => {
+  const client = loadClient()
+  const folded = { id: 'c9', phase: 'done', outcome: 'folded', messages: 2, before: 800, after: 12 }
+  // Entering a session that folded earlier: the first look seeds it as history.
+  let state = client.newsNext(client.createNewsState(), { sessions: { a: folded } }, 'a')
+  assert.equal(state.record, null)
+  // The dock always makes one extra poll after a run - the exact replay the bug
+  // reported. The same finished id must not surface on it.
+  state = client.newsNext(state, { sessions: { a: folded } }, 'a')
+  assert.equal(state.record, null, 'a finished fold seen on entry never reappears on the follow-up poll')
+  // A genuinely new fold that begins while mounted still shows.
+  state = client.newsNext(state, { sessions: { a: { id: 'c10', phase: 'working', messages: 2, before: 800 } } }, 'a')
+  assert.equal(state.record && state.record.phase, 'working')
+})
+
+test('the cleanup panel reads a report into one sentence', () => {
+  const client = loadClient()
+  const t = (key) => ({ cleanupDone: 'sessions={sessions} spills={spills} blocks={blocks} freed={freed}', cleanupSkipped: ' (skipped)' }[key] || key)
+  assert.equal(
+    client.cleanupResultText({ orphanSessions: 2, blocks: 5, orphanSpills: 3, agedSpills: 4, freedBytes: 2400 }, t),
+    'sessions=2 spills=7 blocks=5 freed=2.4k',
+  )
+  assert.equal(
+    client.cleanupResultText({ orphanSessions: 0, blocks: 0, orphanSpills: 0, agedSpills: 1, freedBytes: 10, orphansSkipped: true }, t),
+    'sessions=0 spills=1 blocks=0 freed=10 (skipped)',
+  )
+})
+
 test('a switched-to session with no news shows nothing, never the last one', () => {
   // The dock resets on a session change; this pins the reset shape and that an
   // empty table for the new session yields no record.
   const client = loadClient()
   // The object comes from another realm, so compare it as text.
-  assert.equal(JSON.stringify(client.createNewsState()), JSON.stringify({ seeded: false, shown: '', record: null, expired: '', closed: '' }))
+  assert.equal(JSON.stringify(client.createNewsState()), JSON.stringify({ seeded: false, shown: '', record: null, expired: '', closed: '', history: '' }))
   const state = client.newsNext(client.createNewsState(), { sessions: { a: { id: 'c1', phase: 'done', outcome: 'folded' } } }, 'b')
   assert.equal(state.record, null)
 })
