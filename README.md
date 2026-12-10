@@ -2,7 +2,7 @@
 
 # dsh-adg-compact
 
-一款缓存友好的DSH上下文折叠插件。
+一款缓存友好的DSH tok节省插件
 
 </div>
 
