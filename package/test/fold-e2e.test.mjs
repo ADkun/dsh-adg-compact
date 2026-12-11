@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 
 import { apply } from '../index.js'
+import { Kernel } from '../lib/kernel.mjs'
 
 const pkg = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(pkg, '_tmp')
@@ -901,4 +902,29 @@ test('a fold that merges the notes lists the child blocks and stays loadable', a
     t.diagnostic('the platform validator is not installed; structural asserts above still ran')
   }
 })
+})
+
+test('recall of a page too big for the header still reaches the model through the payload', async (t) => {
+  const { session } = fakeSession()
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm([]) })
+  t.after(mount_.close)
+  // Seed one big block straight through a kernel on the same archive: enough
+  // matching lines that the page cannot fit the 16-bit response header.
+  const binary = join(pkg, '..', 'target', 'release', process.platform === 'win32' ? 'adgc.exe' : 'adgc')
+  const seed = new Kernel({ binary, archive: mount_.archive })
+  try {
+    const lines = []
+    for (let i = 0; i < 80; i += 1) lines.push('line ' + i + ' NEEDLE ' + 'x'.repeat(280))
+    await seed.call('archive.put', { session: 'session-test', kind: 'fold' }, Buffer.from(lines.join('\n') + '\n'))
+  } finally {
+    seed.dispose()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  const exec = { agent: { session }, signal: new AbortController().signal }
+  const value = await mount_.tools.get('recall').execute({ query: 'NEEDLE', limit: 50, context_lines: 5 }, exec)
+  assert.ok(value.total >= 1, 'hits come back through the payload')
+  assert.ok(value.hits[0].text.includes('NEEDLE'), 'the matched line is intact')
+  // The tool's own kernel must still be alive: a dead daemon would make this throw.
+  const budget = await mount_.tools.get('budget').execute({}, exec)
+  assert.equal(typeof budget.tokens, 'number')
 })

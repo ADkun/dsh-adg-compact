@@ -2,7 +2,7 @@
 title: dsh-adg-compact 模块设计
 owner: adg
 status: current
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-12
 ---
 
 # dsh-adg-compact 设计
@@ -208,7 +208,7 @@ stateDiagram-v2
 
 - 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）；`recall` 命中按所属块 `created_at` 升序（最新在最后）、每条前缀 `[YYYY-MM-DD HH:mm:ss]`（本地时间）；时间取自 `blocks.created_at`，无需新增存储——越新越靠后，旧信息一眼可辨，无需删块即可消除误导。
 - 用户命令 `/fold`（可选，仅当宿主组合了 `commands` 服务才注册）：handler 复用与 `fold` 工具相同的 `runFold` / `foldSpan`，`rawInput` 去首尾空白即 `focus`（空则不带）。折成或拒绝都以 `success` 回报（拒绝附原因，等同 `/compact` 的空历史），抛错才是 `error`；不产生新事件类型，也不写折叠四件套之外的任何事件。它与平台 `/compact` 各自是一套独立压缩引擎，可同时注册、名字不冲突，但两者之间没有跨引擎互斥。
-- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十五个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `cleanup` / `state.get` / `state.put` / `state.list`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回；三个 `state.*` 接受可选 `slot`：缺省 `growth`，`stats` 指会话台账，其它值报 `bad_request`；`cleanup` 收 `days` 与 `orphans`，载荷为换行分隔的存活会话 id，删孤儿会话整卷与超龄 spill，回 `{orphanSessions, blocks, orphanSpills, agedSpills, freedBytes}`）；失败统一 `{ok:false, code, message}`。
+- 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十五个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `cleanup` / `state.get` / `state.put` / `state.list`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回；三个 `state.*` 接受可选 `slot`：缺省 `growth`，`stats` 指会话台账，其它值报 `bad_request`；`cleanup` 收 `days` 与 `orphans`，载荷为换行分隔的存活会话 id，删孤儿会话整卷与超龄 spill，回 `{orphanSessions, blocks, orphanSpills, agedSpills, freedBytes}`）；失败统一 `{ok:false, code, message}`。头只能装小结果：`search` 的结果页一旦超出 16 位头能容下的量（约 32 KB 起）就改走载荷，头回 `{hits_in_payload:true}` 标记，客户端从载荷还原成同一页——检索无论多大都不会撑爆帧；`serve` 另设兜底，单响应头若仍超过 65535 字节则回 `{ok:false, code:"response_too_large"}` 而非殉进程。
 - 配置 19 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。设置页另有「清理」面板（`CleanupCard`）：一个「清理 n 天前」输入、`?` 说明已删会话数据也会被删、按钮二次点击确认，经 `adgcCleanup.run(days)` 调内核 `cleanup`。
 - 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续所有行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。减重分两段：**lossless 恒做**（`≥512` 字节、非报错 / 检索 / 非零退出）；**lossy 仅在 token 超过 `slimThresholdTokens`（默认 `4096`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
 - 增长提醒（模型可见）恒为英文，与折叠规则 / 指令同一原则——面向模型的行为引导不随会话语言变，否则同一段流程会中英混排；随内容语言变的只有笔记正文与笔记头（I7）。

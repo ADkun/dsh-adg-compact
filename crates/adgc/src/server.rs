@@ -18,6 +18,12 @@ use serde_json::{json, Map, Value};
 
 const PROTO: u32 = 1;
 
+/// A search page bigger than this will not fit the 16-bit response header, so it
+/// travels in the payload instead. Sized well under 65 535 to leave room for the
+/// envelope; a small page keeps its old home in the header, which keeps callers
+/// and tests simple.
+const SEARCH_INLINE_LIMIT: usize = 32 * 1024;
+
 struct Fail {
     code: &'static str,
     message: String,
@@ -66,7 +72,29 @@ pub fn serve(root: PathBuf) -> anyhow::Result<()> {
             ),
         };
         let encoded = serde_json::to_vec(&header).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
-        write_frame(&mut output, &encoded, &payload)?;
+        if encoded.len() > u16::MAX as usize {
+            // One response too big for the 16-bit header must not take the whole
+            // kernel down: answer with a refusal and keep serving. Bulk data
+            // belongs in the payload (see `search_call`); this is the backstop
+            // that turns a future mistake into one failed call, not an outage.
+            let id = serde_json::from_slice::<Value>(&encoded)
+                .ok()
+                .and_then(|value| value.get("id").cloned())
+                .unwrap_or(Value::Null);
+            let fail = Fail::new(
+                "response_too_large",
+                format!(
+                    "the response header is {} bytes, above the 65535-byte frame limit",
+                    encoded.len()
+                ),
+            );
+            let small =
+                serde_json::to_vec(&refusal(id, &fail)).unwrap_or_else(|_| b"{\"ok\":false}".to_vec());
+            eprintln!("adgc: response_too_large: header of {} bytes", encoded.len());
+            write_frame(&mut output, &small, &[])?;
+        } else {
+            write_frame(&mut output, &encoded, &payload)?;
+        }
     }
     Ok(())
 }
@@ -396,7 +424,16 @@ fn search_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let page = store
         .search(query, context_lines, text_field(map, "cursor"), max_hits)
         .map_err(fault)?;
-    Ok((serde_json::to_value(page).map_err(fault)?, Vec::new()))
+    let value = serde_json::to_value(page).map_err(fault)?;
+    let bytes = serde_json::to_vec(&value).map_err(fault)?;
+    if bytes.len() <= SEARCH_INLINE_LIMIT {
+        Ok((value, Vec::new()))
+    } else {
+        // A page too big for the 16-bit header rides the payload; the marker says
+        // where. This is the one path that keeps a wide recall from overflowing a
+        // frame and taking the whole kernel down with it.
+        Ok((json!({ "hits_in_payload": true }), bytes))
+    }
 }
 
 /// The stretch being folded, as the client knows it.

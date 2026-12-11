@@ -1554,7 +1554,16 @@ function recallTool({ cfg, kernel }) {
       }
       if (typeof args.cursor === 'string' && args.cursor.length > 0) fields.cursor = args.cursor
       const result = await call(kernel, 'search', fields, undefined, exec.signal)
-      const body = result.body || {}
+      // A page too big for the 16-bit header arrives in the payload with a marker;
+      // a small page still rides the header. Either way the model sees one page.
+      let body = result.body || {}
+      if (body.hits_in_payload) {
+        try {
+          body = JSON.parse(result.payload.toString('utf8'))
+        } catch {
+          throw new Error('recall: the kernel sent a search page this client could not decode')
+        }
+      }
       const hits = Array.isArray(body.hits) ? body.hits : []
       return {
         query: String(args.query),

@@ -179,6 +179,40 @@ test('search finds a line with its neighbours and pages', async (t) => {
   })
 })
 
+test('a search page too big for the header rides the payload and the kernel survives', async (t) => {
+  const { kernel } = fresh(t)
+  const lines = []
+  for (let i = 0; i < 80; i += 1) lines.push('line ' + i + ' NEEDLE ' + 'x'.repeat(280))
+  await kernel.call('archive.put', { session: 's1', kind: 'fold' }, Buffer.from(lines.join('\n') + '\n'))
+  const page = await kernel.call('search', { query: 'NEEDLE', context_lines: 5, max_hits: 50 })
+  assert.equal(page.body.hits_in_payload, true, 'the marker points at the payload')
+  assert.ok(page.payload.length > 0, 'the page bytes travel in the payload')
+  const parsed = JSON.parse(page.payload.toString('utf8'))
+  assert.ok(parsed.hits.length >= 1, 'the hits arrive intact')
+  assert.ok(parsed.hits[0].text.includes('NEEDLE'))
+  // The bug this guards: an oversized page used to kill the whole daemon mid-call.
+  const pong = await kernel.call('ping', {})
+  assert.equal(pong.body.pong, true)
+})
+
+test('a response too big for the header is refused, not fatal: the kernel keeps serving', async (t) => {
+  const { kernel } = fresh(t)
+  // A value big enough that state.list, which echoes each value in the header,
+  // cannot fit the 16-bit header no matter how the envelope is shaped.
+  const big = JSON.stringify({ blob: 'x'.repeat(120 * 1024) })
+  await kernel.call('state.put', { session: 's1' }, Buffer.from(big))
+  await assert.rejects(
+    () => kernel.call('state.list', { slot: 'growth' }),
+    (error) => {
+      assert.equal(error.code, 'response_too_large', 'the backstop names the refusal')
+      return true
+    },
+  )
+  // The whole point of the backstop: one oversized answer fails one call, not the daemon.
+  const pong = await kernel.call('ping', {})
+  assert.equal(pong.body.pong, true)
+})
+
 test('a spilled tool result stays out of stats and search', async (t) => {
   const { kernel } = fresh(t)
   const body = 'SPILLONLYNEEDLE ' + 'z'.repeat(80) + '\n'

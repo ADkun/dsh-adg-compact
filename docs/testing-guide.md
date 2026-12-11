@@ -13,7 +13,7 @@ last_reviewed: 2026-12-12
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 237 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 240 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -103,7 +103,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-K09 | KernelProcess | 两个调用排队不交错：应答时最多只有一个在路上 | I18 | `kernel.test`「two calls in flight are queued, not interleaved」 |
 | T-C16 | SessionStats | 旧内核（不认 `slot`）下台账完全不写：先发一次 `state.list` 探测，探测失败即整条静默，绝不落到增长基线 | SessionStats·I41 | `stats.test`「an older kernel that does not know the slot turns the ledger off, not on」；[人] 真机：旧内核 + 新插件，折叠后 `session_state` 不变、状态条不出现 |
 | T-K10 | KernelProcess | `state.get` / `state.put` / `state.list` 的 `slot` 分两槽（缺省 growth / stats）：写入互不覆盖、`list` 按槽整表倒序列出、未知槽报 `bad_request` | SessionStats·I39 | `kernel.test`「the growth baseline and the ledger are two slots, listed one slot at a time」 |
-| T-K05 | KernelProcess | 头里的超长字段与畸形 UTF-8 都被安全处理 | — | `adgc` 的 `frame::tests` 三条 |
+| T-K05 | KernelProcess | 头里的超长字段与畸形 UTF-8 都被安全处理；`search` 结果页超 16 位头改走载荷、超大页不打崩内核（回 `hits_in_payload`、事后 `ping` 仍通） | I18 | `adgc` 的 `frame::tests` 三条；`kernel.test`「a search page too big for the header rides the payload and the kernel survives」/「a response too big for the header is refused, not fatal: the kernel keeps serving」；`fold-e2e`「recall of a page too big for the header still reaches the model through the payload」 |
 | T-K06 | StagedBinary | 副本被运行；换源得新副本并淘汰旧份 | StagedBinary·I21 / ·I22 / ·I23 | `stage.test`「the kernel is copied out of the workspace and run from the copy」/「a rebuilt kernel gets its own copy and the old ones are pruned」 |
 | T-K07 | StagedBinary | 裸名、缺失文件、不可写缓存都不致命 | StagedBinary·I21 | `stage.test`「a missing or bare name is left alone」/「an unwritable cache keeps the original path and says so」 |
 | T-K11 | KernelProcess | `cleanup` 走通：删本地已删会话的整卷归档、保留仍存在会话的块与暂存 | R24 | `kernel.test`「cleanup purges a deleted session and keeps the live one」 |
@@ -274,12 +274,12 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | M-16 | 通过 | 独立 web profile（adgcleanweb，link: 开发树、归档隔离、minFoldTokens 600）：设置→上下文折叠→清理面板可见（天数额 30、`?` 说明已删会话数据也会删）；点「立即清理」变「再点一次确认」，4 秒不点自动退回；两次点完显示「已清理 1 个已删会话、2 段暂存、1 个折叠块，释放 68」。归档核对：孤儿块/孤儿暂存/活会话 40 天老暂存均删，活会话折叠块与新暂存保留，sessions 仅剩活会话。 |
 | M-17 | 通过 | 真 web GUI（web profile，package 以 `link:` 指向开发树）：手机尺寸 390×844 下输入框下方只剩宿主自己的两枚读数与占用环，统计条整条不在；同一页面把视口按 1666 → 600 → 390 → 640 → 1666 逐档改并触发 `resize`，统计条严格按 640 阈值显隐（600 / 390 不在，640 / 1666 在「折 1 裁 113 压 167.1k」），全程未重挂载；`documentElement.scrollWidth == innerWidth`，无横向溢出。窄屏行宽 358px（=390 − 两侧各 16px）下宿主两枚读数的可见宽度从 33px / 44px 回到 91px / 111px——让出来的正是统计条那 113px |
 
-| 项 | 结果（v0.12.0–v0.13.0、v0.15.0 · 本机 Windows · 2026-12-11–12 · 每行自述版本 · M-10 / M-12 沿用 v0.3.1） | 复核做法与判据 |
+| 项 | 结果（v0.12.0–v0.13.0、v0.15.0–v0.15.3 · 本机 Windows · 2026-12-11–12 · 每行自述版本 · M-10 / M-12 沿用 v0.3.1） | 复核做法与判据 |
 | --- | --- | --- |
 | M-18 | 通过 | 关掉 DSH → 删掉 `<DSH_HOME>\state\dsh-adg-compact\bin\adgc.exe` → 重启：输入框上方出现红条「内核未安装：折叠与减重都要靠它，点「安装」下载一次，装完下一次调用即生效。」+「安装」；点「安装」后文案换成「正在安装内核：装完下一次调用即生效。」、按钮变「正在下载内核…」且不可再点；约 6 秒后改说「内核已安装，下一次调用即生效。」并自行消失；随后折一次走通，宿主全程未重启。三态截图留档在会话里（缺内核 / 安装中 / 已安装） |
 | M-1（引擎路） | 通过 | v0.13.0 之后的引擎适配层：headless 真 profile resume 会话，探针经 `ctx.compaction.compactNow` 走真 `runMaintenance` 折一次；四件套落盘后平台校验器 `assertReleasedV4Relationships` 接受，surface 上的笔记是带 `sourceCommandId` 的 checkpoint；引擎注册行在真机日志可见 |
 | M-9 | 通过（断网那一支；非 link 安装的「更新」分支仍未做，沿用 v0.11.0 口径） | v0.13.0，Karing TUN 在跑、系统代理本就关着（ProxyEnable=0，插件只走直连）：hosts 把 `api.github.com`、`gh-proxy.com`、`gh-proxy.net` 三个域名指到 127.0.0.1（直连与两个默认镜像全断——v0.13.0 已发布，任一镜像活着都会变成成功路径），`ipconfig /flushdns`，重启 dsh。琥珀条点「更新」后几秒内显示「连不上 GitHub，这次没能完成；网络通了再试一次」（127.0.0.1 秒拒，不等 12 秒超时），设置页错误行同一张表同一句话，按钮按原动词还回，全程不出现「v0.13.0 还没有发布」；M-18② 的过期态同屏在验：卡片报「内核过期，应为 v0.13.0」（本地构建 · target\release\adgc.exe，v0.12.0）、按钮「更新内核」。删 hosts 块并刷 DNS 后确认干净（HOSTS-CLEAN）。两张截图（提示条 + 设置页）留档在会话里 |
-| M-1 | 通过 | v0.15.0（只改折叠提示词措辞）：headless 真会话（magpie 模型）读两份文档产生 8 条消息；driver resume 同一会话经 `ctx.compaction.compactNow` 真折一次（热路复用会话前缀，5,169 → 449 token，块 `ba3aaee2914`）；四件套顺序落盘（start → summary → 带 `surfaceOp: replace` 的 checkpoint 笔记 → end），平台校验器 `assertReleasedV4Relationships` 接受；折后再 resume 一次正常打开（无更多可折内容），会话可续 |
+| M-1 | 通过 | v0.15.0（只改折叠提示词措辞）：headless 真会话（magpie 模型）读两份文档产生 8 条消息；driver resume 同一会话经 `ctx.compaction.compactNow` 真折一次（热路复用会话前缀，5,169 → 449 token，块 `ba3aaee2914`）；四件套顺序落盘（start → summary → 带 `surfaceOp: replace` 的 checkpoint 笔记 → end），平台校验器 `assertReleasedV4Relationships` 接受；折后再 resume 一次正常打开（无更多可折内容），会话可续。v0.15.3：宿主重载到 0.15.2 后本真实会话 `fold` 复验投影修复——`status:folded`、只含声明键（`extraKeys=[]`、无事务泄漏）、块 46→47、137,609→46,003 token、续接正常；同场 `recall` 撞出既有缺陷：47 块·50 命中×5 行、约 164 KB 页塞爆 16 位头 → 内核退出、报 `EXITED`（`ping` 自动重生），修复后 `search` 头仅 24 B、164 KB 走载荷、内核存活；活会话 `recall` 终验待重载 0.15.3 |
 
 ## 变更时要求
 
