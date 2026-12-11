@@ -33,6 +33,7 @@ import { registerUpdateService } from './lib/update-service.mjs'
 import { createFoldNews, registerNewsService } from './lib/news-service.mjs'
 import { createSessionStats, createSlotGate, registerStatsService } from './lib/stats-service.mjs'
 import { createCleanupService, registerCleanupService, scanLiveSessionIds } from './lib/cleanup-service.mjs'
+import { createCompactionEngine, loadCompactionSeam } from './lib/compaction-engine.mjs'
 
 export const name = 'dsh-adg-compact'
 export const inject = ['tools']
@@ -47,7 +48,9 @@ const DEFAULTS = {
   growthRatio: 0.2,
   growthCeiling: 180000,
   noticeStep: 0,
-  forceFoldAt: 0.9,
+  forceFoldAt: 0.8,
+  thresholdRatio: 0.8,
+  retainRatio: 0.16,
   coldCompactAfterMinutes: 0,
   minFoldTokens: 8000,
   slimThresholdTokens: 4096,
@@ -128,6 +131,8 @@ function loadSchema() {
         growthCeiling: z.number().min(1000).default(DEFAULTS.growthCeiling).volatile(),
         noticeStep: z.number().min(0).default(DEFAULTS.noticeStep).volatile(),
         forceFoldAt: z.number().min(0.01).max(1).default(DEFAULTS.forceFoldAt).volatile(),
+        thresholdRatio: z.number().min(0.01).max(1).default(DEFAULTS.thresholdRatio).volatile(),
+        retainRatio: z.number().min(0.01).max(1).default(DEFAULTS.retainRatio).volatile(),
         coldCompactAfterMinutes: z.number().min(0).default(DEFAULTS.coldCompactAfterMinutes).volatile(),
         minFoldTokens: z.number().min(100).default(DEFAULTS.minFoldTokens).volatile(),
         slimThresholdTokens: z.number().min(200).default(DEFAULTS.slimThresholdTokens).volatile(),
@@ -197,6 +202,8 @@ function resolveConfig(raw) {
     growthCeiling: live(() => count(pick('growthCeiling'), DEFAULTS.growthCeiling, 1000)),
     noticeStep: live(() => count(pick('noticeStep'), DEFAULTS.noticeStep, 0)),
     forceFoldAt: live(() => ratio(pick('forceFoldAt'), DEFAULTS.forceFoldAt)),
+    thresholdRatio: live(() => ratio(pick('thresholdRatio'), DEFAULTS.thresholdRatio)),
+    retainRatio: live(() => ratio(pick('retainRatio'), DEFAULTS.retainRatio)),
     coldCompactAfterMinutes: live(() => count(pick('coldCompactAfterMinutes'), DEFAULTS.coldCompactAfterMinutes, 0)),
     minFoldTokens: live(() => count(pick('minFoldTokens'), DEFAULTS.minFoldTokens, 100)),
     slimThresholdTokens: live(() => count(pick('slimThresholdTokens'), DEFAULTS.slimThresholdTokens, 200)),
@@ -331,7 +338,7 @@ function dshHome() {
 
 // ------------------------------------------------------------------- the plugin
 
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
   const cfg = resolveConfig(config)
   // fileURLToPath, not .pathname: an install path with a space or a Chinese
   // character arrives percent-encoded through a URL and would never resolve.
@@ -475,6 +482,30 @@ export function apply(ctx, config) {
       messages: [...decision.messages, userMessage({ text: notice, source: { kind: NS, form: 'notice', summary: notice.slice(0, 120) } })],
     }
   })
+
+  // The official compaction seam, last and optional: a thin adapter that puts
+  // this same fold path behind ctx.compaction, so the host and external
+  // harnesses can drive folding at the platform's own cadence. Where the seam
+  // package cannot be resolved, or the context cannot host a service, the
+  // plugin stays exactly what it was: four tools, two hooks, no takeover.
+  try {
+    const seam = await loadCompactionSeam()
+    if (!seam) {
+      log('the @deepseek-ai/dsh-compaction seam is not resolvable here; ctx.compaction stays unimplemented')
+    } else {
+      createCompactionEngine(seam, ctx, {
+        cfg,
+        log,
+        meter,
+        llm,
+        measure: (session) => currentTokens(meter(), session),
+        foldOnce: (session, options) => runFold(foldDeps, session, options.focus, options.signal, options),
+      })
+      log('the compaction engine is registered as ctx.compaction; its folds run the same path as the fold tool')
+    }
+  } catch (error) {
+    log('the compaction engine was not registered: ' + message(error))
+  }
 }
 
 // ------------------------------------------------------------- shared plumbing
@@ -564,9 +595,9 @@ function foldText(value) {
  * first step whose measurement proves lower (see the downward re-anchor there). A
  * resume from the stale archive self-heals the same way.
  */
-async function runFold(deps, session, focus, signal) {
+async function runFold(deps, session, focus, signal, extra) {
   const { cfg, kernel, meter, llm, log, baselines, news, stats } = deps
-  const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats })
+  const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats, ...(extra || {}) })
   if (result.status === 'folded') {
     const settled = currentTokens(meter(), session)
     baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
@@ -673,53 +704,70 @@ function foldCommand(deps) {
  * only irreversible act - the append - comes last, after the note is known to be
  * smaller than what it replaces.
  */
-async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, signal, log, news = null, stats = null }) {
+async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, range = null, sourceCommandId, signal, log, news = null, stats = null }) {
   const nodes = readSurface(session, meter)
   // An empty surface is not a kernel error: it is the ordinary answer for a
   // session that has barely started, and saying so beats a failed round trip.
   if (nodes.length === 0) {
     return { status: 'deferred', reason: 'nothing_foldable', foldable: 0, messages: 0, detail: describeReason('nothing_foldable', 0, { messages: cfg.protectMessages }, { advice: true }) }
   }
-  // The note zone: every checkpoint note already on the surface, by token. Any note
-  // present is folded in with the next fold, so a stale older note can never sit
-  // beside a newer summary. The planner still refuses a merge that would have to eat
-  // the live goal (a note on the far side of it), falling back to a plain fold.
-  const noteZone = nodes.reduce((total, node) => total + (node.checkpoint ? node.tokens : 0), 0)
-  const mergeNotes = nodes.some((node) => node.checkpoint)
-  const planned = await call(kernel, 'plan', {
-    protect_messages: cfg.protectMessages,
-    min_fold_tokens: cfg.minFoldTokens,
-    relax,
-    merge_notes: mergeNotes,
-    ...planTail(session),
-  }, planPayload(planNodes(nodes)), signal)
-
-  const plan = planned.body
-  // When a fold refuses on a session that looks huge, the question is always the
-  // same: what did the planner actually see? One line answers it.
-  log(
-    'plan: ' + nodes.length + ' messages, ' + nodes.reduce((total, node) => total + node.tokens, 0) +
-    ' tokens, protect ' + cfg.protectMessages + ', floor ' + cfg.minFoldTokens +
-    (mergeNotes ? ', notes ' + noteZone + ' (merge)' : '') + ' -> ' +
-    (plan.reason ? String(plan.reason) : 'fold ' + String(plan.lower) + '..' + String(plan.upper) + ' (' + String(plan.tokens) + ' tokens)'),
-  )
   const window = { messages: cfg.protectMessages }
-  if (plan.reason) {
-    const need = plan.reason === 'too_small' ? Math.max(0, cfg.minFoldTokens - (Number(plan.tokens) || 0)) : 0
-    return {
-      status: 'deferred',
-      reason: String(plan.reason),
-      // The two numbers behind the verdict, so an unattended fold can be explained
-      // from the log afterwards instead of re-run.
-      foldable: Number(plan.tokens) || 0,
-      messages: Number(plan.upper) - Number(plan.lower) || 0,
-      detail: describeReason(plan.reason, need, window, { advice: true }),
+  let span
+  if (range) {
+    // compactRegion: the caller named a surface span, so the planner does not
+    // choose. The edges are the caller's responsibility (the engine checks
+    // tool-pairing balance before it gets here); a span that is no longer on
+    // the surface, or names its ends in the wrong order, is refused untouched.
+    const from = nodes.findIndex((node) => node.seq === range.start)
+    const to = nodes.findIndex((node) => node.seq === range.end)
+    if (from < 0 || to < 0) {
+      throw stageError(new Error('the requested range is no longer on the surface; nothing was replaced'), 'changed')
     }
-  }
+    if (to < from) {
+      throw stageError(new Error('the requested range is reversed; nothing was replaced'), 'changed')
+    }
+    span = nodes.slice(from, to + 1)
+  } else {
+    // The note zone: every checkpoint note already on the surface, by token. Any note
+    // present is folded in with the next fold, so a stale older note can never sit
+    // beside a newer summary. The planner still refuses a merge that would have to eat
+    // the live goal (a note on the far side of it), falling back to a plain fold.
+    const noteZone = nodes.reduce((total, node) => total + (node.checkpoint ? node.tokens : 0), 0)
+    const mergeNotes = nodes.some((node) => node.checkpoint)
+    const planned = await call(kernel, 'plan', {
+      protect_messages: cfg.protectMessages,
+      min_fold_tokens: cfg.minFoldTokens,
+      relax,
+      merge_notes: mergeNotes,
+      ...planTail(session),
+    }, planPayload(planNodes(nodes)), signal)
 
-  const span = nodes.slice(plan.lower, plan.upper)
-  if (span.length === 0) {
-    return { status: 'deferred', reason: 'nothing_foldable', foldable: 0, messages: 0, detail: describeReason('nothing_foldable', 0, window, { advice: true }) }
+    const plan = planned.body
+    // When a fold refuses on a session that looks huge, the question is always the
+    // same: what did the planner actually see? One line answers it.
+    log(
+      'plan: ' + nodes.length + ' messages, ' + nodes.reduce((total, node) => total + node.tokens, 0) +
+      ' tokens, protect ' + cfg.protectMessages + ', floor ' + cfg.minFoldTokens +
+      (mergeNotes ? ', notes ' + noteZone + ' (merge)' : '') + ' -> ' +
+      (plan.reason ? String(plan.reason) : 'fold ' + String(plan.lower) + '..' + String(plan.upper) + ' (' + String(plan.tokens) + ' tokens)'),
+    )
+    if (plan.reason) {
+      const need = plan.reason === 'too_small' ? Math.max(0, cfg.minFoldTokens - (Number(plan.tokens) || 0)) : 0
+      return {
+        status: 'deferred',
+        reason: String(plan.reason),
+        // The two numbers behind the verdict, so an unattended fold can be explained
+        // from the log afterwards instead of re-run.
+        foldable: Number(plan.tokens) || 0,
+        messages: Number(plan.upper) - Number(plan.lower) || 0,
+        detail: describeReason(plan.reason, need, window, { advice: true }),
+      }
+    }
+
+    span = nodes.slice(plan.lower, plan.upper)
+    if (span.length === 0) {
+      return { status: 'deferred', reason: 'nothing_foldable', foldable: 0, messages: 0, detail: describeReason('nothing_foldable', 0, window, { advice: true }) }
+    }
   }
 
   // 1. Summarise against the conversation's own prefix, so the span is a cache hit.
@@ -762,33 +810,45 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   const compactionId = newCompactionId()
   if (news) news.begin(session, { id: compactionId, messages: span.length, before })
   try {
-    const summary = await summarise({
-      session,
-      span,
-      llm,
-      rules,
-      directive,
-      maxTokens: budget,
-      model: cfg.summaryModel,
-      effort: cfg.summaryEffort,
-      // The shape the prompt was rendered for, and the prefix that decision was made
-      // on: deciding again inside summarise would let the guide and the request drift
-      // apart in the one direction this guard does not cover, and it walks the whole
-      // surface a second time for nothing.
-      cold: shapeCold,
-      prefix,
-      signal,
-    })
+    let summary
+    try {
+      summary = await summarise({
+        session,
+        span,
+        llm,
+        rules,
+        directive,
+        maxTokens: budget,
+        model: cfg.summaryModel,
+        effort: cfg.summaryEffort,
+        // The shape the prompt was rendered for, and the prefix that decision was made
+        // on: deciding again inside summarise would let the guide and the request drift
+        // apart in the one direction this guard does not cover, and it walks the whole
+        // surface a second time for nothing.
+        cold: shapeCold,
+        prefix,
+        signal,
+      })
+    } catch (error) {
+      // Which stage a failure belongs to is what the compaction engine names it
+      // by; the fold itself does not branch on it.
+      throw stageError(error, 'summary')
+    }
     // Whether the prefix was reused is the whole economics of a warm fold, and it
     // is invisible unless it is said out loud.
     log('summary on ' + summary.provider + '/' + summary.model + ' (' + (summary.warm ? 'warm' : 'cold') + '): ' +
       describeUsage(summary.usage))
     const note = summary.text.trim()
-    if (!note) throw new Error('the summariser returned nothing; the conversation was not changed')
+    if (!note) throw stageError(new Error('the summariser returned nothing; the conversation was not changed'), 'summary')
 
     // 2. Archive, once the note is known to exist. Doing it earlier would leave an
     // orphan block behind every refused or truncated summary.
-    const put = await call(kernel, 'archive.put', { session: String(session.id), kind: 'fold' }, original, signal)
+    let put
+    try {
+      put = await call(kernel, 'archive.put', { session: String(session.id), kind: 'fold' }, original, signal)
+    } catch (error) {
+      throw stageError(error, 'archive')
+    }
     const block = String(put.body.block_id)
 
     // 3. Append the pricing record and the replacement adjacently.
@@ -806,7 +866,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
         toTurn: span[span.length - 1].turn,
         ...(mergedBlocks.length ? { merged: mergedBlocks } : {}),
       }),
-      source: { kind: 'compact-checkpoint', compactionId, block },
+      source: { kind: 'compact-checkpoint', compactionId, block, ...(sourceCommandId !== undefined ? { sourceCommandId } : {}) },
     })
 
     let after = 0
@@ -821,7 +881,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
 
     // A note that is not smaller is a note that costs money for nothing.
     if (after >= before) {
-      throw new Error('the note would not be smaller than the span (' + after + ' >= ' + before + ' tokens); the conversation was not changed')
+      throw stageError(new Error('the note would not be smaller than the span (' + after + ' >= ' + before + ' tokens); the conversation was not changed'), 'shrink')
     }
 
     // The note exists, the block exists, and the note is smaller: this fold lands
@@ -844,7 +904,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     // (a compaction, a rewind) means the range no longer means what it did.
     const live = new Set(session.surface.nodes)
     if (!shadowedSeqs.every((seq) => live.has(seq))) {
-      throw new Error('the conversation changed while it was being folded; nothing was replaced')
+      throw stageError(new Error('the conversation changed while it was being folded; nothing was replaced'), 'changed')
     }
 
     // The durable bracket. The platform reads an unmatched `compaction/start` as the
@@ -857,11 +917,18 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     // outside every turn and must name none - the platform refuses a start whose
     // `turn` is not the open one, so the fallback is `null`, never the last turn.
     const state = turnState(session)
-    const lifecycle = { compactionId, turn: state.openTurn !== undefined ? state.openTurn : null }
-    session.append('compaction/start', lifecycle)
+    const lifecycle = {
+      compactionId,
+      turn: state.openTurn !== undefined ? state.openTurn : null,
+      ...(sourceCommandId !== undefined ? { sourceCommandId } : {}),
+    }
+    const startEvent = session.append('compaction/start', lifecycle)
+    let summarySeq
+    let endSeq
     try {
       const summaryEvent = session.append('compaction/summary', {
         compactionId,
+        ...(sourceCommandId !== undefined ? { sourceCommandId } : {}),
         summary: [{ type: 'text', text: note }],
         shadowedRange: { start: firstSeq, end: lastSeq },
         shadowedSeqs,
@@ -877,6 +944,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
         rawOutput: [{ type: 'text', text: note }],
         llmStreamCall: true,
       })
+      summarySeq = summaryEvent.seq
       session.append('user/message', noteMessage, {
         surfaceOp: { op: 'replace', startSeq: firstSeq, endSeq: lastSeq },
         sourceEventSeqs: [summaryEvent.seq, ...shadowedSeqs],
@@ -888,10 +956,10 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
       } catch {
         // the log refused every write; nothing left to say
       }
-      throw error
+      throw stageError(error, 'commit')
     }
     try {
-      session.append('compaction/end', lifecycle)
+      endSeq = session.append('compaction/end', lifecycle).seq
     } catch (error) {
       // The replacement already landed: the fold is real even if the closing
       // marker is missing, so this is reported and not thrown.
@@ -918,12 +986,28 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
       messages: span.length,
       before,
       after,
+      // The transaction record, for callers that must name the fold the way the
+      // platform does (the compaction engine). The tool and /fold ignore it.
+      compactionId,
+      startSeq: startEvent ? startEvent.seq : undefined,
+      summarySeq,
+      endSeq,
+      shadowedRange: { start: firstSeq, end: lastSeq },
+      shadowedSeqs,
+      shadowedTokenCount: shadowedHeuristic,
+      summary: [{ type: 'text', text: note }],
     }
   } catch (error) {
     // It waited, then did not land: the conversation is exactly as it was.
     if (news) news.refused(session, message(error))
     throw error
   }
+}
+
+/** Tag which stage of the fold an error belongs to, without changing its shape. */
+function stageError(error, stage) {
+  if (error && typeof error === 'object') error.foldStage = stage
+  return error
 }
 
 /** What a fold attempt did, with the number that explains a refusal. */

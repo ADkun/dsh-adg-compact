@@ -5,7 +5,7 @@
 # binary 留空 = 自动：先找 ../target/{release,debug}/adgc，再找 package/bin/adgc，最后走 PATH 上的 adgc。
 # archive 留空 = ~/.dsh/state/dsh-adg-compact/archive（SQLite 索引 + zstd 压缩块）。
 # slimThresholdTokens 是"模型看到的 token 数"门槛：无损整理恒做，超过门槛才按形状有损。
-# forceFoldAt 是窗口占比：用量到这一步就不再问模型，插件自己折一次（先归档，仍可 unfold）。
+# forceFoldAt 是窗口占比：用量到这一步就不再问模型，插件自己折一次（先归档，仍可 unfold）。默认 0.8——小窗口留两成余量，硬顶太迟挡不住溢出。
 - insert:
     - id: dsh-adg-compact
       name: dsh-adg-compact
@@ -15,7 +15,9 @@
         growthRatio: 0.2
         growthCeiling: 180000
         noticeStep: 0
-        forceFoldAt: 0.9
+        forceFoldAt: 0.8
+        thresholdRatio: 0.8
+        retainRatio: 0.16
         minFoldTokens: 8000
         slimThresholdTokens: 4096
         slimSpillSkipTools: 'read, glob'
@@ -28,11 +30,13 @@
         binary: ''
         archive: ''
 
-# compaction-basic 仍然挂着——/compact 命令和它的引擎都还在——只关掉它的自动动作：
-# 它到 80% 会自己压一刀，那一刀不写归档、不可 unfold，而本插件有自己的强制阈值。
+# compaction-basic 整个退场：本 bundle 现在自己挂载官方 ctx.compaction 接缝
+# （lib/compaction-engine.mjs，薄适配层，折叠走与 fold 工具同一条路径），而平台
+# 契约规定每个 context 只加载一个引擎实现，二者不能并存。/compact 命令（属于
+# dsh-command-compact，不在本 patch 里）照常工作——它驱动 ctx.compaction 上的
+# 引擎，现在那是本插件的引擎：/compact 折出来的每一刀同样写归档、可 unfold。
 - id: compaction-basic
-  config:
-    auto: false
+  disabled: true
 
 # tool-result-pruner 干的是同一件事的另一半（按字符削工具结果，写进日志）。
 # 本插件在 post-execute 里按 token 与形状做，且保留规范值，所以让它退场。

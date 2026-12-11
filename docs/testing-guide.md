@@ -13,15 +13,11 @@ last_reviewed: 2026-12-11
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 222 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 235 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
-三条前置：
-
-- **表单用例要 schemastery**。`client.test` 的三条表单用例读 `Config.dict`，而 schema 是可选依赖：跑之前先 `npm ci --prefix package`（装 `@deepseek-ai/schemastery` 3.19.0，锁在 `package-lock.json`）。CI 的 verify 有一模一样的一步。解析不到 schema 时 `Config` 是 `undefined`，那三条会报 `Cannot read properties of undefined`。
-- **改过 Rust 就先 build**。Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码——这一坑实际吃过一次，误判成内核用例坏了。`TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。
-- **平台校验器不 vendored**。`fold-e2e` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`；找不到就静默跳过那条。开发机上它必须真的跑起来，跳过等于没验。
+三条前置：**表单用例要 schemastery**——`client.test` 的三条表单用例读 `Config.dict`，而 schema 是可选依赖，跑之前先 `npm ci --prefix package`（装 3.19.0，锁在 `package-lock.json`；CI 的 verify 有一模一样的一步；解析不到时那三条报 `Cannot read properties of undefined`）。**改过 Rust 就先 build**——Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码（这一坑实际吃过一次），且 `TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。**平台校验器不 vendored**——`fold-e2e` 与 `compaction-engine` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`，找不到就静默跳过；开发机上它必须真的跑起来，跳过等于没验。
 
 所有临时目录都落在 `_tmp/`（已 gitignore）。Windows 上删除归档要在 kill 之后等一拍（`setTimeout` 50 ms）并用 `maxRetries`，SQLite 句柄不是立刻放的。
 
@@ -80,7 +76,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-R05 | FoldRun | 替换被拒也要写带原因的收尾标记 | I15 | `fold-e2e`「a replacement the log refuses still closes the bracket」 |
 | T-R06 | FoldRun | 区间在摘要期间变了就整次放弃，连 start 都不写 | I16 | `fold-e2e`「a span that moved while it was being folded is left alone」 |
 
-### 用户命令与触发入口
+### 用户命令、触发入口与压缩引擎
 
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
@@ -88,6 +84,12 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-U02 | `/fold` 命令 | 命令走与工具相同的 `runFold`：四事件齐全，回报文案与工具一致 | I13 | `command.test`「the registered /fold command runs and reports the same way the tool does」 |
 | T-U03 | `/fold` 命令 | 命令后的文字逐字作为 `focus` 进摘要请求；空输入不带 focus | — | `command.test`「the registered /fold command runs and reports the same way the tool does」/「an empty /fold still folds, and sends no focus line」 |
 | T-U04 | `/fold` 命令 | 无可折以 `success` 带原因回报（同 `/compact` 空历史）；无会话为 `error` | — | `command.test`「a /fold with nothing to fold is a success carrying the reason」/「a /fold without a live session is an error, not a throw」 |
+| T-E01 | CompactionEngine | 压力未到、或可折段低于 minFoldTokens：返回 null，零写入 | CompactionEngine·I49 | `compaction-engine`「pressure below the threshold is a no-op that writes nothing」/「a stretch below minFoldTokens is a no-op even above the pressure threshold」 |
+| T-E02 | CompactionEngine | 超阈值即折：四件套顺序、事务身份与 seq 对得上、启发式计价、带身份的 checkpoint 笔记；平台读取器可重开（M-1 判据） | I13 / I17 / CompactionEngine·I48 | `compaction-engine`「pressure above the threshold folds through the one fold path, in platform order」 |
+| T-E03 | CompactionEngine | context-overflow 低于阈值也强制折一次；compactNow 的 sourceCommandId 贯通三件事件与笔记 source、settled 会话 turn 为 null、可重开 | I13 | `compaction-engine`「context-overflow folds even below the pressure threshold」/「compactNow returns the full transaction identity, carries the command id, and reopens」 |
+| T-E04 | CompactionEngine | 失败分类诚实：忙→busy 零写入；start 前摘要失败→summary 零事件；start 后替换被拒→补带 error 的 end 并报 commit；悬挂 start 入场即拒（busy） | I15 / CompactionEngine·I49 / ·I50 | `compaction-engine`「a busy agent fails as busy and writes nothing」/「a failed summary writes no event and is named "summary" (I15, before start)」/「a replacement refused after the start leaves an end carrying the error (I15)」/「a dangling compaction/start locks the session: busy, and nothing is written」 |
+| T-E05 | CompactionEngine | `_resolveSpec` 报配置比例 × 路由窗口的预算口径；宿主承载不了服务时引擎不注册、四工具照常、apply 不抛 | — | `compaction-engine`「_resolveSpec reports the budgets the engine acts on」/「a context that cannot host a service keeps the plugin, minus the engine」 |
+| T-E06 | CompactionEngine | compactRegion 折显式区间；位置反向或缺失被拒；数字序倒置但表面序合法的区间照折（替换落盘后的真实形状） | — | `compaction-engine`「compactRegion folds the named span; a reversed or missing range is refused」/「compactRegion folds a positionally valid range whose seqs are not monotonic」 |
 
 ### 内核与二进制
 
@@ -136,12 +138,9 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
-| T-T01 | 唤醒折叠 | 静默够久就在这一步之前折；短静默、非首步、设 0 都不折 | — | `plugin.test`「a session that wakes up after the cache expired folds before the step runs」/「a short silence, a later step and a zero setting all leave the cache alone」 |
-| T-T02 | 唤醒折叠 | 自定义缓存寿命移动触发点 | — | `plugin.test`「a custom cache lifetime moves the trigger」 |
-| T-T03 | 静默计量 | 静默从上一轮结束量到本轮开始；本轮自己认领的消息不遮蔽它 | — | `fold.test`「a silence is measured from the end of the last turn to the start of this one」/「what the turn claimed after its own start does not hide the silence」 |
-| T-T04 | 静默计量 | 唤醒期的记账、装载时间戳、重启写入的空消息都不算活动 | — | `fold.test`「bookkeeping stamped at the wake-up does not count as activity」/「a load-time stamp inside an interrupted turn is not activity」/「the empty message a rewind writes is not work」 |
-| T-T05 | 静默计量 | 被打断的轮从最后一次真活动量起；审批、工具派发算活动 | — | `fold.test`「an interrupted turn is measured from its last activity, not its start」/「an approval asked inside an interrupted turn is work」 |
-| T-T06 | 静默计量 | 扫不到边界就答"不知道"，不猜 | — | `fold.test`「a turn start further back than the scan reaches answers nothing」/「a log too short to hold a turn, or with no clock, answers nothing」 |
+| T-T01 | 唤醒折叠 | 静默够久就在这一步之前折；短静默、非首步、设 0 都不折；自定义缓存寿命移动触发点 | — | `plugin.test`「a session that wakes up after the cache expired folds before the step runs」/「a short silence, a later step and a zero setting all leave the cache alone」/「a custom cache lifetime moves the trigger」 |
+| T-T03 | 静默计量 | 静默从上一轮结束量到本轮开始；本轮自己认领的消息不遮蔽它；唤醒期的记账、装载时间戳、重启写入的空消息都不算活动 | — | `fold.test`「a silence is measured from the end of the last turn to the start of this one」/「what the turn claimed after its own start does not hide the silence」/「bookkeeping stamped at the wake-up does not count as activity」/「a load-time stamp inside an interrupted turn is not activity」/「the empty message a rewind writes is not work」 |
+| T-T05 | 静默计量 | 被打断的轮从最后一次真活动量起；审批、工具派发算活动；扫不到边界就答"不知道"，不猜 | — | `fold.test`「an interrupted turn is measured from its last activity, not its start」/「an approval asked inside an interrupted turn is work」/「a turn start further back than the scan reaches answers nothing」/「a log too short to hold a turn, or with no clock, answers nothing」 |
 | T-T07 | 提醒 | 阈值随窗口缩放并止于上限 | — | `plugin.test`「the reminder threshold scales with the window and stops at the ceiling」 |
 | T-T08 | 提醒 | 未理睬则逐步升级、语气更直白；第一档只谈检查点 | — | `plugin.test`「an unheeded notice repeats every step, plainer each time」；`fold.test`「a reminder is a checkpoint, never an ending」 |
 | T-T09 | 提醒 | 步长过宽被钳到阈值；无读数时不发 | — | `plugin.test`「a step wider than the threshold is clamped to it」/「the growth notice stays silent without a meter」 |
@@ -160,8 +159,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-U04 | 摘要 | 区间末是工具调用时把答复一并带上 | I10 | `summarise.test`「a stretch that ends on a tool call takes its answers along」 |
 | T-U05 | 摘要 | 引导句数的是请求真正携带的条数；形状由调用者定 | — | `summarise.test`「the guide counts the messages the request actually carries」/「the shape the caller decided is the shape that is sent」 |
 | T-U06 | 摘要 | 两分钟不回话就失败，不留悬挂 | R13 | `summarise.test`「a summary that never answers gives up instead of hanging」/「a summary that answers in time comes back as text」 |
-| T-U07 | 摘要 | 传输错误不带调试散文；模型缺服务商被具名拒绝 | — | `summarise.test`「a broken transport is reported without its debugging essay」/「a summariser model without a provider is refused by name」 |
-| T-U08 | 摘要 | 只填模型不填档位时从最低档起；无路由回退冷路 | — | `summarise.test`「a chosen model with no chosen effort starts at the bottom rung」/「a session with no route falls back to a cold request instead of failing」 |
+| T-U07 | 摘要 | 传输错误不带调试散文；模型缺服务商被具名拒绝；只填模型不填档位时从最低档起；无路由回退冷路 | — | `summarise.test`「a broken transport is reported without its debugging essay」/「a summariser model without a provider is refused by name」/「a chosen model with no chosen effort starts at the bottom rung」/「a session with no route falls back to a cold request instead of failing」 |
 
 ### 设置与消费方契约
 
@@ -209,7 +207,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | --- | --- | --- | --- |
 | 起点 → Planning | 规划器算出合法区间 / 算出拒绝理由 | 只算，不改会话 | T-P01–T-P13 |
 | Planning → Refused | 太短、只有 goal 与笔记、工具对不配平、区间在保护窗口内 | 返回 `deferred` 与原因，零写入 | T-P08、T-N05、T-P04 |
-| Planning → Summarising | 有合法区间 | 发一次模型请求，会话仍未动 | T-U01–T-U08 |
+| Planning → Summarising | 有合法区间 | 发一次模型请求，会话仍未动 | T-U01–T-U07 |
 | Summarising → Aborted | 请求报错、超时、模型回空、归档失败 | 抛错，零事件、零块 | T-R04、T-U06 |
 | Summarising → Archived | 笔记到手 | 归档落块；尺寸与区间还没校验 | T-B01、T-R01 |
 | Archived → Aborted（start 之前） | 笔记不比区间小；区间在摘要期间变了 | 抛错，零事件；归档里会留一个没人引用的块 | T-N03、T-R06 |
@@ -280,6 +278,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 项 | 结果（v0.12.0–v0.13.0 · 本机 Windows · 2026-12-11 · 每行自述版本 · M-10 / M-12 沿用 v0.3.1） | 复核做法与判据 |
 | --- | --- | --- |
 | M-18 | 通过 | 关掉 DSH → 删掉 `<DSH_HOME>\state\dsh-adg-compact\bin\adgc.exe` → 重启：输入框上方出现红条「内核未安装：折叠与减重都要靠它，点「安装」下载一次，装完下一次调用即生效。」+「安装」；点「安装」后文案换成「正在安装内核：装完下一次调用即生效。」、按钮变「正在下载内核…」且不可再点；约 6 秒后改说「内核已安装，下一次调用即生效。」并自行消失；随后折一次走通，宿主全程未重启。三态截图留档在会话里（缺内核 / 安装中 / 已安装） |
+| M-1（引擎路） | 通过 | v0.13.0 之后的引擎适配层：headless 真 profile resume 会话，探针经 `ctx.compaction.compactNow` 走真 `runMaintenance` 折一次；四件套落盘后平台校验器 `assertReleasedV4Relationships` 接受，surface 上的笔记是带 `sourceCommandId` 的 checkpoint；引擎注册行在真机日志可见 |
 | M-9 | 通过（断网那一支；非 link 安装的「更新」分支仍未做，沿用 v0.11.0 口径） | v0.13.0，Karing TUN 在跑、系统代理本就关着（ProxyEnable=0，插件只走直连）：hosts 把 `api.github.com`、`gh-proxy.com`、`gh-proxy.net` 三个域名指到 127.0.0.1（直连与两个默认镜像全断——v0.13.0 已发布，任一镜像活着都会变成成功路径），`ipconfig /flushdns`，重启 dsh。琥珀条点「更新」后几秒内显示「连不上 GitHub，这次没能完成；网络通了再试一次」（127.0.0.1 秒拒，不等 12 秒超时），设置页错误行同一张表同一句话，按钮按原动词还回，全程不出现「v0.13.0 还没有发布」；M-18② 的过期态同屏在验：卡片报「内核过期，应为 v0.13.0」（本地构建 · target\release\adgc.exe，v0.12.0）、按钮「更新内核」。删 hosts 块并刷 DNS 后确认干净（HOSTS-CLEAN）。两张截图（提示条 + 设置页）留档在会话里 |
 
 ## 变更时要求
@@ -297,4 +296,5 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |
 | 发版流程 / CI / 版本字段 | docs/releasing.md 的版本表、产物表与排障表跟着改；`node scripts/check-version.mjs` 必须仍 exit 0 |
+| 压缩引擎（ctx.compaction） | `compaction-engine.test` 的 T-E01–T-E06；平台校验那条必须跑起来 |
 | 更新 / 下载逻辑、内核版本与解析（哪一版、跑哪份） | `update.test` 的校验、拒绝、替换、失败三态用例与 T-D11 / T-D12；`client.test` 的 `kernelView` 与 `coreReasonText` 用例；`kernel.test` 的 `restart` 条；CI publish 的 tgz 资产；design 的 I44–I46 与 R25 同步；改解析顺序必然连带动 `stage.test`（R6：内核从工作区外跑）与真机 M-8 / M-9 |

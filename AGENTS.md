@@ -47,7 +47,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 222 通过、0 失败 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 235 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 95 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
@@ -67,7 +67,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 
 ## 能力边界
 
-- 不接管 `ctx.compaction`：宿主自带的压缩引擎只被关掉自动触发，实现不被顶替。
+- 提供 `ctx.compaction`：薄适配层（`package/lib/compaction-engine.mjs`）把官方 CompactionEngine 契约接到与 `fold` 工具同一条折叠路径；`compaction-basic` 整体让位（契约规定每个 context 只加载一个引擎）。接缝包解析不到时引擎不注册，四工具与自动行为照常。
 - `/fold` 命令只在宿主提供 `commands` 注册表时就地注册，缺席即静默不注册——四工具与自动行为不受影响。
 - 不做请求级成本账（`acp_cache` 那类）；`budget` 只回答占用、归档与保护窗口。
 - 不改工具的规范 `value`，只改模型读到的那段文字。

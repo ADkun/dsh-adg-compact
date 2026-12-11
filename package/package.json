@@ -34,6 +34,7 @@
     }
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-compaction": "0.2.2-rc.5",
     "@deepseek-ai/schemastery": "3.19.0"
   },
   "scripts": {
