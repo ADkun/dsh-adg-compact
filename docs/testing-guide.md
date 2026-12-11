@@ -256,15 +256,13 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 ## 真机验证留档
 
-M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magpie 模型）逐项验证通过；过程脚本与原始日志不入库。复核判据如下：
+M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magpie 模型）逐项验证通过；过程脚本与原始日志不入库。复核判据如下；为在短会话里可观测 M-10 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `minFoldTokens` 并置 `summaryEffort: low`（M-12 现在有笔记就并，无需阈值），被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立：
 
 | 项 | 结果（v0.3.1 · Windows） | 复核做法与判据 |
 | --- | --- | --- |
 | M-1 | 通过 | 真会话读大文件后调 `fold`，折后日志四事件齐全，平台校验器 `assertReleasedV4Relationships` 接受；会话能在后续 resume 中重开续跑 |
 | M-10 | 通过 | 会话跑一段后归档 `session_state` 存基线与提醒计数；新进程 resume 同一会话再跑，基线 `tokens` 不变（不被重锚定），`notices`、`noticeTokens` 连续累加——从原基线续算而非归零 |
 | M-12 | 通过 | 连续多次 `fold` 累积成多张笔记；有笔记后下一次折叠即把旧笔记并成一条（无阈值），新笔记头列出被吞块号与「摘要于」时间，`unfold` 任一子块取回原文；平台能重开该会话 |
-
-说明：为在短会话里可观测 M-10 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `minFoldTokens` 并置 `summaryEffort: low`（M-12 现在有笔记就并，无需阈值）；被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立。
 
 **v0.6.0 真机留档（本机 Windows，2026-12-10）**：本次只新增折叠状态条（`client.js` 的 `FoldNewsDock` 与 `lib/news-service.mjs`），不碰折叠决策本身，故 M-10 / M-12 的 v0.3.1 结论继续适用。
 
@@ -273,10 +271,11 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | M-1 | 通过 | `dsh adgtry --json` 真会话读三份大文件后调 `fold`（9 条 → 1 条笔记，9,601 → 184 token，块 `bab8af96a12`）；日志四事件相邻有序（start → summary → 带 `surfaceOp: replace` 的 user/message → end），`compaction/summary.usage` 被平台校验器接受；`--session-id` resume 同会话，模型能看到那条笔记并继续 |
 | M-13 | 通过 | 真 web 实例折一次：出现「正在折叠对话 · 8 条消息 · 约 5.1k token / 已 4 秒」，折成后显示「已折叠 N 条消息 · Xk → Yk」+「缓存 97%」chip；与输入卡同宽同中线、一行 30px；8 秒后自行消失。芯片的 97% 来自真热路 usage（新输入 753 / 命中 21.1k / 输出 952），非猜测 |
 
-**下一版（未发布）真机留档（独立 headless profile，2026-12-11）**：本次新增输入框下方会话台账统计条（`client.js` 的 `SessionStatsDock`、`lib/stats-service.mjs`、内核 `session_stats` 表），折叠决策与减重规则未动，M-10 / M-12 继续适用。
+**v0.11.0 真机留档（2026-12-11；每行自述环境）**：本次新增输入框下方会话台账统计条（`client.js` 的 `SessionStatsDock`、`lib/stats-service.mjs`、内核 `session_stats` 表）与内核独立判版 / 更新（`lib/binary.mjs` 的候选与探测、`lib/update.mjs` 的下载与替换、`lib/kernel.mjs` 的 `restart`）；折叠决策与减重规则未动，M-10 / M-12 继续适用。
 
-| 项 | 结果（未发布 · 独立 headless profile） | 复核做法与判据 |
+| 项 | 结果（v0.11.0） | 复核做法与判据 |
 | --- | --- | --- |
+| M-8 | 通过（「更新内核」那一支） | 本机 Windows、package 以 `link:` 指向开发树：把 `target/release/adgc.exe` 换成本地更旧的构建后，设置页内核行报过期并给出「更新内核」；点一次即按 Release 资产完成下载与替换，落在 `<DSH_HOME>\state\dsh-adg-compact\bin\adgc.exe`，该文件与 `adgc-0.10.0-x86_64-pc-windows-msvc.zip` 里的 `adgc.exe` 逐字节相同（sha256 `29932bd4…`，落盘 11:18:42），宿主未重启。这次点击在 v0.11.0 发布之前，取到的是 v0.10.0 资产——v0.11.0 的同一条路径只换资产名与期望版本。「下载内核」分支、点完是否折过一次、插件行 M-9 都不在本条记录内 |
 | M-14 | 通过 | 独立 profile（从现成 headless profile 复制，package 以 `link:` 指向开发树，archive 独立，`minFoldTokens 600`、`protectMessages 0`、`slimThresholdTokens 1500`、`summaryEffort low`）：run1 用 `read` 读 4 个中文大文件（各 11,532 字），run2 `--session-id` 复用同一会话调 `fold`（10 条 → 1 条笔记，4,862 → 125 token，块 `b72818cb4be`）。归档 `session_stats` 记 `folds 1 / foldSaved 4737 / slims 4 / slimSaved 10404 / segments 4 / lossy 4`，压 = 4,737 + 10,404 = 15,141；`foldSaved` 与横幅 4,862→125 完全一致，`slimSaved` 从内核尺下的 39,215 落到平台尺下的 10,404（同一段中文：平台估 2,883 / 内核估 11,089，约 3.8 倍）；同库 `session_state.growth_json` 仍是 11,628、独立一行未被覆盖；换一个进程重开同一归档（run2 就是新进程）读数累加正确 |
 | M-15 | 待用户 | 统计条在真实 web GUI 的落点（「用量」pill 与占用环之间）、字色与 hover 文案，刷新页面后肉眼确认 |
 | M-16 | 通过 | 独立 web profile（adgcleanweb，link: 开发树、归档隔离、minFoldTokens 600）：设置→上下文折叠→清理面板可见（天数额 30、`?` 说明已删会话数据也会删）；点「立即清理」变「再点一次确认」，4 秒不点自动退回；两次点完显示「已清理 1 个已删会话、2 段暂存、1 个折叠块，释放 68」。归档核对：孤儿块/孤儿暂存/活会话 40 天老暂存均删，活会话折叠块与新暂存保留，sessions 仅剩活会话。 |
