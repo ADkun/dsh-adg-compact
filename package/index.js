@@ -434,10 +434,10 @@ export async function apply(ctx, config) {
   const baselines = new WeakMap()
 
   const foldDeps = { cfg, kernel, meter, llm, log, baselines, news, stats }
-  ctx.effect(() => ctx.tools.register(foldTool(foldDeps)), NS + ': register fold')
-  ctx.effect(() => ctx.tools.register(unfoldTool({ kernel })), NS + ': register unfold')
-  ctx.effect(() => ctx.tools.register(recallTool({ cfg, kernel })), NS + ': register recall')
-  ctx.effect(() => ctx.tools.register(budgetTool({ cfg, kernel, meter })), NS + ': register budget')
+  ctx.effect(() => registerTool(ctx, foldTool(foldDeps)), NS + ': register fold')
+  ctx.effect(() => registerTool(ctx, unfoldTool({ kernel })), NS + ': register unfold')
+  ctx.effect(() => registerTool(ctx, recallTool({ cfg, kernel })), NS + ': register recall')
+  ctx.effect(() => registerTool(ctx, budgetTool({ cfg, kernel, meter })), NS + ': register budget')
   // A second, human-driven door onto the same fold: `/fold`, optionally with a focus.
   // It rides in only where a command registry is composed, so a host without one still
   // gets the four tools and the automatic behaviours and nothing breaks.
@@ -580,6 +580,40 @@ function foldText(value) {
 }
 
 /**
+ * The tool boundary, and the one place a tool's declared output schema is enforced.
+ *
+ * Every tool declares `output.schema` with `additionalProperties: false`, and the host
+ * validates each result against it: a returned key the schema does not name fails the
+ * whole call. The fold tool once handed the model its internal transaction record
+ * (compactionId, the *Seq fields, shadowedRange/shadowedSeqs/shadowedTokenCount,
+ * summary) and the host rejected an otherwise-landed fold as "invalid output". Rather
+ * than trust every execute() to hand out only declared keys, this projection runs at the
+ * boundary for all tools: a value that reaches the model carries exactly the keys its
+ * schema declares - undefined ones dropped, so an optional field is simply absent - and
+ * any internal field a tool returns is kept back. One mechanism, every tool.
+ */
+export function projectDeclared(schema, value) {
+  const declared = schema && schema.properties ? Object.keys(schema.properties) : null
+  if (!declared || !value || typeof value !== 'object' || Array.isArray(value)) return value
+  const crossed = {}
+  for (const key of declared) if (value[key] !== undefined) crossed[key] = value[key]
+  return crossed
+}
+
+/** Register a tool with its output contract enforced at the boundary (see projectDeclared). */
+function registerTool(ctx, tool) {
+  const schema = tool && tool.output && tool.output.schema
+  if (!schema || !schema.properties) return ctx.tools.register(tool)
+  const execute = tool.execute
+  return ctx.tools.register({
+    ...tool,
+    async execute(args, exec) {
+      return projectDeclared(schema, await execute.call(tool, args, exec))
+    },
+  })
+}
+
+/**
  * One fold, shared by the tool and the /fold command: fold the span, and on a real
  * fold reset the growth baseline so the next notice counts from here. Returns the
  * raw foldSpan result, still carrying the internal `foldable` diagnostic.
@@ -650,11 +684,9 @@ function foldTool(deps) {
     async execute(args, exec) {
       const session = sessionOf(exec)
       const focus = args && typeof args.focus === 'string' ? args.focus : undefined
-      const result = await runFold(deps, session, focus, exec.signal)
-      // `foldable` is an internal diagnostic for the forced/cold fold logs; the tool's
-      // output contract (additionalProperties: false) has no place for it. Drop it here.
-      const { foldable: _foldable, ...toolValue } = result
-      return toolValue
+      // The boundary (registerTool → projectDeclared) keeps the internal transaction
+      // record foldSpan returns for the compaction engine out of the tool's value.
+      return runFold(deps, session, focus, exec.signal)
     },
   }
 }

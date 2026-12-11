@@ -179,6 +179,30 @@ async function loadValidator() {
   return undefined
 }
 
+test('every tool hands the model only the keys its output contract declares', async (t) => {
+  const { session } = fakeSession()
+  const mount_ = mount({ meter: fakeMeter(), llm: fakeLlm([]) })
+  t.after(mount_.close)
+  const exec = { agent: { session }, signal: new AbortController().signal }
+  // Drive each tool once against a real fold: the archive block the fold writes is what
+  // unfold and recall read back, and budget prices the same surface. If any tool hands out
+  // a key its output.schema does not declare, the host would reject the call - this asserts
+  // none does, for all four tools, through the one boundary.
+  const folded = await mount_.tools.get('fold').execute({}, exec)
+  const values = [
+    ['fold', folded],
+    ['unfold', await mount_.tools.get('unfold').execute({ block: folded.block }, exec)],
+    ['recall', await mount_.tools.get('recall').execute({ query: 'user' }, exec)],
+    ['budget', await mount_.tools.get('budget').execute({}, exec)],
+  ]
+  for (const [name, value] of values) {
+    const declared = mount_.tools.get(name).output.schema.properties
+    for (const key of Object.keys(value)) {
+      assert.ok(declared[key], name + ' returned an undeclared key: ' + key)
+    }
+  }
+})
+
 test('a host whose meter cannot price a message still counts the fold, and books no saving', async (t) => {
   // A meter that can say how big the surface is but not what one message costs:
   // the fold itself still has numbers (from the surface), yet the ledger must not
@@ -211,6 +235,19 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.equal(value.before, 12000)
   assert.equal(value.after, 60)
   assert.match(value.block, /^b[0-9a-f]{10}$/)
+
+  // The value the tool returns must fit its declared output contract
+  // (additionalProperties: false): every key is a declared property, and none of the
+  // internal transaction record (compactionId, *Seq, shadowed*, summary) leaks out. The
+  // host validates tool results against this schema, so a mismatch fails the whole call
+  // even though the fold landed - the bug this test locks shut.
+  const declared = mount_.tools.get('fold').output.schema.properties
+  for (const key of Object.keys(value)) {
+    assert.ok(declared[key], 'the fold tool returned an undeclared key: ' + key)
+  }
+  assert.equal(value.compactionId, undefined)
+  assert.equal(value.summary, undefined)
+  assert.equal(value.shadowedSeqs, undefined)
 
   // A compaction is a bracket: start, summary, replacement, end. The platform
   // refuses to reload a log whose summary has no start before it.

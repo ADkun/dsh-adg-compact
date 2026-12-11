@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { apply, inject, name } from '../index.js'
+import { apply, inject, name, projectDeclared } from '../index.js'
 
 const pkg = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(pkg, '_tmp')
@@ -131,6 +131,20 @@ test('registers four tools with complete output contracts', (t) => {
   }
   assert.equal(tools.get('fold').isConcurrencySafe(), false)
   assert.equal(tools.get('recall').isConcurrencySafe(), true)
+})
+
+test('the tool boundary keeps only the keys a tool declares', () => {
+  const schema = { type: 'object', additionalProperties: false, properties: { status: { type: 'string' }, block: { type: 'string' } } }
+  // Declared keys survive; internal/undeclared ones (compactionId, *Seq, shadowed*, summary, foldable) are kept back.
+  assert.deepEqual(
+    projectDeclared(schema, { status: 'folded', block: 'b1', compactionId: 'x', summary: [], shadowedSeqs: [1], foldable: 5, after: 60 }),
+    { status: 'folded', block: 'b1' },
+  )
+  // An undefined optional field is dropped, not turned into a key.
+  assert.deepEqual(projectDeclared(schema, { status: 'deferred', detail: 'why' }), { status: 'deferred' })
+  // Non-objects and schemas without properties pass straight through.
+  assert.equal(projectDeclared(schema, 'text'), 'text')
+  assert.deepEqual(projectDeclared({ type: 'object' }, { a: 1 }), { a: 1 })
 })
 
 test('the /fold command rides in only when a command registry is present', (t) => {
