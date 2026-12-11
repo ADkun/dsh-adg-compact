@@ -28,6 +28,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 6. **R4 / R11 · 工具结果只改模型看到的 `content`**，规范 `value` 与 system 头都不动；报错、非零退出、检索类结果一律不削。—— 载体 [机检] `plugin.test`、`slim::tests`、`fold-e2e` 的"不写 `system/message`"断言。
 7. **文档引用不写行号、不写本机绝对路径**：锚点用「文件 + 符号名」。—— 载体 [机检] `check-docs`。
 8. **R15 / R16 · 更新资产先过 sha256，自更新不碰开发树**：核心 zip 与插件 tgz 都必须按 asset `digest`（缺失时 `SHA256SUMS.txt`）校验；`link:` 安装与含 `.git` 的源码树一律拒绝。—— 载体 [机检] `update.test` 的校验与拒绝用例；[人] `docs/testing-guide.md` 的 M-8 / M-9。
+9. **R25 · 内核版本以二进制自报为准，更新的内核必须真的接管运行**：卡片报的版本来自 `adgc --version`（读不出就报读不出，绝不猜）；下载的内核只有严格更新才顶替解析到的那份，显式配置的路径永不被顶替；写盘前先停当前内核进程（下载失败一次都不停；只有占用类错误才再停一次，三次为止，仍不进则交 `kernel-busy`，其余写失败原样上抛），写盘后要能说清那份是否接管（`takeover:false` + 真正在跑的路径，绝不把"下载成功"说成"内核已更新"）。—— 载体 [机检] `update.test` 的内核状态/顶替/停内核/占住重试/未接管五条、`kernel.test` 的 `restart` 三条；[人] M-8。
 
 ## 生效方式
 
@@ -45,11 +46,11 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 195 通过、0 失败 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 207 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 95 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
-| 设置页更新/下载 | [人] `docs/testing-guide.md` 的 M-8 / M-9 | 状态、检查更新、下载核心、更新（非 link 安装）都走通 |
+| 设置页更新/下载 | [人] `docs/testing-guide.md` 的 M-8 / M-9 | 插件版本与内核版本各读各的；检查更新、下载内核、更新内核、更新插件（非 link 安装）都走通 |
 | 文档机检 | [机检] `check-docs.mjs .` | exit 0 |
 | 版本一致性 | [机检] `node scripts/check-version.mjs vX.Y.Z` | exit 0 |
 | 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + 插件 tgz + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
@@ -71,7 +72,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 - 不改工具的规范 `value`，只改模型读到的那段文字。
 - 设置页清理面板只清两样：本地已删会话的整卷归档（blocks / tool_spill / state / stats / sessions）与用户给定天数之前的工具输出暂存；活会话的块永不删（见 design 的 R24）。
 - 不判断任务做完没做完：何时折由模型或调用者决定。
-- 不接管插件生命周期：设置页的更新只替换安装副本的发布文件，不改 profile 依赖；开发树拒绝覆盖。
+- 不接管插件生命周期：设置页的插件更新只替换安装副本的发布文件，不改 profile 依赖；开发树拒绝覆盖。内核更新只换 `binDir` 里那一份并重启内核子进程（不碰宿主、不用重启 DSH），也不去 `cargo build` 开发树。
 - 不做 `mNNNNN` 消息号寻址：块号 + 行号已经能精确取回原文。
 
 ## 过程件

@@ -20,14 +20,14 @@
 
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
 import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
-import { binaryCandidates, binaryName } from './lib/binary.mjs'
+import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
 import { createFoldNews, registerNewsService } from './lib/news-service.mjs'
@@ -358,43 +358,38 @@ export function apply(ctx, config) {
 
   const binDir = join(dshHome(), 'state', NS, 'bin')
 
-  /** The binary can change under us (a download, a rebuild), so resolve per use. */
-  function resolveBinary() {
-    const candidates = binaryCandidates(cfg.binary, packageDir, binDir)
-    for (const candidate of candidates) {
-      if (candidate.source === 'path') return candidate.path
-      try {
-        if (existsSync(candidate.path)) return candidate.path
-      } catch {
-        // unreadable candidate, keep looking
-      }
-    }
-    return candidates.length > 0 ? candidates[candidates.length - 1].path : 'adgc'
-  }
+  /**
+   * The binary can change under us (a download, a rebuild), so resolve per use.
+   *
+   * One resolver for both the spawn path and the settings card: a card that
+   * answered from its own walk of the candidates could report a kernel that is
+   * not the one running, which is the very confusion this resolver exists to end.
+   */
+  const chosenKernel = () => chooseKernel(binaryCandidates(cfg.binary, packageDir, binDir), { log })
 
   // Run the kernel from a staged copy: a binary inside the session workspace is
   // launched with the workspace's sandbox token and cannot write the archive.
   const kernel = new Kernel({
-    binary: () => stageBinary(resolveBinary(), { binDir, log }),
+    binary: () => stageBinary(chosenKernel().path, { binDir, log }),
     archive: archiveDir,
     log,
   })
   ctx.effect(() => () => kernel.dispose(), NS + ': stop the kernel')
 
-  // The settings page's update card talks to this service; it is independent of
-  // the kernel, so a install with no binary can still download one.
-  const binaryInfo = () => {
-    for (const candidate of binaryCandidates(cfg.binary, packageDir, binDir)) {
-      if (candidate.source === 'path') continue
-      try {
-        if (existsSync(candidate.path)) return { present: true, path: candidate.path, source: candidate.source }
-      } catch {
-        // unreadable candidate, keep looking
-      }
-    }
-    return { present: false, path: join(binDir, binaryName()) }
-  }
-  ctx.effect(() => registerUpdateService(ctx, { packageDir, binDir, log, binary: binaryInfo }), NS + ': update service')
+  // The settings page's update card talks to this service. An install with no
+  // binary can download one, and an install whose kernel fell behind can download
+  // a current one - the card reports the version, this service replaces the file,
+  // and restarting the kernel is what makes the new one the one that runs.
+  ctx.effect(
+    () => registerUpdateService(ctx, {
+      packageDir,
+      binDir,
+      log,
+      binary: chosenKernel,
+      restartKernel: () => kernel.restart(),
+    }),
+    NS + ': update service',
+  )
 
   // What a fold is doing, for the banner above the input box. Memory only, one
   // record per Session, gone with the plugin fiber like everything else here.

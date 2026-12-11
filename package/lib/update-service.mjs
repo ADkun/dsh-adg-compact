@@ -16,9 +16,16 @@ export const UPDATE_SERVICE_KEY = 'adgcUpdate'
 
 const METHODS = ['status', 'checkUpdate', 'downloadCore', 'installUpdate']
 
-/** A failed action is an answer, not an exception: the card renders the sentence. */
+/**
+ * A failed action is an answer, not an exception: the card renders the sentence.
+ *
+ * `reason` is the machine-readable half and travels through when the failure knows
+ * one (`kernel-busy`: another process holds the file), because a card can act on a
+ * reason and only prints a message.
+ */
 function failure(error) {
-  return { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) }
+  const reason = error && typeof error.reason === 'string' ? error.reason : 'error'
+  return { ok: false, reason, message: error instanceof Error ? error.message : String(error) }
 }
 
 class UpdateService {
@@ -30,8 +37,10 @@ class UpdateService {
 
   status() {
     try {
-      return Object.assign(localStatus({ packageDir: this.options.packageDir, binDir: this.options.binDir }), {
-        binary: this.options.binary(),
+      return localStatus({
+        packageDir: this.options.packageDir,
+        binDir: this.options.binDir,
+        binary: this.options.binary,
       })
     } catch (error) {
       return failure(error)
@@ -48,12 +57,17 @@ class UpdateService {
 
   async downloadCore() {
     try {
-      const result = await downloadCore({
+      return await downloadCore({
         packageDir: this.options.packageDir,
         binDir: this.options.binDir,
         log: this.options.log,
+        // The kernel is stopped inside the download, right before the file it is
+        // running from is replaced - see update.mjs' downloadCore. The resolver is
+        // asked once more afterwards: the card must be able to say whether the file
+        // just written is the one that now runs.
+        stopKernel: this.options.restartKernel,
+        binary: this.options.binary,
       })
-      return result
     } catch (error) {
       return failure(error)
     }

@@ -237,6 +237,73 @@ test('renders the settings section even when the guarded remote proxy throws on 
   assert.doesNotMatch(source, /ctx\.remote\.adgcUpdate/)
 })
 
+test('the kernel row reads its own version and offers the one action that changes it', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const t = (key) => ctx.dictionaries.zh[key]
+  const view = (kernel) => client.kernelView({ version: '0.10.0', kernel }, t)
+
+  const ready = view({ state: 'ready', version: '0.10.0', expected: '0.10.0', path: 'C:/state/bin/adgc.exe', source: 'downloaded' })
+  assert.equal(ready.version, 'v0.10.0')
+  assert.equal(ready.note, null)
+  assert.equal(ready.action, 'none')
+  // The row says which file it is talking about, and where that file came from -
+  // "0.10.0" alone cannot tell a local build from a download of the same release.
+  assert.equal(ready.path, 'C:/state/bin/adgc.exe')
+  assert.ok(ready.pathNote.includes(t('coreSourceDownloaded')))
+  assert.ok(ready.pathNote.includes('C:/state/bin/adgc.exe'))
+
+  // The state this row exists for: a kernel from an older release used to read as
+  // "ready" and left nothing to click.
+  const stale = view({ state: 'stale', fix: 'download', version: '0.2.0', expected: '0.10.0' })
+  assert.equal(stale.version, 'v0.2.0')
+  assert.equal(stale.action, 'download')
+  assert.equal(stale.label, 'coreUpdate')
+  assert.equal(stale.tone, 'warn')
+  assert.match(stale.note, /0\.10\.0/)
+
+  const pinned = view({ state: 'stale', fix: 'pinned', version: '0.2.0', expected: '0.10.0' })
+  assert.equal(pinned.action, 'none')
+  assert.equal(pinned.note, t('corePinned'))
+
+  // A local build of the same release is a different sentence from a download.
+  const built = view({ state: 'ready', version: '0.10.0', expected: '0.10.0', path: 'D:/tree/target/release/adgc.exe', source: 'targetRelease' })
+  assert.ok(built.pathNote.includes(t('coreSourceBuild')))
+  assert.ok(!built.pathNote.includes(t('coreSourceDownloaded')))
+  // A path that would not fit one line keeps its tail, whole segments only.
+  const long = client.shortPath('C:/Users/someone/very/deep/tree/state/dsh-adg-compact/bin/adgc.exe', 40)
+  assert.ok(long.startsWith('…'))
+  assert.ok(long.endsWith('bin/adgc.exe'))
+  assert.ok(!long.includes('someone'))
+  assert.equal(client.shortPath('C:/short/adgc.exe'), 'C:/short/adgc.exe')
+
+  const missing = view({ state: 'missing', version: '', expected: '0.10.0', source: 'none', path: 'C:/state/bin/adgc.exe' })
+  assert.equal(missing.version, '—')
+  assert.equal(missing.action, 'download')
+  assert.equal(missing.label, 'coreDownload')
+  assert.equal(missing.note, t('coreMissing'))
+  // Nothing there yet: the line says where the download would land.
+  assert.ok(missing.pathNote.includes('C:/state/bin/adgc.exe'))
+
+  assert.equal(view({ state: 'unsupported', version: '' }).action, 'none')
+  assert.equal(view({ state: 'unsupported', version: '' }).note, t('coreUnsupported'))
+  // A kernel that will not say what it is: the note is the truth, and the one
+  // action appears only when a download could actually replace that very file.
+  const silent = view({ state: 'unknown', fix: 'download', version: '' })
+  assert.equal(silent.note, t('coreUnknown'))
+  assert.equal(silent.action, 'download')
+  assert.equal(silent.label, 'coreUpdate')
+  assert.equal(view({ state: 'unknown', fix: 'none', version: '' }).action, 'none')
+  assert.equal(view({ state: 'unknown', fix: 'pinned', version: '' }).note, t('corePinned'))
+  // A status that has not arrived yet is a row of dots and no claim; an old Host
+  // (the shape before the kernel had a version) says why it is empty.
+  assert.equal(client.kernelView(null, t).version, '…')
+  assert.equal(client.kernelView(null, t).note, null)
+  assert.equal(client.kernelView({ version: '0.1.0' }, t).version, '…')
+  assert.equal(client.kernelView({ version: '0.1.0' }, t).note, t('coreReload'))
+})
+
 test('the fold banner reads the one zero-argument call the news service answers', () => {
   const client = loadClient()
   const descriptor = client.REMOTE_CONTRIBUTION.descriptors.find((entry) => entry.namespace === 'adgcNews')

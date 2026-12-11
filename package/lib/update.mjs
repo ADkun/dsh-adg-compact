@@ -6,6 +6,13 @@
  * also carries the plugin itself as the .tgz 'npm pack' produces. Everything
  * downloaded is checked against that checksum before it is used.
  *
+ * The kernel has a version of its own. It is released from the same tag as the
+ * plugin, so "the kernel is older than this plugin" is a fact worth reporting on
+ * its own: an install that follows the plugin with git gets new plugin files and
+ * keeps whatever kernel it had, and a card that only asked "is a binary there"
+ * went on saying "ready" for a kernel built several releases ago. Downloading a
+ * kernel is therefore its own action, not a side effect of updating the plugin.
+ *
  * This module is policy and filesystem work only; the Remote wrapper lives in
  * update-service.mjs and the UI never sees Node APIs.
  */
@@ -14,7 +21,9 @@ import { createHash } from 'node:crypto'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 
+import { binaryName, kernelVersion } from './binary.mjs'
 import { assetCandidates, downloadAny, extractTarGz, extractZipEntry } from './net.mjs'
+import { compareVersions } from './version.mjs'
 
 export const REPO = 'ADkun/dsh-adg-compact'
 export const PLUGIN_NAME = 'dsh-adg-compact'
@@ -42,49 +51,6 @@ export function targetTriple(platform = process.platform, arch = process.arch) {
   if (platform === 'darwin' && arch === 'x64') return 'x86_64-apple-darwin'
   if (platform === 'darwin' && arch === 'arm64') return 'aarch64-apple-darwin'
   return undefined
-}
-
-export function binaryName(platform = process.platform) {
-  return platform === 'win32' ? 'adgc.exe' : 'adgc'
-}
-
-/** A semver triple with an optional prerelease, enough for comparing releases. */
-export function parseVersion(value) {
-  const text = String(value || '').trim().replace(/^v/i, '')
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(text)
-  if (!match) return undefined
-  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), prerelease: match[4] }
-}
-
-/** -1, 0 or 1. Build metadata is ignored; a release is above its prereleases. */
-export function compareVersions(left, right) {
-  const a = parseVersion(left)
-  const b = parseVersion(right)
-  if (a === undefined || b === undefined) throw new Error('cannot compare versions ' + left + ' and ' + right)
-  for (const key of ['major', 'minor', 'patch']) {
-    if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1
-  }
-  if (a.prerelease === undefined && b.prerelease === undefined) return 0
-  if (a.prerelease === undefined) return 1
-  if (b.prerelease === undefined) return -1
-  const leftParts = a.prerelease.split('.')
-  const rightParts = b.prerelease.split('.')
-  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
-    const one = leftParts[index]
-    const two = rightParts[index]
-    if (one === undefined) return -1
-    if (two === undefined) return 1
-    const oneNumber = /^\d+$/.test(one)
-    const twoNumber = /^\d+$/.test(two)
-    if (oneNumber && twoNumber) {
-      if (Number(one) !== Number(two)) return Number(one) < Number(two) ? -1 : 1
-    } else if (oneNumber !== twoNumber) {
-      return oneNumber ? -1 : 1
-    } else if (one !== two) {
-      return one < two ? -1 : 1
-    }
-  }
-  return 0
 }
 
 export function currentVersion(packageDir) {
@@ -155,17 +121,76 @@ export async function downloadVerified(release, assetName, options) {
 function writeAtomically(destination, bytes, mode) {
   mkdirSync(dirname(destination), { recursive: true })
   const partial = destination + '.adgc-new-' + process.pid
-  // Unlink first: a pnpm install hardlinks files into the store, and renaming
-  // over the path would otherwise keep the store's inode and change it.
-  rmSync(destination, { force: true })
-  const handle = openSync(partial, 'w', mode === undefined ? 0o644 : mode)
   try {
-    writeSync(handle, bytes)
-  } finally {
-    closeSync(handle)
+    const handle = openSync(partial, 'w', mode === undefined ? 0o644 : mode)
+    try {
+      writeSync(handle, bytes)
+    } finally {
+      closeSync(handle)
+    }
+    // Unlink before the rename - a pnpm install hardlinks files into the store,
+    // and renaming over the path would otherwise keep the store's inode - but only
+    // now that the bytes are on disk. The window with no file at all then lasts a
+    // rename instead of the whole write: an interrupted write must not leave an
+    // install whose kernel is simply gone.
+    rmSync(destination, { force: true })
+    renameSync(partial, destination)
+    if (mode !== undefined) chmodSync(destination, mode)
+  } catch (error) {
+    rmSync(partial, { force: true })
+    throw error
   }
-  renameSync(partial, destination)
-  if (mode !== undefined) chmodSync(destination, mode)
+}
+
+/**
+ * Put the new bytes where the kernel runs from, stopping the kernel first.
+ *
+ * Stopping is what the write needs (Windows holds the running executable open)
+ * and it happens as late as possible, after the bytes are verified, so a bad
+ * download never costs a working kernel.
+ *
+ * The retry is not paranoia: the stop is awaited, and during that wait a call from
+ * any other session can start a fresh child from exactly this path - the write
+ * then fails with EBUSY on a file this process is running. Each attempt stops the
+ * kernel again, which is the only thing that clears that. Bounded, because three
+ * failures mean the file is not ours to replace.
+ */
+const WRITE_ATTEMPTS = 3
+const WRITE_RETRY_MS = 150
+/** What a file held by a running process looks like, on Windows and on POSIX. */
+const HELD_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
+
+async function replaceKernelFile(destination, bytes, stopKernel, log) {
+  const mode = process.platform === 'win32' ? undefined : 0o755
+  for (let attempt = 1; ; attempt += 1) {
+    if (typeof stopKernel === 'function') await stopKernel()
+    try {
+      writeAtomically(destination, bytes, mode)
+      return
+    } catch (error) {
+      // Only a held file is worth stopping the kernel again for, and only that is
+      // worth telling the user about: a full disk or an unwritable profile is a
+      // different sentence, and killing the kernel two more times would not help.
+      if (!HELD_CODES.has(error && error.code)) throw error
+      if (attempt >= WRITE_ATTEMPTS) throw busy(error)
+      log('kernel file not free yet (' + (error && error.message) + '); stopping it again')
+      await new Promise((resolve) => setTimeout(resolve, WRITE_RETRY_MS))
+    }
+  }
+}
+
+/**
+ * The file is someone else's to hold.
+ *
+ * This process has already stopped its own kernel, so a file still busy after
+ * three stops belongs to another one - a second DSH on the same machine runs the
+ * same kernel from the same path. That is a sentence the card can act on; the raw
+ * EPERM it would otherwise print is not.
+ */
+function busy(error) {
+  const held = new Error('the kernel file is still in use after ' + WRITE_ATTEMPTS + ' tries: ' + (error && error.message) + ' (close any other DSH running the same kernel)')
+  held.reason = 'kernel-busy'
+  return held
 }
 
 /** Copy a package tree over the installed one, replacing what the old version shipped. */
@@ -215,8 +240,19 @@ export async function checkUpdate({ packageDir, mirrors = mirrorsFromEnv(), prox
   }
 }
 
-/** Download the kernel zip for this machine and put it where binaryCandidates finds it. */
-export async function downloadCore({ packageDir, binDir, mirrors = mirrorsFromEnv(), proxy, timeoutMs, log = () => {}, release } = {}) {
+/**
+ * Download the kernel zip for this install's plugin version and put it where
+ * binaryCandidates finds it.
+ *
+ * `stopKernel` runs only once the bytes are in hand and verified, immediately
+ * before the file is replaced: the kernel may be running from exactly that path,
+ * and Windows does not let a running executable be overwritten. Stopping as late
+ * as possible also means a failed download never costs a working kernel.
+ *
+ * @param binary - the resolver from index.js, asked once more after the write so
+ *   the answer can say whether the file it just wrote is the one that will run.
+ */
+export async function downloadCore({ packageDir, binDir, mirrors = mirrorsFromEnv(), proxy, timeoutMs, log = () => {}, release, stopKernel, binary } = {}) {
   const version = currentVersion(packageDir)
   const target = targetTriple()
   if (target === undefined) return { ok: false, reason: 'unsupported-platform', message: 'no prebuilt kernel for ' + process.platform + '/' + process.arch }
@@ -224,15 +260,30 @@ export async function downloadCore({ packageDir, binDir, mirrors = mirrorsFromEn
   try {
     latestRelease = release || await fetchRelease({ version, mirrors, proxy, timeoutMs })
   } catch (error) {
-    return { ok: false, reason: 'no-release', message: 'release v' + version + ' is not published yet: ' + error.message }
+    return { ok: false, reason: 'no-release', version, message: 'release v' + version + ' is not published yet: ' + error.message }
   }
   const assetName = BINARY_ASSET_PREFIX + version + '-' + target + '.zip'
   const downloaded = await downloadVerified(latestRelease, assetName, { mirrors, proxy, timeoutMs })
-  const binary = extractZipEntry(downloaded.buffer, [binaryName(), 'adgc.exe', 'adgc'])
+  const kernelBytes = extractZipEntry(downloaded.buffer, [binaryName(), 'adgc.exe', 'adgc'])
   const destination = join(binDir, binaryName())
-  writeAtomically(destination, binary, process.platform === 'win32' ? undefined : 0o755)
+  await replaceKernelFile(destination, kernelBytes, stopKernel, log)
   log('kernel ' + version + ' downloaded to ' + destination + ' via ' + downloaded.via.kind)
-  return { ok: true, version, target, path: destination, bytes: binary.length, sha256: downloaded.sha256, via: downloaded.via }
+  // Did the file just written become the one that runs? A download lands in binDir
+  // and never displaces a strictly newer kernel (I45), so "downloaded" and "in use"
+  // are two different sentences and the card must not say the second.
+  const chosen = typeof binary === 'function' ? binary() : undefined
+  const takeover = chosen === undefined || chosen.path === destination
+  return {
+    ok: true,
+    version,
+    target,
+    path: destination,
+    bytes: kernelBytes.length,
+    sha256: downloaded.sha256,
+    via: downloaded.via,
+    takeover,
+    chosen: takeover ? destination : chosen.path,
+  }
 }
 
 /**
@@ -293,8 +344,21 @@ export async function installUpdate({ packageDir, stateDir, source, log = () => 
   return { ok: true, hasUpdate: true, from: checked.current, to: version, restart: true }
 }
 
-/** The card's first read: versions, platform and whether a kernel is already there. */
-export function localStatus({ packageDir, binDir }) {
+/**
+ * The card's first read: the plugin version, the platform, and what the kernel is.
+ *
+ * The kernel half used to be a boolean ("is a binary there") and that boolean was
+ * the bug: an install that follows the plugin with git has a binary, so the card
+ * said "ready" for a kernel built for a release several versions back and offered
+ * no way to change it. It is a version question now, and `state` / `fix` are what
+ * the card renders - the browser never compares versions.
+ *
+ * @param binary - the resolver from index.js: which kernel would run, and whether
+ *   it is there. The card and the spawn path must share it, or the card talks
+ *   about a file nobody runs.
+ * @param probe - kernelVersion, injectable so tests can name versions.
+ */
+export function localStatus({ packageDir, binDir, binary, probe = kernelVersion } = {}) {
   let version = ''
   try {
     version = currentVersion(packageDir)
@@ -302,23 +366,67 @@ export function localStatus({ packageDir, binDir }) {
     version = ''
   }
   const target = targetTriple()
+  const found = typeof binary === 'function'
+    ? binary()
+    : { present: false, path: binDir ? join(binDir, binaryName()) : binaryName(), source: 'none' }
   return {
     version,
     platform: process.platform,
     arch: process.arch,
     target: target || null,
-    binary: binaryPresence(binDir),
+    kernel: kernelStatus(found, { expected: version, target, probe }),
   }
 }
 
-function binaryPresence(binDir) {
-  const direct = join(binDir, binaryName())
-  if (existsSync(direct)) return { present: true, path: direct }
+/**
+ * What the kernel row says: its own version, and whether that puts it behind this
+ * plugin.
+ *
+ * - `ready`    the kernel reports this plugin's version (or a newer one)
+ * - `stale`    it reports an older one: the download has something to fix
+ * - `missing`  nothing on disk and nothing on PATH
+ * - `unknown`  a file is there but will not say what it is
+ * - `unsupported` nothing there, and no prebuilt kernel is published for this platform
+ *
+ * `fix` names the one action that would change the answer (`download`), `pinned`
+ * when the configured kernel path is what runs, `none` when nothing this page can
+ * do would change it. See fixFor for where that line is drawn.
+ */
+export function kernelStatus(found, { expected = '', target, probe = kernelVersion } = {}) {
+  const present = Boolean(found && found.present)
+  const path = found && typeof found.path === 'string' ? found.path : ''
+  const source = found && typeof found.source === 'string' ? found.source : 'none'
+  const version = present && path !== '' ? (probe(path) || '') : ''
+  let state
+  if (!present) state = target ? 'missing' : 'unsupported'
+  else if (version === '') state = 'unknown'
+  else state = isOlder(version, expected) ? 'stale' : 'ready'
+  return { present, path, source, version, expected, state, fix: fixFor(state, source) }
+}
+
+/**
+ * The one action that would change the answer.
+ *
+ * A pinned path is the user's decision: a download lands in binDir and would lose
+ * to it, so the card says so instead of offering a button that does nothing.
+ *
+ * A kernel that is there but will not say what it is can only be replaced in place
+ * when it *is* the download slot: a download never displaces a source-tree build or
+ * a PATH binary behind the user's back (I45), so the silent one being theirs means
+ * the row has nothing to offer - and says so rather than offering a dead button.
+ */
+function fixFor(state, source) {
+  if (state === 'ready' || state === 'unsupported') return 'none'
+  if (source === 'config') return 'pinned'
+  if (state === 'missing' || source === 'downloaded') return 'download'
+  return state === 'stale' ? 'download' : 'none'
+}
+
+/** A kernel nobody can parse a version for cannot be judged stale. */
+function isOlder(version, expected) {
   try {
-    const staged = readdirSync(binDir).filter((entry) => entry.startsWith('adgc-')).sort()
-    if (staged.length > 0) return { present: true, path: join(binDir, staged[staged.length - 1]) }
+    return compareVersions(version, expected) < 0
   } catch {
-    // no state directory yet
+    return false
   }
-  return { present: false, path: direct }
 }

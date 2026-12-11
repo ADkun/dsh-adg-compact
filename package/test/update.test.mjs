@@ -1,16 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
 import { fileURLToPath } from 'node:url'
+import { binaryCandidates, binaryName, chooseKernel, kernelVersion } from '../lib/binary.mjs'
 import { extractTarGz, extractZipEntry } from '../lib/net.mjs'
-import { binaryName, checkUpdate, compareVersions, downloadCore, downloadVerified, installUpdate, localStatus, parseVersion, replacePackageFiles, targetTriple, unpackPackage } from '../lib/update.mjs'
+import { checkUpdate, downloadCore, downloadVerified, installUpdate, kernelStatus, localStatus, replacePackageFiles, targetTriple, unpackPackage } from '../lib/update.mjs'
 import { registerUpdateService, UPDATE_SERVICE_KEY } from '../lib/update-service.mjs'
+import { compareVersions, parseVersion } from '../lib/version.mjs'
 
 const pkgDir = fileURLToPath(new URL('..', import.meta.url))
 const pkgVersion = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).version
@@ -170,6 +174,115 @@ test('checkUpdate compares a supplied release to this package version', async ()
   assert.equal(checked.hasUpdate, true)
 })
 
+test('a kernel is asked its own version, and a file that will not answer is not guessed at', () => {
+  // process.execPath answers --version with a semver-looking string, so the probe
+  // is exercised against a real child instead of a stub of itself.
+  const reported = kernelVersion(process.execPath)
+  assert.match(reported, /^\d+\.\d+\.\d+/)
+  // Asked twice: the second answer comes from the memo and has to agree.
+  assert.equal(kernelVersion(process.execPath), reported)
+  assert.equal(kernelVersion(join(tmpdir(), 'no-such-adgc-' + process.pid)), undefined)
+  assert.equal(kernelVersion(''), undefined)
+})
+
+test('a downloaded kernel takes over only once it is strictly newer than the winner', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'adgc-choose-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const build = join(base, 'build.exe')
+  const download = join(base, 'download.exe')
+  writeFileSync(build, 'build')
+  const candidates = [
+    { path: build, source: 'targetRelease' },
+    { path: download, source: 'downloaded' },
+    { path: 'adgc', source: 'path' },
+  ]
+  const versions = new Map()
+  const probe = (path) => versions.get(path)
+  // Nothing downloaded yet: the source build wins, exactly as it always has.
+  assert.deepEqual(chooseKernel(candidates, { probe }), { path: build, source: 'targetRelease', present: true })
+  writeFileSync(download, 'download')
+  versions.set(build, '0.10.0')
+  // Older than the build: ignored. The order does not move for a downgrade.
+  versions.set(download, '0.2.0')
+  assert.equal(chooseKernel(candidates, { probe }).path, build)
+  // The same version: the earlier candidate keeps it, so a development build of
+  // the release is never shadowed by a download of that same release.
+  versions.set(download, '0.10.0')
+  assert.equal(chooseKernel(candidates, { probe }).path, build)
+  // Strictly newer: it wins. This is the whole point - the button has to change
+  // the kernel that runs even when a stale build sits next to it.
+  versions.set(download, '0.11.0')
+  assert.equal(chooseKernel(candidates, { probe }).path, download)
+  // A build that cannot say its version is never swapped out on a guess.
+  versions.delete(build)
+  assert.equal(chooseKernel(candidates, { probe }).path, build)
+})
+
+test('a configured kernel path is never displaced by a download', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'adgc-pinned-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const pinned = join(base, 'mine.exe')
+  const download = join(base, 'download.exe')
+  writeFileSync(pinned, 'pinned')
+  writeFileSync(download, 'download')
+  const versions = new Map([[pinned, '0.1.0'], [download, '0.11.0']])
+  const chosen = chooseKernel([
+    { path: pinned, source: 'config' },
+    { path: download, source: 'downloaded' },
+    { path: 'adgc', source: 'path' },
+  ], { probe: (path) => versions.get(path) })
+  assert.equal(chosen.source, 'config')
+  assert.equal(chosen.path, pinned)
+})
+
+test('with nothing on disk the answer is the slot a download would fill', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'adgc-empty-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const candidates = binaryCandidates('', join(base, 'package'), join(base, 'bin'))
+  const absent = chooseKernel(candidates, { probe: () => undefined })
+  assert.deepEqual(absent, { path: join(base, 'bin', binaryName()), source: 'none', present: false })
+  // A kernel installed on PATH is still a kernel that runs.
+  const onPath = chooseKernel(candidates, { probe: (path) => (path === binaryName() ? '0.10.0' : undefined) })
+  assert.deepEqual(onPath, { path: binaryName(), source: 'path', present: true })
+})
+
+test('the kernel row answers with its own version, not just whether a file exists', () => {
+  const report = ({ version, source = 'downloaded', present = true, expected = '0.10.0', target = 'x86_64-pc-windows-msvc' } = {}) => kernelStatus(
+    { present, path: '/state/bin/adgc', source },
+    { expected, target, probe: () => version },
+  )
+  const ready = report({ version: '0.10.0' })
+  assert.equal(ready.state, 'ready')
+  assert.equal(ready.fix, 'none')
+  // Newer than the plugin is not a problem worth a button.
+  assert.equal(report({ version: '0.11.0' }).state, 'ready')
+  const stale = report({ version: '0.2.0' })
+  assert.equal(stale.state, 'stale')
+  assert.equal(stale.fix, 'download')
+  assert.equal(stale.version, '0.2.0')
+  assert.equal(stale.expected, '0.10.0')
+  // A stale source build is stale too, and the download outranks it.
+  assert.equal(report({ version: '0.2.0', source: 'targetRelease' }).fix, 'download')
+  // A pinned path is the user's decision: report the fact, offer nothing.
+  assert.equal(report({ version: '0.2.0', source: 'config' }).fix, 'pinned')
+  // A file that will not say what it is is not called old.
+  const silent = report({ version: undefined })
+  assert.equal(silent.state, 'unknown')
+  // ...but it is still a hole the page may be able to fill: the download slot can
+  // be rewritten in place, and that is the only silent kernel a download may touch.
+  assert.equal(silent.fix, 'download')
+  assert.equal(report({ version: undefined, source: 'targetRelease' }).fix, 'none')
+  assert.equal(report({ version: undefined, source: 'config' }).fix, 'pinned')
+  const missing = report({ version: undefined, present: false, source: 'none' })
+  assert.equal(missing.state, 'missing')
+  assert.equal(missing.fix, 'download')
+  assert.equal(missing.version, '')
+  // No prebuilt kernel for this platform is a different answer from "missing".
+  assert.equal(report({ version: undefined, present: false, source: 'none', target: null }).state, 'unsupported')
+  // A package.json version nobody can parse cannot make a kernel look stale.
+  assert.equal(report({ version: '0.2.0', expected: '' }).state, 'ready')
+})
+
 test('a kernel download is unzipped into binDir after its checksum agrees', async () => {
   const target = targetTriple()
   if (target === undefined) return
@@ -197,12 +310,218 @@ test('a kernel download is unzipped into binDir after its checksum agrees', asyn
   }
 })
 
+test('a download that does not become the kernel that runs says so instead of claiming success', async () => {
+  const target = targetTriple()
+  if (target === undefined) return
+  const zip = zipOf(binaryName(), 'kernel bytes')
+  const sum = createHash('sha256').update(zip).digest('hex')
+  const server = createServer((request, response) => {
+    if (request.url === '/zip') response.end(zip)
+    else if (request.url === '/sums') response.end(sum + '  adgc-' + pkgVersion + '-' + target + '.zip\n')
+    else { response.statusCode = 404; response.end() }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port
+  const binDir = mkdtempSync(join(tmpdir(), 'adgc-takeover-'))
+  const release = { tag_name: 'v' + pkgVersion, assets: [
+    { name: 'adgc-' + pkgVersion + '-' + target + '.zip', browser_download_url: base + '/zip' },
+    { name: 'SHA256SUMS.txt', browser_download_url: base + '/sums' },
+  ] }
+  const run = (binary) => downloadCore({ packageDir: fileURLToPath(new URL('..', import.meta.url)), binDir, mirrors: [], timeoutMs: 5000, release, binary })
+  try {
+    // The download slot is what runs: the file just written is the one in use.
+    const mine = await run(() => ({ present: true, path: join(binDir, binaryName()), source: 'downloaded' }))
+    assert.equal(mine.ok, true)
+    assert.equal(mine.takeover, true)
+    assert.equal(mine.chosen, mine.path)
+    // A source build that is not older keeps the slot: the bytes are written, the
+    // running kernel does not change, and "updated" would be a lie.
+    const shadowed = await run(() => ({ present: true, path: '/build/target/release/adgc', source: 'targetRelease' }))
+    assert.equal(shadowed.ok, true)
+    assert.equal(shadowed.takeover, false)
+    assert.equal(shadowed.chosen, '/build/target/release/adgc')
+    // No resolver (nothing to compare against) is not a reason to doubt the write.
+    const alone = await run(undefined)
+    assert.equal(alone.takeover, true)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    rmSync(binDir, { recursive: true, force: true })
+  }
+})
+
+test('the kernel is stopped before its file is replaced, and only once the bytes are in hand', async () => {
+  const target = targetTriple()
+  if (target === undefined) return
+  const zip = zipOf(binaryName(), 'kernel bytes')
+  const sum = createHash('sha256').update(zip).digest('hex')
+  const server = createServer((request, response) => {
+    if (request.url === '/zip') response.end(zip)
+    else if (request.url === '/sums') response.end(sum + '  adgc-' + pkgVersion + '-' + target + '.zip\n')
+    else if (request.url === '/bad-sums') response.end('0'.repeat(64) + '  adgc-' + pkgVersion + '-' + target + '.zip\n')
+    else { response.statusCode = 404; response.end() }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port
+  const binDir = mkdtempSync(join(tmpdir(), 'adgc-stop-'))
+  const kernelFile = join(binDir, binaryName())
+  writeFileSync(kernelFile, 'old kernel')
+  const release = (sumsPath) => ({ tag_name: 'v' + pkgVersion, assets: [
+    { name: 'adgc-' + pkgVersion + '-' + target + '.zip', browser_download_url: base + '/zip' },
+    { name: 'SHA256SUMS.txt', browser_download_url: base + '/sums' },
+  ] })
+  try {
+    // Windows will not let a running executable be overwritten, so the stop has to
+    // happen while the file is still the old one - and the download is the only
+    // thing that knows when that is.
+    const seen = []
+    const got = await downloadCore({
+      packageDir: fileURLToPath(new URL('..', import.meta.url)),
+      binDir,
+      mirrors: [],
+      timeoutMs: 5000,
+      release: release('/sums'),
+      stopKernel: () => { seen.push(readFileSync(kernelFile, 'utf8')); return Promise.resolve() },
+    })
+    assert.equal(got.ok, true)
+    assert.deepEqual(seen, ['old kernel'])
+    assert.equal(readFileSync(kernelFile, 'utf8'), 'kernel bytes')
+    // A download that fails its checksum never costs a working kernel.
+    let stopped = 0
+    await assert.rejects(
+      () => downloadCore({
+        packageDir: fileURLToPath(new URL('..', import.meta.url)),
+        binDir,
+        mirrors: [],
+        timeoutMs: 5000,
+        release: { tag_name: 'v' + pkgVersion, assets: [
+          { name: 'adgc-' + pkgVersion + '-' + target + '.zip', browser_download_url: base + '/zip' },
+          { name: 'SHA256SUMS.txt', browser_download_url: base + '/bad-sums' },
+        ] },
+        stopKernel: () => { stopped += 1 },
+      }),
+      /checksum mismatch/,
+    )
+    assert.equal(stopped, 0)
+    assert.equal(readFileSync(kernelFile, 'utf8'), 'kernel bytes')
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+    rmSync(binDir, { recursive: true, force: true })
+  }
+})
+
+test('a kernel another process runs is retried, then reported as busy - a plain write error keeps its own reason', async () => {
+  const target = targetTriple()
+  if (target === undefined) return
+  const zip = zipOf(binaryName(), 'kernel bytes')
+  const sum = createHash('sha256').update(zip).digest('hex')
+  const server = createServer((request, response) => {
+    if (request.url === '/zip') response.end(zip)
+    else if (request.url === '/sums') response.end(sum + '  adgc-' + pkgVersion + '-' + target + '.zip\n')
+    else { response.statusCode = 404; response.end() }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + server.address().port
+  const release = { tag_name: 'v' + pkgVersion, assets: [
+    { name: 'adgc-' + pkgVersion + '-' + target + '.zip', browser_download_url: base + '/zip' },
+    { name: 'SHA256SUMS.txt', browser_download_url: base + '/sums' },
+  ] }
+  const run = (binDir, stopKernel) => downloadCore({
+    packageDir: fileURLToPath(new URL('..', import.meta.url)),
+    binDir,
+    mirrors: [],
+    timeoutMs: 5000,
+    release,
+    stopKernel,
+  })
+  const binDir = mkdtempSync(join(tmpdir(), 'adgc-held-'))
+  const held = join(binDir, binaryName())
+  const built = join(pkgDir, '..', 'target', 'release', binaryName())
+  // A running executable's file cannot be replaced on Windows; elsewhere the write
+  // simply lands, which the rest of the suite already covers.
+  const locked = process.platform === 'win32' && existsSync(built)
+  let child
+  if (locked) {
+    copyFileSync(built, held)
+    mkdirSync(join(binDir, 'archive'), { recursive: true })
+    // stdin stays open: with it closed the kernel reads EOF and exits, and then
+    // there is no lock to be busy about.
+    child = spawn(held, ['serve', '--archive', join(binDir, 'archive')], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
+    await once(child, 'spawn')
+    // Give the child time to load its image: the lock exists only while it runs.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  }
+  const gone = () => (child === undefined || child.exitCode !== null ? Promise.resolve() : once(child, 'exit'))
+  try {
+    if (locked) {
+      // The second DSH on this machine holds the file. Three stops of *our* kernel
+      // cannot free it, so the card gets a reason it can act on, not an EPERM line.
+      let stops = 0
+      await assert.rejects(
+        () => run(binDir, () => { stops += 1; return Promise.resolve() }),
+        (error) => {
+          assert.equal(error.reason, 'kernel-busy')
+          return true
+        },
+      )
+      assert.equal(stops, 3)
+      // The same download, with the holder gone at the second stop: the retry lands.
+      let tries = 0
+      const got = await run(binDir, () => {
+        tries += 1
+        if (tries !== 2) return Promise.resolve()
+        child.kill()
+        return gone()
+      })
+      assert.equal(got.ok, true)
+      assert.equal(tries, 2)
+      assert.equal(readFileSync(held, 'utf8'), 'kernel bytes')
+    }
+    // A write that failed for another reason (here: binDir is a file, not a
+    // directory) must not be dressed up as "close your other DSH".
+    const blocked = join(binDir, 'blocked')
+    writeFileSync(blocked, 'not a directory')
+    await assert.rejects(
+      () => run(blocked, () => Promise.resolve()),
+      (error) => {
+        assert.equal(error.reason, undefined)
+        assert.ok(['EEXIST', 'ENOTDIR'].includes(error.code), String(error.code))
+        return true
+      },
+    )
+  } finally {
+    if (child !== undefined) child.kill()
+    await new Promise((resolve) => server.close(resolve))
+    try {
+      rmSync(binDir, { recursive: true, force: true })
+    } catch {
+      // the kernel copy may still be locked for a moment; the OS clears it
+    }
+  }
+})
+
 test('the card can say which version and platform it is looking at', () => {
-  const status = localStatus({ packageDir: fileURLToPath(new URL('..', import.meta.url)), binDir: join(tmpdir(), 'adgc-missing-' + process.pid) })
+  const binDir = join(tmpdir(), 'adgc-missing-' + process.pid)
+  const status = localStatus({
+    packageDir: fileURLToPath(new URL('..', import.meta.url)),
+    binDir,
+    binary: () => ({ present: false, path: join(binDir, binaryName()), source: 'none' }),
+  })
   assert.equal(status.version, pkgVersion)
   assert.equal(status.platform, process.platform)
-  assert.equal(typeof status.binary.present, 'boolean')
-  assert.equal(status.binary.present, false)
+  assert.equal(status.target, targetTriple() || null)
+  assert.equal(status.kernel.expected, pkgVersion)
+  assert.equal(status.kernel.state, targetTriple() === undefined ? 'unsupported' : 'missing')
+  // The kernel it reports is probed, never assumed: the same resolver feeds the
+  // card and the spawn path, and the version comes out of the file itself.
+  const stale = localStatus({
+    packageDir: fileURLToPath(new URL('..', import.meta.url)),
+    binDir,
+    binary: () => ({ present: true, path: join(binDir, 'adgc-old'), source: 'downloaded' }),
+    probe: () => '0.0.1',
+  })
+  assert.equal(stale.kernel.state, 'stale')
+  assert.equal(stale.kernel.fix, 'download')
+  assert.equal(stale.kernel.version, '0.0.1')
 })
 
 test('a download is used only after its checksum agrees', async () => {
@@ -274,6 +593,7 @@ test('the Host service publishes the four methods the card mounts', () => {
   assert.equal(service.typertRemote.serviceKey, UPDATE_SERVICE_KEY)
   assert.equal(service.typertRemote.namespace, 'adgcUpdate')
   assert.equal(service.status().version, pkgVersion)
+  assert.equal(service.status().kernel.state, targetTriple() === undefined ? 'unsupported' : 'missing')
   const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(service), '@deepseek-ai/dsh-typert-protocol/remote-methods').value
   assert.deepEqual(descriptor.methods.map((method) => method.method), ['status', 'checkUpdate', 'downloadCore', 'installUpdate'])
   for (const method of descriptor.methods) assert.equal(method.invocation.kind, 'direct')

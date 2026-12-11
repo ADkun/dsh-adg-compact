@@ -13,7 +13,7 @@ last_reviewed: 2026-12-11
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 195 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 207 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -96,7 +96,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-K01 | KernelProcess | 握手报版本、协议号、归档位置 | I18 | `kernel.test`「hello names the protocol and where the archive lives」 |
 | T-K02 | KernelProcess | 未知方法保留自己的错误码 | I18 | `kernel.test`「an unknown method keeps its own code」 |
 | T-K03 | KernelProcess | 死掉的内核由下一次调用换掉 | I19 | `kernel.test`「a dead kernel is replaced by the next call」 |
-| T-K04 | KernelProcess | 每次 spawn 重新解析二进制路径 | I20 | `kernel.test`「the binary is looked up again for each spawn」 |
+| T-K04 | KernelProcess | 每次 spawn 重新解析二进制路径；`restart` 换进程不关门（旧子进程退出、在飞的调用以 `EXITED` 失败、内核仍可用、没跑时是空操作） | I20 / I46 | `kernel.test`「the binary is looked up again for each spawn」/「a restarted kernel is a new process, not a closed door」/「restarting kills the call that was in flight and leaves the kernel usable」/「restarting a kernel that is not running is a no-op」 |
 | T-K08 | KernelProcess | 停止应答的内核被杀掉，下一次调用能拉起新的 | I19 | `kernel.test`「a kernel that stops answering is killed, and the next call starts a new one」 |
 | T-K09 | KernelProcess | 两个调用排队不交错：应答时最多只有一个在路上 | I18 | `kernel.test`「two calls in flight are queued, not interleaved」 |
 | T-C16 | SessionStats | 旧内核（不认 `slot`）下台账完全不写：先发一次 `state.list` 探测，探测失败即整条静默，绝不落到增长基线 | SessionStats·I41 | `stats.test`「an older kernel that does not know the slot turns the ledger off, not on」；[人] 真机：旧内核 + 新插件，折叠后 `session_state` 不变、状态条不出现 |
@@ -194,7 +194,9 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-D03 | 自更新 | 只替换旧版本发布过的文件，保留下载的内核等未发布文件 | I25 | `update.test`「installing over an old package replaces shipped files and keeps what it never shipped」 |
 | T-D04 | 自更新 | 开发链接与开发克隆被拒绝，绝不覆盖工作树 | I25 / R16 | `update.test`「a linked working copy is never overwritten by the update button」 |
 | T-D05 | 下载 | sha256 对得上才用；对不上就丢弃并报错 | I24 / R15 | `update.test`「a download is used only after its checksum agrees」 |
-| T-D06 | 状态 | 卡片能读到插件版本、平台与内核是否存在 | I27 | `update.test`「the card can say which version and platform it is looking at」 |
+| T-D06 | 状态 | 卡片能读到插件版本、平台，以及内核自己报的版本（不是"有没有文件"） | I27 / I44 | `update.test`「the card can say which version and platform it is looking at」 |
+| T-D11 | 内核状态 | 五态与那个唯一动作：`ready` / `stale`+`download` / `stale`+`pinned` / `missing` / `unknown` / `unsupported`；读不出版本不判旧，解析不出的插件版本不判旧；`unknown` 只在"文件就是下载槽"时给按钮，配置钉死的路径一律只给说明；卡片拿不到 `kernel`（宿主未重载）时说明原因而不是留一片省略号 | I44 / I45 | `update.test`「the kernel row answers with its own version, not just whether a file exists」；`client.test`「the kernel row reads its own version and offers the one action that changes it」（同时锁「来源 · 路径」那行、`shortPath` 只从头部整段省略，以及「缺失时那行说明下载落点」） |
+| T-D12 | 内核解析 | 下载副本只在**严格更新**时顶替解析到的那份（相等/更旧/读不出保持原顺序，显式配置的路径永不被顶替，盘上一份都没有时报出下载会落的位置）；更新时先停内核再写 `binDir`，下载或校验失败一次都不停——不许拿坏下载换走能跑的内核；写不进去（停的那一刻被别的会话重新拉起）就再停一次，三次为止，不为一个占住的路径无限停内核 | I45 / I46 / R25 | `update.test`「a downloaded kernel takes over only once it is strictly newer than the winner」/「a configured kernel path is never displaced by a download」/「with nothing on disk the answer is the slot a download would fill」/「a kernel is asked its own version, and a file that will not answer is not guessed at」/「the kernel is stopped before its file is replaced, and only once the bytes are in hand」/「a kernel another process runs is retried, then reported as busy - a plain write error keeps its own reason」（真起一个内核子进程占住文件，锁 `reason:kernel-busy` 与「非占用错误不得冒充它」）/「a download that does not become the kernel that runs says so instead of claiming success」 |
 | T-D07 | 服务 | 宿主服务发布四个零参方法，typertRemote 与服务描述符齐全 | I26 | `update.test`「the Host service publishes the four methods the card mounts」；`client.test` 的 REMOTE_CONTRIBUTION 契约用例 |
 | T-D08 | 服务 | 宿主没有 `ctx.provide` 时安静退场，不阻断插件 | I26 / R17 | `update.test`「the update service stays quiet where the host publishes none」 |
 | T-D09 | 检查/下载 | 给定 release 能比较版本；核心 zip 校验后解到 binDir；asset digest 可替代 SHA256SUMS | I24 / I27 | `update.test`「checkUpdate compares a supplied release to this package version」/「a kernel download is unzipped into binDir after its checksum agrees」/「an asset digest from GitHub is enough without a separate checksum file」 |
@@ -244,7 +246,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | M-5 | 提醒文案通读一遍：只说"折"，不说"收工"；升级档才提 `unfold` / `recall` | 文案改动者 |
 | M-6 | 设置页每个 `?` 气泡的话与实际行为一致（尤其"只用于唤醒时那次折叠"这类范围限定） | 文案改动者 |
 | M-7 | 收尾标记写失败时，日志里有"folded, but the closing compaction/end could not be written"，且该会话仍能被平台读取器加载 | 发版人 |
-| M-8 | 设置页更新卡：能读到版本与内核状态；缺内核时点「下载核心」，重启后能折一次 | 发版人 |
+| M-8 | 设置页更新卡：插件一行、内核一行各问各的。内核行显示内核自己报的版本；缺内核时点「下载内核」，点完下一次调用即用新内核（不用重启 DSH）并能折一次；内核比插件旧时显示「内核过期，应为 vX」与「更新内核」，点完这一行立刻变成新版本号，折一次走通 | 发版人 |
 | M-9 | 非 link 安装上点「更新」，重启后版本号前进、配置与归档都还在；开发链接显示的是 git 更新提示 | 发版人 |
 | M-10 | 真机：一个会话积累到提醒之后重启 DSH，再开同一会话继续，增长从原基线续算而非从 0（提醒/日志体现） | 发版人 |
 | M-11 | 真机：从父会话「创建分支会话」，子会话首步增长从自身 token 起算（不继承父，符合平台约束）；父子之后各算各的 | 发版人 |
@@ -295,4 +297,4 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |
 | 发版流程 / CI / 版本字段 | docs/releasing.md 的版本表、产物表与排障表跟着改；`node scripts/check-version.mjs` 必须仍 exit 0 |
-| 更新 / 下载逻辑 | `update.test` 的校验、拒绝与替换用例；CI publish 的 tgz 资产；真机 M-8 / M-9 |
+| 更新 / 下载逻辑、内核版本与解析（哪一版、跑哪份） | `update.test` 的校验、拒绝、替换用例与 T-D11 / T-D12；`client.test` 的 `kernelView` 用例；`kernel.test` 的 `restart` 条；CI publish 的 tgz 资产；design 的 I44–I46 与 R25 同步；改解析顺序必然连带动 `stage.test`（R6：内核从工作区外跑）与真机 M-8 / M-9 |

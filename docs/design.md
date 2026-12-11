@@ -16,7 +16,7 @@ last_reviewed: 2026-12-09
 - 用一次模型请求写笔记，把原文写进本地归档：块号内容寻址，`unfold` 原样读回，`recall` 全文检索。
 - 三个自动动作：增长提醒、临界强制折叠、会话静默后醒来时的冷折叠；并在输入框上方报这一次折叠的状态（正在摘要带秒数、折成多大、命中多少、没折成的原因——只报真等过模型的那次，几秒后自己消失），在输入框下方报这本会话的账（折了几次、裁了几次工具输出、省了多少 token；按会话累计、落归档库、重载后仍在，一次都没发生过就整条不渲染）。
 - 在 `tools/post-execute` 里削过大的工具结果，只改模型看到的文字；被切掉的原文可暂存到独立的 `tool_spill` 存储（与折叠归档分表、分 payload 根），`unfold` 按块号取回。
-- 在设置页提供更新卡：检查插件版本、下载与当前版本匹配的内核、从 Releases 自更新插件；更新只替换安装副本的发布文件。
+- 在设置页提供更新卡，插件与内核各问各的：插件版本对着 Releases 比，内核版本对着插件版本比——内核过期可单独更新（下载与插件同一条发布线的内核，把运行中的内核换掉），插件自更新只替换安装副本的发布文件。
 - 一个只读视图 `budget`：占了多少、归档多少、这次能折多少。
 - 一个可选的用户命令 `/fold`：让人在输入框直接触发一次与 `fold` 工具相同的折叠，不带或带一句 `focus`；只在宿主有 `commands` 服务时注册，缺席时四工具与自动行为照常。
 
@@ -24,7 +24,7 @@ last_reviewed: 2026-12-09
 - 不接管平台的自动压缩引擎 `ctx.compaction`。`compaction-basic` 仍挂着（`/compact` 命令还能用），但它的 `auto` 被本 bundle 关掉，强制折叠由本插件按自己的阈值做；`tool-result-pruner` 直接 `disabled: true`——同一段结果只该被一只手削、且只削一次。
 - 不做请求级成本账（`acp_cache`）与消息号寻址（`mNNNNN`），两条都属范围外，见 [roadmap](roadmap.md)。
 - 不改工具结果的规范值：`tools/post-execute` 只换 `content`，`value` 原样交给程序化调用方。
-- 不接管插件生命周期：自更新只替换安装副本的文件，不改 profile 依赖、不调用 pluginManager；何时重启 DSH 由人决定。
+- 不接管插件生命周期：自更新只替换安装副本的文件，不改 profile 依赖、不调用 pluginManager；何时重启 DSH 由人决定。内核更新是例外里的一小步——它换的是子进程，不碰宿主（I46）。
 - 不信任远端字节：核心 zip 与插件 tgz 都必须先过校验（优先用 GitHub asset 的 `digest`，缺失时读 `SHA256SUMS.txt`），校验不过就不落盘。镜像只是取字节的通道，信任仍转移到镜像提供方。
 - 不判断任务是否做完。提醒只说"在哪里折"，从不说"该收工了"。
 - 不保证每一次请求都带齐平台注入：折叠区间吞掉的注入（技能目录、按需工具组说明、运行上下文、AGENTS.md）由各自的插件在下一步补发，当步请求里会缺席——机制与取舍见『依赖关系』的副作用小节。
@@ -172,13 +172,14 @@ stateDiagram-v2
 
 设置页那张更新卡背后的服务，宿主通过 Remote 通道调用；它只做版本检查、资产下载与安装副本替换，不碰会话。
 
-- 属性：`typertRemote` 的 `serviceKey` 与 `namespace` 都是 `adgcUpdate`；四个零参方法 `status` / `checkUpdate` / `downloadCore` / `installUpdate`。
+- 属性：`typertRemote` 的 `serviceKey` 与 `namespace` 都是 `adgcUpdate`；四个零参方法 `status` / `checkUpdate` / `downloadCore` / `installUpdate`。两问两答：`checkUpdate` 只回答"插件有没有新版"（要联网），内核那一问由 `status` 在本地回答（要比的是磁盘上那份内核自报的版本），`downloadCore` 是两者共用的那一个动作——把与插件同一条发布线的内核校验后放进 `binDir`。 `status()` 报的不是"有没有二进制"，而是"这是哪一版内核"：`{ version, platform, arch, target, kernel }`，其中 `kernel` = `{ present, path, source, version, expected, state, fix }`——`version` 是内核自己 `--version` 报的版本，`expected` 是插件版本（内核与插件同 Tag 发布），`state` ∈ `ready` / `stale` / `missing` / `unknown` / `unsupported`，`fix` ∈ `download` / `pinned` / `none`。卡片的文字与那一个按钮全由 `state` / `fix` 决定，浏览器里不做版本比较；内核行还在版本下面印一行「来源 · 路径」（`targetRelease` / `downloaded` / `config` 等译成人话，长路径从头部整段省略、悬停给全），因为同版本的本地构建与下载对"点一下会不会变"的回答不一样。
 - 不变量：
   - I24 任何下载的资产先按校验和比对（优先 GitHub asset `digest`，缺失时读 `SHA256SUMS.txt`），sha256 不符即失败、不落盘。
   - I25 自更新只替换安装副本里发布过的文件：`bundle.source` 是 `link:` 或 `packageDir` 旁有 `.git` 时拒绝，开发树永不被覆盖。
   - I26 服务是可选挂载：宿主没有 `ctx.provide` 时不注册，插件其余功能照常。
   - I27 下载的核心只写进 `binDir`（`~/.dsh/state/dsh-adg-compact/bin`），在候选顺序里排在 `package/bin` 之后、`PATH` 之前。
   - I28 设置页更新卡不得直读 `ctx.remote.adgcUpdate`：自挂载命名空间在挂载完成前被 Cordis 代理拒绝（报 "without inject"），直读会让整个 `settings.section` 崩溃成空白；必须先 `$mount`、再经 `ctx.inject(['remote.adgcUpdate'])` 取命名空间交给卡片。
+  - I44 内核版本以二进制自报（`adgc --version`）为准：文件在不在、文件名有没有哈希、插件 `package.json` 都不构成"内核是哪一版"的证据；读不出就报 `unknown`，绝不猜成"旧"或"新"。探测按"路径 + 大小 + mtime"记忆，改过的文件才重问一次；第一次问某条路径给足 10 秒（首次启动要等系统的镜像扫描），已答过一次沉默的路径只再等 2.5 秒、且一分钟内不重问——探测是宿主事件循环里的同步 spawn——问一次沉默可以接受（首次启动本来就要等扫描），被同一份沉默反复冻住不行；但绝不因为等不及而把一份好内核判成读不出。 I45 卡片与 spawn 路径共用同一个解析函数（`package/lib/binary.mjs` 的 `chooseKernel`）：下载的内核只有在**严格更新**时才顶替解析到的那份，相等、更旧、或任何一方读不出版本都保持原顺序——开发树的构建永不被同版本的下载悄悄顶掉；显式配置的 `binary` 路径排在最前且永不被顶替，此时卡片报 `stale` + `pinned` 而不给按钮（给了也是个不生效的按钮）。 I46 内核更新不需要重启 DSH：校验通过后先停当前内核进程（`Kernel.restart`，返回的 promise 等到子进程真的退出），再写 `binDir`，下一次调用按新文件 stage 并拉起；下载失败/校验不过则一次都不停——坏掉的下载不许换走一个能跑的内核；写文件时路径若被停内核那一刻别处重新拉起的子进程占住（EBUSY），就再停一次，最多三次，只有占用类错误（EPERM/EBUSY/EACCES）才重试，三次仍写不进则以 `reason:kernel-busy` 交出（文件属于别的进程，例如同一台机器上的第二个 DSH），其余写失败原样上抛——不去替一个磁盘满的写操作叫人关掉不存在的第二个 DSH；写盘之后服务再问一次解析器，写下的那份没成为会跑的那份就报 `takeover:false` 与真正在跑的那条路径，绝不把"下载成功"说成"内核已更新"。
 
 ### GrowthState（值对象）
 
@@ -212,7 +213,7 @@ stateDiagram-v2
 - 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续所有行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。减重分两段：**lossless 恒做**（`≥512` 字节、非报错 / 检索 / 非零退出）；**lossy 仅在 token 超过 `slimThresholdTokens`（默认 `4096`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
 - 增长提醒（模型可见）恒为英文，与折叠规则 / 指令同一原则——面向模型的行为引导不随会话语言变，否则同一段流程会中英混排；随内容语言变的只有笔记正文与笔记头（I7）。
 - 折叠输出上限由 `summaryBudgetPercent`（默认 `50`，防后台折叠模型死循环无限输出）决定：`maxTokens = round(before × 百分比 / 100)`，只作防跑飞的上限，不设下限也不设上限；不给模型任何目标长度参数（无 target），模型写到真话写完为止。
-- 三个前端通道都以本仓库的 `lib/*-service.mjs` 为准：更新卡（`update-service.mjs`）四个零参方法、失败一律收成 `{ok:false, reason, message}`，资产与版本规则在 `update.mjs`；折叠状态条（`news-service.mjs`）一个零参方法 `adgcNews.latest()` 返回 `{ sessions: { [sessionId]: FoldNews } }`（Remote 回答是 `{ok, value}` 信封，客户端取 `.value`，`ok:false` 当作没消息），客户端在会话运行中每秒取一次、结束后再取一次（当拍共两次），按 `id` 只播一次，刷新或换会话即清；输入框下方的会话台账（`stats-service.mjs`）同为零参 `adgcStats.latest()`，返回 `{sessions:{[id]:SessionStats}}`，与它共用一次 `$mount` 与同一种 `{ok,value}` 信封。
+- 三个前端通道都以本仓库的 `lib/*-service.mjs` 为准：更新卡（`update-service.mjs`）见上文 UpdateService（四个零参方法、失败一律收成 `{ok:false, reason, message}`，资产、版本与内核规则在 `update.mjs` / `binary.mjs` / `version.mjs`）；折叠状态条（`news-service.mjs`）一个零参方法 `adgcNews.latest()` 返回 `{ sessions: { [sessionId]: FoldNews } }`（Remote 回答是 `{ok, value}` 信封，客户端取 `.value`，`ok:false` 当作没消息），客户端在会话运行中每秒取一次、结束后再取一次（当拍共两次），按 `id` 只播一次，刷新或换会话即清；输入框下方的会话台账（`stats-service.mjs`）同为零参 `adgcStats.latest()`，返回 `{sessions:{[id]:SessionStats}}`，与它共用一次 `$mount` 与同一种 `{ok,value}` 信封。
 - 平台契约不复写，只指向：折叠四事件、`surfaceOp`、`sourceEventSeqs` 归 `@deepseek-ai/dsh-session@0.2.2-rc.5`；日志关系归 `assertReleasedV4Relationships`；工具结果改写归 `assertToolResultRewrite`。
 ## 非功能红线
 
@@ -242,6 +243,7 @@ stateDiagram-v2
 | R22 | 折叠状态条只报内存里的现值，不写日志、不改 surface；折叠日志语义不为 UI 让步（start 仍在摘要之后） | [机检] fold-e2e 的四事件与平台校验用例仍绿；news 的存储与降级用例 | 状态条最容易诱人把 start 提前好让 UI 有进度；提前写 start 在模型调用崩溃时会留悬挂 start，被平台读成压缩锁 |
 | R23 | 会话台账独立成表、独立成槽（`session_stats` / `slot: stats`），绝不与增长基线共用一列；只记真正发生的动作、口径与横幅同源 | [机检] kernel 的「the growth baseline and the ledger are two slots…」；stats 的存取与降级用例；plugin 的削瘦入账与重载读回；fold-e2e 的折后读数与拒绝不记 | 基线会被重锚下调而计数只增；挤进一个 blob 时先写的一方会被另一方悄悄覆盖（需求当初的验收判据⑥就是要它别覆盖增长基线） |
 | R24 | 清理只动两类数据：① 本地日志已不存在（且不在回收站）的会话——其 blocks / tool_spill / session_state / session_stats / sessions 整卷清；② 超龄的 `tool_spill`（用户给的天数）。live 集读不到（sessions 根不存在）时只按龄清 spill、绝不清孤儿；先删行后删文件；绝不触碰仍存在会话的 `blocks` | [机检] `adgc-store` 的 `cleanup_tests`、`kernel.test`「cleanup purges a deleted session and keeps the live one」、`cleanup.test` 的 `scanLiveSessionIds` / `normalizeSessionId` | 第三方插件会从本地删会话，其折叠原文与暂存成死重量；误清活会话的块会让 `unfold` 断链，故以「本地是否还有会话」为唯一判据并留回收站宽限 |
+| R25 | 内核版本必须自报，卡片报的那份与能跑的那份同源；更新过的内核必须真的接管运行 | [机检] `update.test` 的「the kernel row answers with its own version…」「a downloaded kernel takes over only once it is strictly newer…」「the kernel is stopped before its file is replaced…」「a kernel file that is not free yet is stopped again…」；`kernel.test` 的「a restarted kernel is a new process…」 | 内核与插件同 Tag 发布，用 git 拉过插件却不动内核时，只要"有二进制"就报"已就绪"，等于永远不告诉人内核是旧的（用户报的就是这个：界面显示最新，实际内核过期） |
 
 ## 测试与验证
 

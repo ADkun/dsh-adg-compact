@@ -164,11 +164,25 @@ window.__ModuleLoader__.load({
       updateDevHint: "当前是本地开发链接，请在源码目录用 git 更新。",
       updateFailed: "检查更新失败：{reason}",
       coreTitle: "内核",
-      coreReady: "内核已就绪",
       coreMissing: "未检测到内核二进制",
-      coreDownload: "下载核心",
-      coreDownloading: "正在下载核心…",
-      coreDone: "核心已下载（v{version}），重启 DSH 生效。",
+      coreDownload: "下载内核",
+      coreUpdate: "更新内核",
+      coreDownloading: "正在下载内核…",
+      coreStale: "内核过期，应为 v{version}",
+      corePinned: "内核路径由配置固定，请更新那个文件，或清空「内核二进制路径」",
+      coreUnknown: "读不出内核版本",
+      coreReload: "重载 DSH 后可见内核版本",
+      coreBusy: "内核文件正被另一个进程占用（还有别的 DSH 在跑同一份内核），关掉它再试",
+      coreNoTakeover: "已下载 v{version}，但当前解析到的是 {path}，没有顶替",
+      coreNoRelease: "v{version} 还没有发布，暂时下不到这一版的内核",
+      coreSourceConfig: "配置指定",
+      coreSourceBuild: "本地构建",
+      coreSourceDebug: "本地调试构建",
+      coreSourcePackaged: "包内自带",
+      coreSourceDownloaded: "设置页下载",
+      coreSourcePath: "系统 PATH",
+      coreSlotPath: "下载会落在这里：{path}",
+      coreDone: "内核已更新，下一次调用即换用新内核。",
       coreFailed: "下载失败：{reason}",
       coreUnsupported: "当前平台没有预编译内核。",
       updateRetry: "重试",
@@ -278,11 +292,25 @@ window.__ModuleLoader__.load({
       updateDevHint: "This profile links a local working copy; update it with git in that directory.",
       updateFailed: "Could not check for updates: {reason}",
       coreTitle: "Kernel",
-      coreReady: "Kernel ready",
       coreMissing: "No kernel binary found",
       coreDownload: "Download kernel",
+      coreUpdate: "Update kernel",
       coreDownloading: "Downloading the kernel…",
-      coreDone: "Kernel downloaded (v{version}); restart DSH to use it.",
+      coreStale: "Kernel is older than the plugin; it should be v{version}",
+      corePinned: "The kernel path is fixed by your config; update that file or clear \"Kernel binary\".",
+      coreUnknown: "The kernel does not report a version",
+      coreReload: "Reload DSH to see the kernel version",
+      coreBusy: "The kernel file is held by another process (another DSH runs the same kernel); close it and try again",
+      coreNoTakeover: "Downloaded v{version}, but {path} still wins; nothing was replaced",
+      coreNoRelease: "v{version} is not published yet, so this release's kernel cannot be downloaded",
+      coreSourceConfig: "set in config",
+      coreSourceBuild: "local build",
+      coreSourceDebug: "local debug build",
+      coreSourcePackaged: "shipped in the package",
+      coreSourceDownloaded: "downloaded here",
+      coreSourcePath: "on PATH",
+      coreSlotPath: "A download lands here: {path}",
+      coreDone: "Kernel updated; the next call uses it.",
       coreFailed: "Download failed: {reason}",
       coreUnsupported: "There is no prebuilt kernel for this platform.",
       updateRetry: "Retry",
@@ -385,6 +413,9 @@ window.__ModuleLoader__.load({
       ver: { fontSize: "12px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-secondary)" },
       grow: { flex: 1, minWidth: 0 },
       warn: { fontSize: "11px", color: "var(--dsw-alias-state-warning-primary)" },
+      // Which file the kernel row is talking about. Long paths lose their head, not
+      // their filename, and the whole one stays in the tooltip.
+      pathText: { fontSize: "11px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
       err: { fontSize: "11px", color: "var(--dsw-alias-state-error-primary)" },
       ok: { fontSize: "11px", color: "var(--dsw-alias-state-success-primary)" },
     };
@@ -634,8 +665,87 @@ window.__ModuleLoader__.load({
 
 
     /**
+     * What the kernel row says and which button it offers.
+     *
+     * Pure, and exported for the tests: the states are the part worth pinning, and
+     * the row itself is four elements. The kernel has a version of its own, so the
+     * row answers "is the kernel behind this plugin" and not just "is there one":
+     * a kernel left over from an older release used to read as 就绪 forever.
+     */
+    /**
+     * A path that fits one line without losing the part that identifies it.
+     *
+     * The interesting end of these paths is the filename and the last directory, so
+     * a long one drops its head - whole segments only, never half a name.
+     */
+    function shortPath(path, limit) {
+      const cap = typeof limit === "number" ? limit : 56;
+      if (typeof path !== "string" || path.length <= cap) return path;
+      const cut = path.length - cap + 1;
+      const rest = path.slice(cut);
+      const at = rest.search(/[\\/]/);
+      return "…" + (at >= 0 ? rest.slice(at) : rest);
+    }
+
+    /**
+     * Which candidate a kernel came from, in words the settings page can print.
+     *
+     * This is the half a version number cannot tell: "本地构建 0.10.0" and
+     * "设置页下载 0.10.0" run the same bytes but answer differently to "if I click
+     * update, does anything change".
+     */
+    const SOURCE_LABEL = {
+      config: "coreSourceConfig",
+      targetRelease: "coreSourceBuild",
+      targetDebug: "coreSourceDebug",
+      bin: "coreSourcePackaged",
+      downloaded: "coreSourceDownloaded",
+      path: "coreSourcePath",
+    };
+
+    function kernelView(stat, t) {
+      const kernel = stat && stat.kernel;
+      // Nothing has arrived yet: a row of dots, no claim. A Host that has not been
+      // reloaded answers in the *old* shape instead, which is worth a sentence -
+      // an empty row there looks like a broken card rather than a stale one.
+      const path = (kernel && kernel.path) || "";
+      if (!stat) return { version: "…", note: null, tone: "note", action: "none", label: null, path, pathNote: null };
+      if (!kernel) return { version: "…", note: t("coreReload"), tone: "note", action: "none", label: null, path, pathNote: null };
+      const shown = kernel.version ? "v" + kernel.version : "—";
+      // The path line answers the question the version cannot: which of the six
+      // candidates this is, and therefore whether a download could change it.
+      const source = SOURCE_LABEL[kernel.source];
+      const pathNote = source ? t(source) + " · " + shortPath(path) : null;
+      if (kernel.state === "missing") {
+        return { version: "—", note: t("coreMissing"), tone: "note", action: "download", label: "coreDownload", path, pathNote: t("coreSlotPath").replace("{path}", shortPath(path)) };
+      }
+      if (kernel.state === "unsupported") return { version: "—", note: t("coreUnsupported"), tone: "note", action: "none", label: null, path, pathNote: null };
+      if (kernel.state === "ready") return { version: shown, note: null, tone: "note", action: "none", label: null, path, pathNote };
+      // stale and unknown are the same question asked with different certainty;
+      // `fix` is what decides whether this page can do anything about it.
+      const pinned = kernel.fix === "pinned";
+      const warn = !pinned && kernel.state === "stale";
+      return {
+        version: shown,
+        path,
+        pathNote,
+        // A pinned path is the user's own choice: the download would land in
+        // binDir and lose to it, so say what to do instead of offering it.
+        note: pinned
+          ? t("corePinned")
+          : kernel.state === "stale"
+            ? t("coreStale").replace("{version}", kernel.expected || "")
+            : t("coreUnknown"),
+        tone: warn ? "warn" : "note",
+        action: kernel.fix === "download" ? "download" : "none",
+        label: "coreUpdate",
+      };
+    }
+
+    /**
      * The update card. It owns two separate questions - is the plugin newer, and
-     * is there a kernel - because a fresh install answers them differently.
+     * is the kernel current - because they are answered from different places (a
+     * release, and a file on disk) and fixed by different actions.
      */
     function UpdateCard(props) {
       const t = props.t || ((key) => key);
@@ -703,10 +813,24 @@ window.__ModuleLoader__.load({
         const value = await run("core", () => remote.downloadCore());
         if (!value) return;
         if (value.ok === false) {
-          setNote({ kind: "err", text: value.reason === "unsupported-platform" ? t("coreUnsupported") : t("coreFailed").replace("{reason}", reason(value)) });
+          const text = value.reason === "unsupported-platform"
+            ? t("coreUnsupported")
+            : value.reason === "kernel-busy"
+              ? t("coreBusy")
+              : value.reason === "no-release"
+                ? t("coreNoRelease").replace("{version}", value.version || "")
+                : t("coreFailed").replace("{reason}", reason(value));
+          setNote({ kind: "err", text });
           return;
         }
-        setNote({ kind: "ok", text: t("coreDone").replace("{version}", value.version) });
+        // "Downloaded" is not "in use": the row above says which kernel runs, so
+        // never claim a version it was never asked for.
+        setNote({
+          kind: "ok",
+          text: value.takeover === false
+            ? t("coreNoTakeover").replace("{version}", value.version).replace("{path}", value.chosen)
+            : t("coreDone"),
+        });
         refreshStatus();
       };
 
@@ -730,21 +854,21 @@ window.__ModuleLoader__.load({
         checked && checked.hasUpdate ? h("div", { style: s.note }, t("updateAvailable").replace("{version}", checked.latest)) : null,
         checked && !checked.hasUpdate ? h("div", { style: s.note }, t("updateUpToDate")) : null);
 
-      let coreControl;
-      if (stat && stat.binary && stat.binary.present) {
-        coreControl = h("span", { style: s.note, title: stat.binary.path }, t("coreReady"));
-      } else if (stat && !stat.target) {
-        coreControl = h("span", { style: s.warn }, t("coreUnsupported"));
-      } else {
-        coreControl = h("button", { type: "button", disabled: disabled, style: Object.assign({}, s.btn, s.primary, disabled ? { opacity: 0.5, cursor: "default" } : {}), onClick: download },
-          busy === "core" ? t("coreDownloading") : t("coreDownload"));
-      }
+      const core = kernelView(stat, t);
+      const coreControl = core.action === "download"
+        ? h("button", { type: "button", disabled: disabled, style: Object.assign({}, s.btn, s.primary, disabled ? { opacity: 0.5, cursor: "default" } : {}), onClick: download },
+          busy === "core" ? t("coreDownloading") : t(core.label))
+        : null;
       const coreRow = h("div", { style: s.field },
         h("div", { style: s.row },
           h("span", { style: s.label }, t("coreTitle")),
+          h("span", { style: s.ver, title: core.path || undefined }, core.version),
           h("span", { style: s.grow }),
           coreControl),
-        !(stat && stat.binary && stat.binary.present) && stat && stat.target ? h("div", { style: s.note }, t("coreMissing")) : null);
+        core.note ? h("div", { style: core.tone === "warn" ? s.warn : s.note }, core.note) : null,
+        // Which file, and where it came from: the kernel row's answer to "is the
+        // one running the one I think".
+        core.pathNote ? h("div", { style: s.pathText, title: core.path }, core.pathNote) : null);
 
       return h("div", { style: s.group },
         h("div", { style: s.groupTitle }, t("updateTitle")),
@@ -1415,6 +1539,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, SessionStatsDock, CleanupCard, cleanupResultText };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath };
   },
 });

@@ -24,6 +24,9 @@ import { spawn } from 'node:child_process'
 /** The kernel refuses frames larger than this (crates/adgc-core/src/frame.rs). */
 const MAX_FRAME = 512 * 1024 * 1024
 
+/** How long a replaced child gets to exit before its file is written over anyway. */
+const REAP_MS = 2000
+
 export class KernelError extends Error {
   constructor(code, message) {
     super(message)
@@ -61,6 +64,36 @@ export class Kernel {
   dispose() {
     this.disposed = true
     this.#kill('KernelError: EXITED: the kernel was stopped')
+  }
+
+  /**
+   * Drop the running child so the next call starts whatever is resolved then - the
+   * only way a replaced kernel binary takes over without restarting the host.
+   *
+   * A replaced kernel is not a closed door: `disposed` stays false on purpose,
+   * because this child has a successor. Requests still in flight fail with EXITED,
+   * the same answer a killed child has always given (and the fold that issued one
+   * is already contracted to fail softly, see docs/design.md R14).
+   *
+   * @returns a promise that settles once the child is gone, so a caller about to
+   *   write over the file it runs from can wait. It never outlives `REAP_MS`.
+   */
+  restart() {
+    const child = this.child
+    const gone = new Promise((resolve) => {
+      if (child === undefined) {
+        resolve()
+        return
+      }
+      const settle = () => resolve()
+      child.once('exit', settle)
+      child.once('error', settle)
+      // A child that will not die must not hold the caller: whoever asked is about
+      // to spend seconds downloading anyway.
+      setTimeout(settle, REAP_MS).unref()
+    })
+    this.#kill('KernelError: EXITED: the kernel is being replaced')
+    return gone
   }
 
   async #call(method, fields, payload, signal) {

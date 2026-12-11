@@ -365,6 +365,42 @@ test('a kernel that stops answering is killed, and the next call starts a new on
   assert.equal(again.body.seen, 'after-timeout')
 })
 
+test('a restarted kernel is a new process, not a closed door', async (t) => {
+  const kernel = withStub(t, { timeoutMs: 5000 })
+  const first = await kernel.call('ping', { tag: 'old' })
+  assert.equal(first.body.seen, 'old')
+  const child = kernel.child
+  // The whole point of a kernel update: the replaced binary has to be the one that
+  // runs next, without restarting the host.
+  await kernel.restart()
+  assert.equal(kernel.child, undefined)
+  assert.equal(child.exitCode !== null || child.signalCode !== null, true)
+  const again = await kernel.call('ping', { tag: 'new' })
+  assert.equal(again.body.seen, 'new')
+})
+
+test('restarting kills the call that was in flight and leaves the kernel usable', async (t) => {
+  const kernel = withStub(t, { timeoutMs: 5000 })
+  const inFlight = kernel.call('ping', { tag: 'lost', delay: 400 })
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  // Settles when the child is gone, so a caller that is about to write over the
+  // running file can wait instead of racing Windows for the handle.
+  await kernel.restart()
+  await assert.rejects(inFlight, (error) => {
+    assert.equal(error.code, 'EXITED')
+    return true
+  })
+  const again = await kernel.call('ping', { tag: 'after' })
+  assert.equal(again.body.seen, 'after')
+})
+
+test('restarting a kernel that is not running is a no-op', async (t) => {
+  const kernel = withStub(t, { timeoutMs: 5000 })
+  await kernel.restart()
+  const answered = await kernel.call('ping', { tag: 'first' })
+  assert.equal(answered.body.seen, 'first')
+})
+
 test('two calls in flight are queued, not interleaved', async (t) => {
   const kernel = withStub(t, { timeoutMs: 5000 })
   const [first, second] = await Promise.all([
