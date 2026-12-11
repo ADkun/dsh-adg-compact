@@ -13,7 +13,7 @@ last_reviewed: 2026-12-11
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 207 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 215 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -184,6 +184,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-C15 | SessionStats | 折叠落地才入账（省额与横幅同一组数字），被拒的折一条都不记 | SessionStats·I37 / ·I38 | `fold-e2e`「the fold leaves its cost in the log and a record the banner can read」/「nothing is written when the span is too small」 |
 | T-C17 | 清理面板 | 存活会话集从 `sessions` 目录与回收站索引读、UUID 归一；面板把报告读成一句话（已删会话数 / 暂存段数 / 块数 / 释放量），输入天数校验、二次点击确认 | R24 | `cleanup.test` 的 `scanLiveSessionIds` / `normalizeSessionId`；`client.test`「the cleanup panel reads a report into one sentence」 |
 | T-C18 | 界面 | 页面窄于 640px 时统计条整条不渲染（不再把宿主读数挤成省略号）；视口变宽带回来、再变窄再让位，全程不重挂载；宿主没有窗口时按宽处理 | SessionStats·I43 | `client.test`「the strip claims room the page can spare, and none it cannot」/「a page too narrow for the strip hides it instead of narrowing the host readings」 |
+| T-C19 | 界面 | 缺内核时输入框上方一条红线：只有 `missing` + `fix=download` 才出现（平台没有预编译内核、路径被配置钉死都不出现）；点「安装」之前不取任何字节，安装中按钮禁用且重复点击不再发请求，成功后自报已安装并在 6 秒后消失，失败按四种原因说清楚并把按钮还回来；叉掉即结束、轮询不再把它带回来；别处装好的内核在下一拍撤掉这条线 | R26 / I47 | `client.test`「the missing-kernel line shows only when nothing can run, and only what would help」/「nothing installed: one line above the composer, nothing fetched until it is clicked, and it closes itself six seconds after installing」/「a failed install says why and gives the button back」/「closing the line is final for this page, and the poll does not bring it back」/「a kernel installed somewhere else retires the line on the next poll」/「a failed call carries its reason to the row, and says so plainly when it has none」/「a page whose kernel works keeps no timer alive for a line nobody can see」/「a Host with no update service shows no line rather than a dead button」 |
 
 ### 更新与内核下载
 
@@ -202,9 +203,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-D09 | 检查/下载 | 给定 release 能比较版本；核心 zip 校验后解到 binDir；asset digest 可替代 SHA256SUMS | I24 / I27 | `update.test`「checkUpdate compares a supplied release to this package version」/「a kernel download is unzipped into binDir after its checksum agrees」/「an asset digest from GitHub is enough without a separate checksum file」 |
 | T-D10 | 界面 | 受保护 remote 代理（读 `remote.adgcUpdate` 即抛 "without inject"）下设置页仍渲染，不整段空白 | I28 | `client.test`「renders the settings section even when the guarded remote proxy throws on adgcUpdate」 |
 
-## FoldRun 迁移矩阵
-
-每条迁移都要有一个用例守着；没有用例的迁移等于没定义。
+## FoldRun 迁移矩阵（每条迁移都要有一个用例守着；没有用例的迁移等于没定义）
 
 | 迁移 | 触发 | 应发生 | 守卫用例 |
 | --- | --- | --- | --- |
@@ -235,7 +234,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 ## 人工 review 项
 
-机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R17 是两件事，别混。
+机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R26 是两件事，别混。
 
 | ID | 判据 | 判定人 |
 | --- | --- | --- |
@@ -253,6 +252,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | M-12 | 真机：一个会话反复折到积累出多张笔记后，下一次折叠把全部旧笔记并成一条更高层笔记（现在有笔记就并、无阈值）；新笔记头列出被吞各块号与「摘要于」时间，`unfold` 任一子块号仍取回原始字节；平台能重开该会话 | 发版人 |
 | M-13 | 真机：折一次时输入框上方出现「正在折叠对话 · … · 已 N 秒」，折成后显示「已折叠 N 条消息 · Xk → Yk」与命中率 chip，8 秒后自己消失；强制折到 90% 时按输入框「停止」，状态条 1 秒内消失；没折成时显示原因与「对话未改动」，20 秒后消失 | 发版人 |
 | M-17 | 真机：手机宽度（页面 ≤640px）下统计条整条不显示，输入框下方那行只剩宿主自己的读数与占用环，且「N 轮 … 步」不再被压成只剩几个字；把窗口拉宽到 640px 以上它自动回来，缩回去再让位 | 发版人 |
+| M-18 | 真机：一份没有内核的安装，输入框上方出现红线；点「安装」后这一行在 6 秒内变成已安装并消失，下一次调用工具即走通；再让安装失败一次（占住内核文件或断网），原因写清楚且按钮恢复可点；叉掉后本次页面不再出现 | 发版人 |
 
 ## 真机验证留档
 
@@ -291,7 +291,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 用户命令入口（`/fold`） | `plugin.test` 的注册有无两条；`command.test` 的执行四条（四事件、focus 透传、空输入、拒绝为 success、无会话为 error） |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条，三处同改；T-C01 会自动抓到漏改 |
-| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、统计条窄页让位（`statsRowFits` 阈值与视口变化翻转）、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |
+| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、统计条窄页让位（`statsRowFits` 阈值与视口变化翻转）、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），缺内核红线（只在 `missing` + `download` 时出现、点安装前不取字节、6 秒自关、失败复原、叉掉即止）、否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |

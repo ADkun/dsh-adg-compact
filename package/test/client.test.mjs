@@ -136,22 +136,29 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   }
 })
 
-test('it lands in all six places the UI can show it', () => {
+test('it lands in every place the UI can show it', () => {
   const client = loadClient()
   const { ctx, registered } = fakeContext()
   client.apply(ctx)
   const names = registered.map((entry) => entry.meta.name).sort()
-  assert.deepEqual(names, ['conversation.composer.dock', 'conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
+  // Two of these are the composer's input dock: the missing-kernel line and the
+  // fold banner are separate rows with separate lifetimes.
+  assert.deepEqual(names, ['conversation.composer.dock', 'conversation.input.dock', 'conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
   const section = registered.find((entry) => entry.meta.name === 'settings.section')
   assert.equal(section.meta.id, client.NS)
   assert.equal(typeof section.component, 'function')
   // The fold banner sits above the composer, in its own cell, behind the shipped
   // todo dock (order 0) and ahead of anything appended later.
-  const dock = registered.find((entry) => entry.meta.name === 'conversation.input.dock')
-  assert.equal(dock.meta.id, 'adgc-fold')
+  const docks = registered.filter((entry) => entry.meta.name === 'conversation.input.dock')
+  const dock = docks.find((entry) => entry.meta.id === 'adgc-fold')
   assert.equal(dock.meta.order, 10)
   assert.equal(dock.meta.locale, client.NS)
   assert.equal(typeof dock.component, 'function')
+  // The missing-kernel line outranks it: while nothing runs, a fold cannot happen.
+  const kernel = docks.find((entry) => entry.meta.id === 'adgc-kernel')
+  assert.equal(kernel.meta.order, 5)
+  assert.equal(kernel.meta.locale, client.NS)
+  assert.equal(typeof kernel.component, 'function')
   // The ledger strip sits in the statistics row under the composer card, after
   // the shipped usage pill (order 1) and before the context ring, which the bar
   // renders after the whole list.
@@ -160,6 +167,227 @@ test('it lands in all six places the UI can show it', () => {
   assert.equal(ledger.meta.order, 2)
   assert.equal(ledger.meta.locale, client.NS)
   assert.equal(typeof ledger.component, 'function')
+})
+
+test('the missing-kernel line shows only when nothing can run, and only what would help', () => {
+  const client = loadClient()
+  assert.equal(client.kernelMissing(null), false)
+  assert.equal(client.kernelMissing({}), false)
+  // No fix means nothing this page does would change the answer (a pinned path, a
+  // platform with no prebuilt kernel): a button there would be a dead end.
+  assert.equal(client.kernelMissing({ kernel: { state: 'missing' } }), false)
+  assert.equal(client.kernelMissing({ kernel: { state: 'missing', fix: 'pinned' } }), false)
+  assert.equal(client.kernelMissing({ kernel: { state: 'missing', fix: 'download' } }), true)
+  assert.equal(client.kernelMissing({ kernel: { state: 'unsupported', fix: 'none' } }), false)
+  assert.equal(client.kernelMissing({ kernel: { state: 'ready', fix: 'none' } }), false)
+  // The two clocks the row was asked for: six seconds, thirty.
+  assert.equal(client.KERNEL_DONE_MS, 6000)
+  assert.equal(client.KERNEL_POLL_MS, 30000)
+  // Every reason a download can name has its own sentence, and it is the same table
+  // the settings card reads - two wordings for one failure is one too many.
+  const tpl = (key) => (key === 'coreNoRelease' ? 'v{version} is not out yet' : key === 'kernelFailed' ? 'install failed: {reason}' : key)
+  assert.equal(client.kernelInstallFailure({ reason: 'unsupported-platform' }, tpl), 'coreUnsupported')
+  assert.equal(client.kernelInstallFailure({ reason: 'kernel-busy' }, tpl), 'coreBusy')
+  assert.equal(client.kernelInstallFailure({ reason: 'no-release', version: '9.9.9' }, tpl), 'v9.9.9 is not out yet')
+  assert.equal(client.kernelInstallFailure({ reason: 'other', message: 'boom' }, tpl), 'install failed: boom')
+  assert.equal(client.kernelInstallFailure({}, tpl), 'kernelFailedPlain')
+  // Downloaded is not running: a file that did not take over may not be announced
+  // as the kernel in use (R25).
+  assert.equal(client.kernelInstalledText({ takeover: true }, tpl), 'kernelInstalled')
+  assert.equal(client.kernelInstalledText({ takeover: false, version: '0.11.0', chosen: 'C:/x/adgc.exe' }, tpl), 'coreNoTakeover')
+})
+
+test('nothing installed: one line above the composer, nothing fetched until it is clicked, and it closes itself six seconds after installing', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => key
+  const calls = []
+  let release = () => {}
+  const remote = {
+    status: async () => ({ ok: true, value: { kernel: { state: 'missing', fix: 'download', path: 'C:/state/bin/adgc.exe' } } }),
+    // Held open, so the "installing" state is observable rather than skipped over.
+    downloadCore: () => { calls.push('download'); return new Promise((resolve) => { release = () => resolve({ ok: true, value: { version: '0.11.0', takeover: true } }) }) },
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  const banner = findKernel(mount.tree)
+  assert.equal(banner.props['data-adgc-kernel'], 'missing')
+  assert.equal(bannerText(banner), 'kernelMissing')
+  // The one red line in this plugin - "红色的提示" is the requirement's first word.
+  assert.equal(banner.props.style.borderColor, 'var(--dsw-alias-state-error-primary)')
+  // A warning is not a licence to download: pointing at the line fetches nothing.
+  assert.equal(calls.length, 0)
+  buttonIn(banner, 'kernelInstall').props.onClick()
+  await flush()
+  assert.equal(calls.length, 1)
+  // While it installs the button says so and cannot be pressed again.
+  const busy = findKernel(mount.tree)
+  assert.equal(busy.props['data-adgc-kernel'], 'installing')
+  const again = buttonIn(busy, 'coreDownloading')
+  assert.equal(again.props.disabled, true)
+  again.props.onClick()
+  await flush()
+  assert.equal(calls.length, 1)
+  release()
+  await flush()
+  // Six seconds after it landed the row goes away on its own.
+  const done = findKernel(mount.tree)
+  assert.equal(done.props['data-adgc-kernel'], 'installed')
+  assert.equal(bannerText(done), 'kernelInstalled')
+  clock.advance(5999)
+  assert.equal(findKernel(mount.tree).props['data-adgc-kernel'], 'installed')
+  clock.advance(1)
+  assert.equal(findKernel(mount.tree), null)
+})
+
+test('a failed install says why and gives the button back', async () => {
+  const { client, render } = loadWithHooks()
+  const t = (key) => key
+  let attempts = 0
+  const remote = {
+    status: async () => ({ ok: true, value: { kernel: { state: 'missing', fix: 'download' } } }),
+    downloadCore: async () => {
+      attempts += 1
+      return attempts === 1
+        ? { ok: true, value: { ok: false, reason: 'kernel-busy', message: 'held by another process' } }
+        : { ok: true, value: { version: '0.11.0' } }
+    },
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  buttonIn(findKernel(mount.tree), 'kernelInstall').props.onClick()
+  await flush()
+  const failed = findKernel(mount.tree)
+  assert.equal(failed.props['data-adgc-kernel'], 'failed')
+  // The reason travels: "held by another DSH" is something the user can act on,
+  // a generic "install failed" is not.
+  assert.equal(bannerText(failed), 'coreBusy')
+  const retry = buttonIn(failed, 'kernelInstall')
+  assert.equal(retry.props.disabled, false)
+  retry.props.onClick()
+  await flush()
+  assert.equal(attempts, 2)
+  assert.equal(findKernel(mount.tree).props['data-adgc-kernel'], 'installed')
+})
+
+test('a failed call carries its reason to the row, and says so plainly when it has none', async () => {
+  // Two envelopes can fail: the call itself ({ok:false, reason, message}) and the
+  // service's answer inside .value. A transport failure printed as "install failed"
+  // with no reason leaves the reader with no next step, so the reason is carried.
+  const t = (key) => (key === 'kernelFailed' ? '安装失败：{reason}' : key)
+  const { client, render } = loadWithHooks()
+  const missing = async () => ({ ok: true, value: { kernel: { state: 'missing', fix: 'download' } } })
+  const first = render(client.KernelDock, {
+    t,
+    updateRemote: { get: () => ({ status: missing, downloadCore: async () => ({ ok: false, reason: 'error', message: 'remote not mounted' }) }), subscribe: () => () => {} },
+  })
+  await flush()
+  buttonIn(findKernel(first.tree), 'kernelInstall').props.onClick()
+  await flush()
+  assert.match(bannerText(findKernel(first.tree)), /remote not mounted/)
+  // Nothing to quote: say so rather than print a dangling colon.
+  const second = render(client.KernelDock, {
+    t,
+    updateRemote: { get: () => ({ status: missing, downloadCore: async () => ({ ok: false }) }), subscribe: () => () => {} },
+  })
+  await flush()
+  buttonIn(findKernel(second.tree), 'kernelInstall').props.onClick()
+  await flush()
+  assert.equal(bannerText(findKernel(second.tree)), 'kernelFailedPlain')
+})
+
+test('closing the line is final for this page, and the poll does not bring it back', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => key
+  let asks = 0
+  let late = () => {}
+  const remote = {
+    status: async () => { asks += 1; return { ok: true, value: { kernel: { state: 'missing', fix: 'download' } } } },
+    downloadCore: async () => ({ ok: true, value: {} }),
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  assert.ok(findKernel(mount.tree))
+  buttonIn(findKernel(mount.tree), '×').props.onClick()
+  assert.equal(findKernel(mount.tree), null)
+  const before = asks
+  clock.advance(120000)
+  await flush()
+  assert.equal(findKernel(mount.tree), null)
+  // And it stops asking: a dismissed line must not keep a timer alive forever.
+  assert.equal(asks, before)
+  // An install still in the air when the line is closed: neither a success nor a
+  // failure may put it back - closed is the user's last word, not a pause.
+  for (const outcome of [{ ok: true, value: { version: '0.11.0' } }, { ok: true, value: { ok: false, reason: 'kernel-busy' } }]) {
+    const held = render(client.KernelDock, {
+      t,
+      updateRemote: { get: () => ({ status: async () => ({ ok: true, value: { kernel: { state: 'missing', fix: 'download' } } }), downloadCore: () => new Promise((resolve) => { late = () => resolve(outcome) }) }), subscribe: () => () => {} },
+    })
+    await flush()
+    buttonIn(findKernel(held.tree), 'kernelInstall').props.onClick()
+    await flush()
+    buttonIn(findKernel(held.tree), '×').props.onClick()
+    assert.equal(findKernel(held.tree), null)
+    late()
+    await flush()
+    assert.equal(findKernel(held.tree), null)
+  }
+})
+
+test('a kernel installed somewhere else retires the line on the next poll', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => key
+  let installed = false
+  const remote = {
+    status: async () => ({ ok: true, value: { kernel: installed ? { state: 'ready', fix: 'none', version: '0.11.0' } : { state: 'missing', fix: 'download' } } }),
+    downloadCore: async () => ({ ok: true, value: {} }),
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  assert.ok(findKernel(mount.tree))
+  installed = true
+  clock.advance(30000)
+  await flush()
+  assert.equal(findKernel(mount.tree), null)
+  // The same courtesy for an error already on screen: once a kernel turns up from
+  // somewhere else, a stale "install failed" is not true any more and must go.
+  let arrives = false
+  const failing = {
+    status: async () => ({ ok: true, value: { kernel: arrives ? { state: 'ready', fix: 'none' } : { state: 'missing', fix: 'download' } } }),
+    downloadCore: async () => ({ ok: true, value: { ok: false, reason: 'kernel-busy' } }),
+  }
+  const error = render(client.KernelDock, { t, updateRemote: { get: () => failing, subscribe: () => () => {} } })
+  await flush()
+  buttonIn(findKernel(error.tree), 'kernelInstall').props.onClick()
+  await flush()
+  assert.equal(findKernel(error.tree).props['data-adgc-kernel'], 'failed')
+  arrives = true
+  clock.advance(30000)
+  await flush()
+  assert.equal(findKernel(error.tree), null)
+})
+
+test('a page whose kernel works keeps no timer alive for a line nobody can see', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => key
+  let asks = 0
+  const remote = {
+    status: async () => { asks += 1; return { ok: true, value: { kernel: { state: 'ready', fix: 'none', version: '0.11.0' } } } },
+    downloadCore: async () => ({ ok: true, value: {} }),
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  assert.equal(findKernel(mount.tree), null)
+  const before = asks
+  clock.advance(300000)
+  await flush()
+  // One look on mount, then silence: nothing is broken, so nothing is watched.
+  assert.equal(asks, before)
+})
+
+test('a Host with no update service shows no line rather than a dead button', () => {
+  const client = loadClient()
+  assert.equal(client.KernelDock({ t: (key) => key }), null)
+  assert.equal(client.KernelDock({ t: (key) => key, updateRemote: { get: () => undefined, subscribe: () => () => {} } }), null)
 })
 
 test('one mounted contribution carries every Host-service call this plugin answers', () => {
@@ -787,6 +1015,31 @@ function loadWithHooks() {
     for (const fn of listeners.get('resize') || []) fn()
   }
   return { client: exports, clock, render, resizeTo, listeners }
+}
+
+/** The missing-kernel row inside the component tree, if it renders one. */
+function findKernel(node) {
+  if (!node) return null
+  if (typeof node.type === 'function') return findKernel(node.type(node.props))
+  if (node.props && node.props['data-adgc-kernel'] !== undefined) return node
+  for (const child of node.children || []) {
+    const found = findKernel(child)
+    if (found) return found
+  }
+  return null
+}
+
+/** A button in that row, by its label (the close button's is a multiplication sign). */
+function buttonIn(node, label) {
+  for (const child of node.children || []) {
+    if (child && child.type === 'button' && child.children && child.children[0] === label) return child
+  }
+  return null
+}
+
+/** The row's sentence. */
+function bannerText(node) {
+  return (node.children[1].children || []).join('')
 }
 
 /** The ledger strip's <span> inside the component tree. */
