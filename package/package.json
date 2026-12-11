@@ -1,6 +1,6 @@
 {
   "name": "dsh-adg-compact",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Fold settled conversation into notes, keep the originals searchable, and cut oversized tool results - with a Rust byte engine.",
   "type": "module",
   "main": "./index.js",
