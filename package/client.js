@@ -108,6 +108,7 @@ window.__ModuleLoader__.load({
       summaryModelHint: "只用于唤醒时的那次折叠，以及热路走不通（读不到会话路由）时的回退。默认跟随会话：缓存还有效时前缀能命中，没必要换模型。",
       summaryProvider: "服务商",
       summaryModelId: "模型",
+      modelMissing: "（已不在模型列表）",
       summaryEffort: "摘要思考档位",
       summaryEffortHint: "只用于唤醒时的那次折叠。固定七档；模型只支持其中一部分时取最接近的一档，同样接近取更低那档。留空：选了摘要模型就用最低档（思考常常比模型本身更贵），没选模型就跟随会话。",
       summaryBudgetPercent: "折叠输出上限（占被折段 %）",
@@ -252,6 +253,7 @@ window.__ModuleLoader__.load({
       summaryModelHint: "Only the fold on waking uses this, plus the fallback when the warm path cannot be built (no routed model can be read). The default follows the session: while the cache is warm the prefix is a hit, so there is nothing to gain by switching.",
       summaryProvider: "Provider",
       summaryModelId: "Model",
+      modelMissing: " (no longer in the model list)",
       summaryEffort: "Summariser effort",
       summaryEffortHint: "Only the fold on waking uses this. Seven fixed levels; a model that publishes only some of them gets the nearest, the lower of two equally near. Left empty: the lowest level when a summariser model is chosen (thinking often costs more than the model), and the session's own level when none is.",
       summaryBudgetPercent: "Fold output cap (% of span)",
@@ -513,6 +515,23 @@ window.__ModuleLoader__.load({
       }, props.options.map((option) => h("option", { key: option.value, value: option.value }, option.label)));
     }
 
+    /**
+     * The model menu, honest about a value the provider no longer offers.
+     *
+     * A summary model kept in settings can outlive the catalog entry it named (a
+     * renamed or removed id). A React controlled <select> whose value matches no
+     * option picks the first one in the list instead, so the dead id masquerades
+     * as the catalog's first entry - which is how a setting that read "永不卡住"
+     * (group/never-stuck) once ran a fold on a model that had been pulled. Keep
+     * the current id as an explicit, flagged option so the real value is on
+     * screen (one pick fixes it), rather than dressed up as the first model.
+     */
+    function modelOptions(models, current, missingLabel, followLabel) {
+      if (models.length === 0) return [{ value: current, label: current || followLabel }];
+      if (!current || models.some((entry) => entry.value === current)) return models;
+      return [{ value: current, label: current + " " + missingLabel }].concat(models);
+    }
+
     function ModelField(props) {
       const { t, field, value, disabled, onEdit, catalog } = props;
       const text = String(value || "");
@@ -542,7 +561,7 @@ window.__ModuleLoader__.load({
               id: NS + "-model",
               value: modelId,
               disabled: disabled || !provider,
-              options: models.length > 0 ? models : [{ value: modelId, label: modelId || t("followSession") }],
+              options: modelOptions(models, modelId, t("modelMissing"), t("followSession")),
               onChange: (e) => pickModel(e.target.value),
             }))),
         note ? h("div", { style: s.note }, note) : null);
@@ -1841,6 +1860,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions };
   },
 });

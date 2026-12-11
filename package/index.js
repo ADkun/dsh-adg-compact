@@ -885,6 +885,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
         cold: shapeCold,
         prefix,
         signal,
+        log,
       })
     } catch (error) {
       // Which stage a failure belongs to is what the compaction engine names it
@@ -1113,6 +1114,42 @@ function pickTarget(configured, session) {
   return undefined
 }
 
+/**
+ * The route a cold summary will use.
+ *
+ * The configured model is an override kept for the bill, not the identity of the
+ * fold. When the provider no longer offers it - a removed or renamed id, which
+ * is what a settings value outlives - sending it anyway fails the whole wake-fold
+ * with a bare UNKNOWN_MODEL from deep inside the transport, and nothing tells the
+ * reader which setting to fix. A model the catalog no longer lists is treated
+ * exactly like no override: follow the session's own route, which is what an
+ * empty setting already means. Only that one case - `UNKNOWN_MODEL` - is caught;
+ * a bad credential, a broken adapter or an invalid config is a real failure and
+ * surfaces as itself rather than being papered over by a fallback. The switch is
+ * said out loud through `log`.
+ */
+async function coldTarget({ llm, model, session, log }) {
+  const configured = pickTarget(model, session)
+  // Empty setting, or a session with no route: nothing to override.
+  if (!configured || !model) return { target: configured, follow: true }
+  // No way to ask the provider what it offers; trust the setting as written.
+  if (typeof llm.resolveModelInfo !== 'function') return { target: configured, follow: false }
+  try {
+    await llm.resolveModelInfo(configured.provider, configured.model)
+    return { target: configured, follow: false }
+  } catch (error) {
+    // A stale setting is the model no longer being offered, nothing else. Route
+    // on the code (or the same words, when an adapter ships no code); everything
+    // else - credential, config, adapter - must surface as itself.
+    const stale = Boolean(error) && (error.code === 'UNKNOWN_MODEL' || /no configured model|UNKNOWN_MODEL/i.test(message(error)))
+    if (!stale) throw error
+    const fallback = pickTarget('', session)
+    if (!fallback) throw error
+    log('summary model ' + configured.provider + '/' + configured.model + ' is not available (' + message(error) + '); following the session route ' + fallback.provider + '/' + fallback.model)
+    return { target: fallback, follow: true }
+  }
+}
+
 /** The effort the conversation itself is running at, for "follow the session". */
 function sessionEffort(header) {
   const value = header && header.config ? header.config.reasoningEffort : undefined
@@ -1305,7 +1342,7 @@ function trailingAsk(rules, directive) {
  * A warm fold falls back to a cold one when the session has no route or no
  * readable surface. That costs money, not correctness.
  */
-export async function summarise({ session, span, llm, rules, directive, maxTokens, model, effort, cold = false, prefix, signal, timeoutMs = SUMMARISE_TIMEOUT_MS }) {
+export async function summarise({ session, span, llm, rules, directive, maxTokens, model, effort, cold = false, prefix, signal, timeoutMs = SUMMARISE_TIMEOUT_MS, log = () => {} }) {
   if (!llm || typeof llm.stream !== 'function') {
     throw new Error('no LLM service is mounted, so this session cannot summarise a fold')
   }
@@ -1354,13 +1391,14 @@ export async function summarise({ session, span, llm, rules, directive, maxToken
   }
 
   if (!options) {
-    const target = pickTarget(model, session)
+    const { target, follow } = await coldTarget({ llm, model, session, log })
     if (!target) throw new Error('no provider/model is routed for this session, so the fold has no model to write the note')
     // A chosen model with no chosen effort starts at the bottom rung rather than
     // inheriting the session's: the cheap model is picked for the bill, and the
-    // thinking is often the larger half of it. With no model chosen, "follow the
-    // session" still means the session's effort.
-    const asked = EFFORTS.has(effort) ? effort : model ? 'low' : sessionEffort(header)
+    // thinking is often the larger half of it. With no model chosen - or a chosen
+    // model the provider no longer offers - "follow the session" means the
+    // session's effort.
+    const asked = EFFORTS.has(effort) ? effort : follow ? sessionEffort(header) : 'low'
     const reasoningEffort = await nearestEffort(llm, target.provider, target.model, asked)
     const region = span.map(replayMessage).filter(Boolean)
     // Anthropic and Gemini refuse a conversation that does not open with a user

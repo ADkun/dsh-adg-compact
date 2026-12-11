@@ -383,3 +383,123 @@ test('a session with no route falls back to a cold request instead of failing', 
   assert.equal(seen[0].messages[0].content[0].text, 'RULES')
   assert.equal(seen[0].model, 'cheap')
 })
+
+/** An LLM that knows which models its provider offers, and streams a plain note. */
+function catalogLlm(seen, offered) {
+  return {
+    async resolveModelInfo(provider, model) {
+      if (!offered.includes(model)) {
+        const error = new Error('pi-ai provider "' + provider + '" has no configured model "' + model + '"')
+        error.code = 'UNKNOWN_MODEL'
+        throw error
+      }
+      return { provider, id: model, name: model, reasoning: { efforts: [{ id: 'high', name: 'high' }, { id: 'low', name: 'low' }] } }
+    },
+    async *stream(options) {
+      seen.push(options)
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+}
+
+test('a summary model the provider no longer offers follows the session instead of failing', async () => {
+  // The real failure: a settings value outlived the catalog entry it named (a
+  // removed id). Sending it anyway died inside the transport with a bare
+  // UNKNOWN_MODEL, and the setting looked fine on the page. An unusable override
+  // is no override: follow the session's route, and say so.
+  const seen = []
+  const logs = []
+  const span = [{ seq: 1, message: { id: 'u-1', role: 'user', content: [{ type: 'text', text: 'we need a kernel' }] } }]
+  const result = await summarise({
+    session: session(),
+    span,
+    llm: catalogLlm(seen, ['group/never-stuck']),
+    rules: 'RULES', directive: 'go', maxTokens: 100,
+    model: 'magpie/workbuddy/hy4free', effort: undefined, cold: true,
+    log: (line) => logs.push(line),
+  })
+  // It fell back to the session's own route, provider and all.
+  assert.equal(seen[0].provider, 'magpie')
+  assert.equal(seen[0].model, 'group/never-stuck')
+  assert.equal(result.model, 'group/never-stuck')
+  // Following the session means following its effort too (here: high).
+  assert.equal(seen[0].reasoningEffort, 'high')
+  assert.ok(logs.some((line) => /workbuddy\/hy4free is not available.*following the session route magpie\/group\/never-stuck/.test(line)), 'the fallback is logged, not silent')
+})
+
+test('a summary model the provider still offers is used as chosen', async () => {
+  const seen = []
+  const span = [{ seq: 1, message: { id: 'u-1', role: 'user', content: [{ type: 'text', text: 'we need a kernel' }] } }]
+  const result = await summarise({
+    session: session(),
+    span,
+    llm: catalogLlm(seen, ['group/never-stuck', 'cheap']),
+    rules: 'RULES', directive: 'go', maxTokens: 100,
+    model: 'magpie/cheap', effort: undefined, cold: true,
+  })
+  assert.equal(seen[0].model, 'cheap')
+  assert.equal(result.model, 'cheap')
+  // A chosen model with no chosen effort still starts at the bottom rung.
+  assert.equal(seen[0].reasoningEffort, 'low')
+})
+
+test('a removed summary model with no session route is refused by its own error', async () => {
+  // Nothing to fall back to: the resolution error is the truthful answer, not a
+  // transport failure halfway through.
+  const bare = { id: 'session-bare', surface: { nodes: [] } }
+  const span = [{ seq: 1, message: { id: 'u-1', role: 'user', content: [{ type: 'text', text: 'x' }] } }]
+  await assert.rejects(
+    () => summarise({ session: bare, span, llm: catalogLlm([], ['group/never-stuck']), rules: 'RULES', directive: 'go', maxTokens: 100, model: 'magpie/workbuddy/hy4free', effort: undefined, cold: true }),
+    /has no configured model "workbuddy\/hy4free"/,
+  )
+})
+
+test('a real resolveModelInfo failure is surfaced, not papered over by a fallback', async () => {
+  // Only a removed model (UNKNOWN_MODEL) is a stale setting worth overriding. A
+  // bad credential or a broken adapter is a real failure: it must reach the
+  // caller as itself instead of being swapped for the session route and hidden.
+  const llm = {
+    async resolveModelInfo() {
+      const error = new Error('invalid credentials for provider "magpie"')
+      error.code = 'INVALID_CREDENTIAL'
+      throw error
+    },
+    async *stream() {
+      throw new Error('the stream should never be reached')
+    },
+  }
+  const span = [{ seq: 1, message: { id: 'u-1', role: 'user', content: [{ type: 'text', text: 'x' }] } }]
+  await assert.rejects(
+    () => summarise({ session: session(), span, llm, rules: 'RULES', directive: 'go', maxTokens: 100, model: 'magpie/cheap', effort: undefined, cold: true }),
+    /invalid credentials for provider "magpie"/,
+  )
+})
+
+
+test('a chosen model is used as written when the host cannot say what it offers', async () => {
+  // No resolveModelInfo to consult: trust the setting rather than refuse the
+  // fold. A chosen model still starts at the bottom effort rung.
+  const seen = []
+  const llm = {
+    async *stream(options) {
+      seen.push(options)
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const span = [{ seq: 1, message: { id: 'u-1', role: 'user', content: [{ type: 'text', text: 'x' }] } }]
+  const result = await summarise({ session: session(), span, llm, rules: 'RULES', directive: 'go', maxTokens: 100, model: 'magpie/cheap', effort: undefined, cold: true })
+  assert.equal(seen[0].model, 'cheap')
+  assert.equal(result.model, 'cheap')
+  assert.equal(seen[0].reasoningEffort, 'low')
+})
+
+test('a fallback to a session that sets no effort pins none of its own', async () => {
+  // Following the session must not invent an effort the session never set.
+  const seen = []
+  const noEffort = { id: 'session-no-effort', surface: { nodes: [] }, requestHeader: () => ({ config: { provider: 'magpie', model: 'group/never-stuck' } }) }
+  const span = [{ seq: 1, message: { id: 'u-1', role: 'user', content: [{ type: 'text', text: 'x' }] } }]
+  const result = await summarise({ session: noEffort, span, llm: catalogLlm(seen, ['group/never-stuck']), rules: 'RULES', directive: 'go', maxTokens: 100, model: 'magpie/workbuddy/hy4free', effort: undefined, cold: true })
+  assert.equal(seen[0].model, 'group/never-stuck')
+  assert.equal('reasoningEffort' in seen[0], false)
+  assert.equal(result.model, 'group/never-stuck')
+})

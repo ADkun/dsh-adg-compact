@@ -669,6 +669,43 @@ test('renders the settings section even when the guarded remote proxy throws on 
   assert.doesNotMatch(source, /ctx\.remote\.adgcUpdate/)
 })
 
+test('the model menu keeps a removed model visible instead of letting it pose as the first', () => {
+  // A summary model kept in settings can outlive the catalog entry it named. A
+  // React controlled <select> whose value matches no option does NOT render
+  // blank: react-dom's updateOptions (18.3.1, the !multiple branch) selects the
+  // first non-disabled option instead, so the dead id would masquerade as the
+  // catalog's first model - "永不卡住", in this case. Keeping the current id as an
+  // explicit, flagged option puts the real value on screen; that it always lands
+  // in the menu is the invariant this guards.
+  const client = loadClient()
+  const models = [
+    { value: 'group/never-stuck', label: '永不卡住 · routing group' },
+    { value: 'workbuddy/hy4flash-free', label: 'Hy4 flash (FREE) · WorkBuddy' },
+  ]
+  // Compare as text: the options are built in the client's own realm, so object
+  // identity and prototypes differ from this test file's.
+  const sig = (list) => list.map((option) => option.value + '>' + option.label).join(' | ')
+  // Whatever the menu does, the stored value is always one of its options -
+  // otherwise the browser would quietly select a different model.
+  for (const current of ['group/never-stuck', 'workbuddy/hy4free']) {
+    const list = client.modelOptions(models, current, 'MISSING', 'follow')
+    assert.ok(list.some((option) => option.value === current), 'the stored id is always in the menu: ' + current)
+  }
+  // A value the catalog still offers: the list as-is, nothing changed or reordered.
+  assert.equal(sig(client.modelOptions(models, 'group/never-stuck', 'MISSING', 'follow')), sig(models))
+  // Follow-session (empty) keeps the plain list too.
+  assert.equal(sig(client.modelOptions(models, '', 'MISSING', 'follow')), sig(models))
+  // A removed id stays as a flagged first option, so the truth is on screen.
+  const opts = client.modelOptions(models, 'workbuddy/hy4free', 'MISSING', 'follow')
+  assert.equal(opts.length, 3)
+  assert.equal(opts[0].value, 'workbuddy/hy4free')
+  assert.match(opts[0].label, /workbuddy\/hy4free MISSING/)
+  assert.equal(sig(opts.slice(1)), sig(models))
+  // No catalog at all: show the id (or the follow label) rather than an empty menu.
+  assert.equal(sig(client.modelOptions([], 'workbuddy/hy4free', 'MISSING', 'follow')), 'workbuddy/hy4free>workbuddy/hy4free')
+  assert.equal(sig(client.modelOptions([], '', 'MISSING', 'follow')), '>follow')
+})
+
 test('the kernel row reads its own version and offers the one action that changes it', () => {
   const client = loadClient()
   const { ctx } = fakeContext()
