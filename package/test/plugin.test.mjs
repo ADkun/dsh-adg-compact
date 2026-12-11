@@ -42,7 +42,7 @@ function fakeContext(disposers, services = {}) {
       return () => { delete provided[key] }
     },
     // cordis mounts an optional plugin body once every requested service is
-    // present; the /fold command opts in through exactly that seam.
+    // present; the fold commands opt in through exactly that seam.
     inject(deps, callback) {
       const names = Array.isArray(deps) ? deps : Object.keys(deps)
       if (names.some((key) => services[key] === undefined)) return
@@ -155,7 +155,7 @@ test('the tool boundary keeps only the keys a tool declares', () => {
   )
 })
 
-test('the /fold command rides in only when a command registry is present', (t) => {
+test('the /hotfold and /coldfold commands ride in only when a command registry is present', (t) => {
   const registered = new Map()
   const commands = {
     register(definition) {
@@ -164,15 +164,17 @@ test('the /fold command rides in only when a command registry is present', (t) =
     },
   }
   mount(t, {}, { commands })
-  const def = registered.get('fold')
-  assert.ok(def, 'a command registry means the /fold command is registered')
-  assert.equal(def.name, 'fold')
-  assert.equal(typeof def.handler, 'function')
-  assert.equal(typeof def.input.hint, 'string')
-  assert.match(def.description, /fold/i)
+  assert.deepEqual([...registered.keys()].sort(), ['coldfold', 'hotfold'])
+  for (const name of ['hotfold', 'coldfold']) {
+    const def = registered.get(name)
+    assert.equal(def.name, name)
+    assert.equal(typeof def.handler, 'function')
+    assert.equal(typeof def.input.hint, 'string')
+    assert.match(def.description, /fold/i)
+  }
 })
 
-test('no command registry, no /fold command - and the tools still load', (t) => {
+test('no command registry, no fold commands - and the tools still load', (t) => {
   const { tools } = mount(t)
   assert.deepEqual([...tools.keys()].sort(), ['budget', 'fold', 'recall', 'unfold'])
 })

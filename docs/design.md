@@ -18,7 +18,7 @@ last_reviewed: 2026-12-12
 - 在 `tools/post-execute` 里削过大的工具结果，只改模型看到的文字；被切掉的原文可暂存到独立的 `tool_spill` 存储（与折叠归档分表、分 payload 根），`unfold` 按块号取回。
 - 在设置页提供更新卡，插件与内核各问各的：插件版本对着 Releases 比，内核版本对着插件版本比——内核过期可单独更新（下载与插件同一条发布线的内核，把运行中的内核换掉），插件自更新只替换安装副本的发布文件。
 - 一个只读视图 `budget`：占了多少、归档多少、这次能折多少。
-- 一个可选的用户命令 `/fold`：让人在输入框直接触发一次与 `fold` 工具相同的折叠，不带或带一句 `focus`；只在宿主有 `commands` 服务时注册，缺席时四工具与自动行为照常。
+- 两个可选的用户命令 `/hotfold`、`/coldfold`：让人在输入框直接触发一次与 `fold` 工具相同的折叠，不带或带一句 `focus`；`hotfold` 走热路径（复用会话缓存前缀，与工具默认一致），`coldfold` 强制冷请求（规则作 system prompt、只带 span，不复用任何缓存——与自动冷折叠同一请求，只是由人触发而非闲置阈值）；只在宿主有 `commands` 服务时注册，缺席时四工具与自动行为照常。
 - 官方压缩接缝 `ctx.compaction`：薄适配层（`lib/compaction-engine.mjs`）把平台的 CompactionEngine 契约接到与 `fold` 工具同一条折叠路径上，宿主与外部评测台得以按平台节奏驱动折叠；`compaction-basic` 为它整体让位（见核心数据模型的 CompactionEngine 小节）。
 
 不负责：
@@ -197,9 +197,9 @@ stateDiagram-v2
 
 ### CompactionEngine（句柄型）
 
-`ctx.compaction` 背后的薄适配层（`lib/compaction-engine.mjs`）：把官方 CompactionEngine 契约（`@deepseek-ai/dsh-compaction` 接缝，动态加载；解析不到时引擎不注册，插件退回原样并记一行日志）接到 `fold` 工具与 `/fold` 同一条 `runFold`/`foldSpan` 上。三个入口：`compactIfNeeded`——pressure 只在 `measure ≥ thresholdRatio × 窗口` 时折（窗口取 `llm.resolveModelInfo`，退到 meter 的 `contextPressure`，再取不到就报错不猜），context-overflow 低于阈值也强制折一次并 relax；每次触发至多两刀，仍超交给下一次触发。`compactNow` 走 `runMaintenance` 串行、折后 `sessions.flush`，失败按 `foldSpan` 打的 `foldStage` 归入契约六码（summary/shrink→`summary`，archive/commit→`commit`，changed→`changed`，同步拒绝→`busy`，取消→`cancelled`，flush 失败→`persistence`），预期之外原样上抛。`compactRegion` 折显式 surface 区间（边界过官方工具配对平衡检查）；`_resolveSpec` 供外部评测台预算对齐（`{ thresholdTokens, retainTokens }`）。
+`ctx.compaction` 背后的薄适配层（`lib/compaction-engine.mjs`）：把官方 CompactionEngine 契约（`@deepseek-ai/dsh-compaction` 接缝，动态加载；解析不到时引擎不注册，插件退回原样并记一行日志）接到 `fold` 工具与 `/hotfold`/`/coldfold` 同一条 `runFold`/`foldSpan` 上。三个入口：`compactIfNeeded`——pressure 只在 `measure ≥ thresholdRatio × 窗口` 时折（窗口取 `llm.resolveModelInfo`，退到 meter 的 `contextPressure`，再取不到就报错不猜），context-overflow 低于阈值也强制折一次并 relax；每次触发至多两刀，仍超交给下一次触发。`compactNow` 走 `runMaintenance` 串行、折后 `sessions.flush`，失败按 `foldSpan` 打的 `foldStage` 归入契约六码（summary/shrink→`summary`，archive/commit→`commit`，changed→`changed`，同步拒绝→`busy`，取消→`cancelled`，flush 失败→`persistence`），预期之外原样上抛。`compactRegion` 折显式 surface 区间（边界过官方工具配对平衡检查）；`_resolveSpec` 供外部评测台预算对齐（`{ thresholdTokens, retainTokens }`）。
 
-- I48 没有第二个折叠实现：引擎的一切入口最终走与 `fold` 工具同一条 `runFold`/`foldSpan`（同 `/fold` 的先例），四件套、归档、台账、状态条天然同一份。
+- I48 没有第二个折叠实现：引擎的一切入口最终走与 `fold` 工具同一条 `runFold`/`foldSpan`（同 `/hotfold`/`/coldfold` 的先例），四件套、归档、台账、状态条天然同一份。
 - I49 no-op 零写入：压力未到、无可折区间、低于 `minFoldTokens`——返回 `null` 且一个事件都不写（I15 的 no-op 半条）；区间已变按契约**抛错**（`changed` / 原样上抛），同样零写入。悬挂 `compaction/start` 是压缩锁：三扇门入场即拒（手动路径报 `busy`）。
 - I50 失败分类诚实：预期失败给契约的六个分类码，预期之外原样上抛；start 之后才允许补写带 `error` 的 end（I15），start 之前零写入。
 - 决策记录：①触发阈值用新键 `thresholdRatio`（0.8）/`retainRatio`（0.16）而非复用 `forceFoldAt`——官方契约与外部宿主传的就是这两个键名与语义，复用旧键会把用户已设的值悄悄换个含义；引擎软阈值服务宿主契约，`forceFoldAt` 是插件自己的 pre-step 最后防线，二者语义独立、数值互不约束。②`compaction-basic` 整体禁用而非并存：契约规定每个 context 只加载一个引擎实现；`/compact`（属 `dsh-command-compact`，不在本 bundle）驱动 `ctx.compaction`，让位后驱动的就是本引擎，折出来同样写归档、可 unfold。③`forceFoldAt` 默认 0.9 下调为 0.8（2026-12-12 用户决策）：小上下文窗口的剩余空间可能小于下一步请求所需，硬顶太迟挡不住溢出，留两成余量。
@@ -207,7 +207,7 @@ stateDiagram-v2
 ## 对外接口
 
 - 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）；`recall` 命中按所属块 `created_at` 升序（最新在最后）、每条前缀 `[YYYY-MM-DD HH:mm:ss]`（本地时间）；时间取自 `blocks.created_at`，无需新增存储——越新越靠后，旧信息一眼可辨，无需删块即可消除误导。
-- 用户命令 `/fold`（可选，仅当宿主组合了 `commands` 服务才注册）：handler 复用与 `fold` 工具相同的 `runFold` / `foldSpan`，`rawInput` 去首尾空白即 `focus`（空则不带）。折成或拒绝都以 `success` 回报（拒绝附原因，等同 `/compact` 的空历史），抛错才是 `error`；不产生新事件类型，也不写折叠四件套之外的任何事件。它与平台 `/compact` 各自是一套独立压缩引擎，可同时注册、名字不冲突，但两者之间没有跨引擎互斥。
+- 用户命令 `/hotfold` 与 `/coldfold`（可选，仅当宿主组合了 `commands` 服务才注册）：handler 复用与 `fold` 工具相同的 `runFold` / `foldSpan`，`rawInput` 去首尾空白即 `focus`（空则不带）；`hotfold` 不加额外选项（热路径，同工具），`coldfold` 传 `{ cold: true }` 走冷形状（不读闲置阈值，纯由人触发），两者共用一把「同会话只折一次」的锁。折成或拒绝都以 `success` 回报（拒绝附原因，等同 `/compact` 的空历史），抛错才是 `error`；不产生新事件类型，也不写折叠四件套之外的任何事件。它与平台 `/compact` 各自是一套独立压缩引擎，可同时注册、名字不冲突，但两者之间没有跨引擎互斥。
 - 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十五个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `cleanup` / `state.get` / `state.put` / `state.list`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回；三个 `state.*` 接受可选 `slot`：缺省 `growth`，`stats` 指会话台账，其它值报 `bad_request`；`cleanup` 收 `days` 与 `orphans`，载荷为换行分隔的存活会话 id，删孤儿会话整卷与超龄 spill，回 `{orphanSessions, blocks, orphanSpills, agedSpills, freedBytes}`）；失败统一 `{ok:false, code, message}`。头只能装小结果：`search` 的结果页一旦超出 16 位头能容下的量（约 32 KB 起）就改走载荷，头回 `{hits_in_payload:true}` 标记，客户端从载荷还原成同一页——检索无论多大都不会撑爆帧；`serve` 另设兜底，单响应头若仍超过 65535 字节则回 `{ok:false, code:"response_too_large"}` 而非殉进程。
 - 配置 19 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。设置页另有「清理」面板（`CleanupCard`）：一个「清理 n 天前」输入、`?` 说明已删会话数据也会被删、按钮二次点击确认，经 `adgcCleanup.run(days)` 调内核 `cleanup`。
 - 减重切口（模型可见）是契约的一部分：**按行裁剪**（generic / log / code / diff / table / jsonl）写明「省略的原始行范围 + 行数 + 约 token 数」（英文）；**结构性 JSON 收缩**按 item / 字符计数并标省略量（解析后无行范围可言），两者都是英文、都只描述省略了多少。单一超长行按字符保留头 260 / 尾 100 并标出省略字符数——即便这一长行还伴随状态行或结尾空行，也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续所有行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。已暂存的再追加块号与 `unfold` 用法，未暂存的追加「带范围重读」。减重分两段：**lossless 恒做**（`≥512` 字节、非报错 / 检索 / 非零退出）；**lossy 仅在 token 超过 `slimThresholdTokens`（默认 `4096`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。

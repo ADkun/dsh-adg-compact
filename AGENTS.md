@@ -1,6 +1,6 @@
 # dsh-adg-compact — 治理域入口
 
-DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成一条笔记**，原文进本地归档，随时用 `unfold` / `recall` 原样取回。Rust 内核做字节活（压缩、行偏移、全文检索、削工具输出），Node 插件管说话（何时动手、说什么、失败怎么讲）。四个工具：`fold` / `unfold` / `recall` / `budget`，外加一个可选注册的用户命令 `/fold`（与 `fold` 工具同一条折叠路径，只是由人触发、可带一句 `focus`）。
+DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成一条笔记**，原文进本地归档，随时用 `unfold` / `recall` 原样取回。Rust 内核做字节活（压缩、行偏移、全文检索、削工具输出），Node 插件管说话（何时动手、说什么、失败怎么讲）。四个工具：`fold` / `unfold` / `recall` / `budget`，外加两个可选注册的用户命令 `/hotfold`（热折叠：复用会话缓存前缀）与 `/coldfold`（冷折叠：强制冷请求、不复用缓存），都与 `fold` 工具同一条折叠路径，由人触发、可带一句 `focus`。
 
 阅读顺序（非施工步骤）：想懂它是什么 → `docs/design.md`；想知下一步做什么 → `docs/roadmap.md`；想知道怎么算没改坏 → `docs/testing-guide.md`；只想知道怎么装怎么用 → `README.md`；要发版或维护版本 → `docs/releasing.md`。
 
@@ -47,7 +47,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 240 通过、0 失败 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 242 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 95 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
@@ -68,7 +68,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Tag / Cargo / 
 ## 能力边界
 
 - 提供 `ctx.compaction`：薄适配层（`package/lib/compaction-engine.mjs`）把官方 CompactionEngine 契约接到与 `fold` 工具同一条折叠路径；`compaction-basic` 整体让位（契约规定每个 context 只加载一个引擎）。接缝包解析不到时引擎不注册，四工具与自动行为照常。
-- `/fold` 命令只在宿主提供 `commands` 注册表时就地注册，缺席即静默不注册——四工具与自动行为不受影响。
+- `/hotfold` 与 `/coldfold` 命令只在宿主提供 `commands` 注册表时就地注册，缺席即静默不注册——四工具与自动行为不受影响。
 - 不做请求级成本账（`acp_cache` 那类）；`budget` 只回答占用、归档与保护窗口。
 - 不改工具的规范 `value`，只改模型读到的那段文字。
 - 设置页清理面板只清两样：本地已删会话的整卷归档（blocks / tool_spill / state / stats / sessions）与用户给定天数之前的工具输出暂存；活会话的块永不删（见 design 的 R24）。

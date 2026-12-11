@@ -13,7 +13,7 @@ last_reviewed: 2026-12-12
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 240 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 242 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -80,10 +80,10 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
-| T-U01 | `/fold` 命令 | 有 `commands` 服务时注册、无则缺省不报错，四工具照旧 | — | `plugin.test`「the /fold command rides in only when a command registry is present」/「no command registry, no /fold command - and the tools still load」 |
-| T-U02 | `/fold` 命令 | 命令走与工具相同的 `runFold`：四事件齐全，回报文案与工具一致 | I13 | `command.test`「the registered /fold command runs and reports the same way the tool does」 |
-| T-U03 | `/fold` 命令 | 命令后的文字逐字作为 `focus` 进摘要请求；空输入不带 focus | — | `command.test`「the registered /fold command runs and reports the same way the tool does」/「an empty /fold still folds, and sends no focus line」 |
-| T-U04 | `/fold` 命令 | 无可折以 `success` 带原因回报（同 `/compact` 空历史）；无会话为 `error` | — | `command.test`「a /fold with nothing to fold is a success carrying the reason」/「a /fold without a live session is an error, not a throw」 |
+| T-U01 | `/hotfold`、`/coldfold` 命令 | 有 `commands` 服务时两条都注册、无则缺省不报错，四工具照旧 | — | `plugin.test`「the /hotfold and /coldfold commands ride in only when a command registry is present」/「no command registry, no fold commands - and the tools still load」 |
+| T-U02 | `/hotfold`、`/coldfold` 命令 | 命令走与工具相同的 `runFold`：四事件齐全、回报文案一致；`coldfold` 走冷形状而 `hotfold` 走热形状（请求首条 system 不同），两者共用一把在飞锁（同时触发只付一次） | I13 | `command.test`「the registered /hotfold command runs and reports the same way the tool does」/「the /coldfold command folds through the cold shape, unlike /hotfold」/「hot and cold folds share one in-flight guard across both commands」 |
+| T-U03 | `/hotfold` 命令 | 命令后的文字逐字作为 `focus` 进摘要请求；空输入不带 focus | — | `command.test`「the registered /hotfold command runs and reports the same way the tool does」/「an empty /hotfold still folds, and sends no focus line」 |
+| T-U04 | `/hotfold` 命令 | 无可折以 `success` 带原因回报（同 `/compact` 空历史）；无会话为 `error` | — | `command.test`「a /hotfold with nothing to fold is a success carrying the reason」/「a /hotfold without a live session is an error, not a throw」 |
 | T-E01 | CompactionEngine | 压力未到、或可折段低于 minFoldTokens：返回 null，零写入 | CompactionEngine·I49 | `compaction-engine`「pressure below the threshold is a no-op that writes nothing」/「a stretch below minFoldTokens is a no-op even above the pressure threshold」 |
 | T-E02 | CompactionEngine | 超阈值即折：四件套顺序、事务身份与 seq 对得上、启发式计价、带身份的 checkpoint 笔记；平台读取器可重开（M-1 判据） | I13 / I17 / CompactionEngine·I48 | `compaction-engine`「pressure above the threshold folds through the one fold path, in platform order」 |
 | T-E03 | CompactionEngine | context-overflow 低于阈值也强制折一次；compactNow 的 sourceCommandId 贯通三件事件与笔记 source、settled 会话 turn 为 null、可重开 | I13 | `compaction-engine`「context-overflow folds even below the pressure threshold」/「compactNow returns the full transaction identity, carries the command id, and reopens」 |
@@ -288,7 +288,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 规划规则 | `adgc-core` 的 `plan` 用例，外加一条 `fold-e2e` 端到端；动了保护区判定（v0.4.1 起由 `Tail` / `open_turn` 决定"折哪一段"）还要按 M-1 / M-12 的判据在真机重跑并留档——只做过临时验证不算 |
 | 笔记区合并 | `adgc-core` 的 `plan` 用例（`merge_notes` 开关两态；现在有笔记即置真、无阈值）+ `prompt` 用例（含笔记措辞）+ `fold-e2e` 的「合并折仍被平台校验器接受」用例 |
 | 提示词模板 | `adgc-core` 的 `prompt` 用例（冷热各一），外加 `fold-e2e` 的 focus 用例 |
-| 用户命令入口（`/fold`） | `plugin.test` 的注册有无两条；`command.test` 的执行四条（四事件、focus 透传、空输入、拒绝为 success、无会话为 error） |
+| 用户命令入口（`/hotfold`、`/coldfold`） | `plugin.test` 的注册有无两条；`command.test` 的执行八条（四事件与回报、focus 透传与空输入、无可折为 success 带原因、无会话与摘要失败为 error（后者零事件）、单命令在飞锁、冷形状与跨命令共用锁） |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条，三处同改；T-C01 会自动抓到漏改 |
 | 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、统计条窄页让位（`statsRowFits` 阈值与视口变化翻转）、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），内核提示条（`missing`/`stale` + `download` 才出现；没装＝红「安装」、过期＝琥珀「更新」并报两份版本号；点它之前不取字节、6 秒自关、失败按原动词复原、叉掉即止）、否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |

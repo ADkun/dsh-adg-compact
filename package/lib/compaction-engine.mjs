@@ -5,7 +5,7 @@
  * The platform contract (@deepseek-ai/dsh-compaction) asks a backend when to
  * fold, how to name a transaction, and how to fail an explicit request. This
  * file answers those questions and nothing else: every fold it drives runs the
- * exact `runFold`/`foldSpan` the `fold` tool and `/fold` command run, so the
+ * exact `runFold`/`foldSpan` the `fold` tool and the fold commands run, so the
  * log four-tuple (R1), the failure ordering (I15), the archive and the ledger
  * are one implementation whichever door opened the fold. There is no second
  * fold here to keep in sync.

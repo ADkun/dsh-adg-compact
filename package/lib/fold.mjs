@@ -79,7 +79,7 @@ export function readSurface(session, meter) {
  * none), plus the last turn that ever opened.
  *
  * A fold that runs inside a turn names that turn. A fold that runs after the last
- * turn already ended - the /fold command at rest - runs outside every turn and must
+ * turn already ended - a fold command at rest - runs outside every turn and must
  * name none: `turn: null` is the platform's own value for a compaction with no open
  * turn, and a start whose `turn` is not the open one makes the log corrupt. `lastTurn`
  * is kept only to answer "has any turn happened yet" for the plan call; it is never

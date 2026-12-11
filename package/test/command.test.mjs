@@ -154,11 +154,11 @@ const invocation = (session, rawInput) => ({
   attachments: [],
 })
 
-test('the registered /fold command runs and reports the same way the tool does', async (t) => {
+test('the registered /hotfold command runs and reports the same way the tool does', async (t) => {
   const { session, appends } = fakeSession()
   const seen = []
   const { registered } = mount(t, { meter: fakeMeter(), llm: fakeLlm(seen) })
-  const def = registered.get('fold')
+  const def = registered.get('hotfold')
   assert.ok(def, 'the command was registered')
 
   const result = await def.handler(invocation(session, ' keep the API shape '))
@@ -172,55 +172,89 @@ test('the registered /fold command runs and reports the same way the tool does',
     'user/message',
     'compaction/end',
   ])
-  // The text after /fold is the focus, and it rides the directive to the model verbatim.
+  // The text after /hotfold is the focus, and it rides the directive to the model verbatim.
   assert.match(JSON.stringify(seen[0]), /PROTECTED/)
   assert.match(JSON.stringify(seen[0]), /keep the API shape/)
 })
 
-test('an empty /fold still folds, and sends no focus line', async (t) => {
+test('an empty /hotfold still folds, and sends no focus line', async (t) => {
   const { session } = fakeSession()
   const seen = []
   const { registered } = mount(t, { meter: fakeMeter(), llm: fakeLlm(seen) })
-  const result = await registered.get('fold').handler(invocation(session, '   '))
+  const result = await registered.get('hotfold').handler(invocation(session, '   '))
   assert.equal(result.kind, 'success')
   assert.match(result.text, /^folded 2 messages/)
   assert.doesNotMatch(JSON.stringify(seen[0]), /PROTECTED/)
 })
 
-test('a /fold with nothing to fold is a success carrying the reason', async (t) => {
+test('a /hotfold with nothing to fold is a success carrying the reason', async (t) => {
   const { session } = fakeSession()
   // Protecting the whole fixture leaves no foldable span.
   const { registered } = mount(t, { meter: fakeMeter(), llm: fakeLlm([]), config: { protectMessages: 99 } })
-  const result = await registered.get('fold').handler(invocation(session, ''))
+  const result = await registered.get('hotfold').handler(invocation(session, ''))
   assert.equal(result.kind, 'success')
   assert.match(result.text, /^nothing folded:/)
 })
 
-test('a /fold without a live session is an error, not a throw', async (t) => {
+test('a /hotfold without a live session is an error, not a throw', async (t) => {
   const { registered } = mount(t, { meter: fakeMeter(), llm: fakeLlm([]) })
-  const result = await registered.get('fold').handler({ agent: {}, rawInput: '', signal: new AbortController().signal })
+  const result = await registered.get('hotfold').handler({ agent: {}, rawInput: '', signal: new AbortController().signal })
   assert.equal(result.kind, 'error')
   assert.match(result.text, /live session/)
 })
 
-test('a /fold whose summary fails is an error, and writes no events', async (t) => {
+test('a /hotfold whose summary fails is an error, and writes no events', async (t) => {
   const { session, appends } = fakeSession()
   const { registered } = mount(t, { meter: fakeMeter(), llm: fakeLlmThrows() })
-  const result = await registered.get('fold').handler(invocation(session, ''))
+  const result = await registered.get('hotfold').handler(invocation(session, ''))
   assert.equal(result.kind, 'error')
   assert.match(result.text, /summariser/)
   assert.equal(appends.length, 0, 'a failed summary leaves the conversation untouched')
 })
 
-test('a second /fold on the same session is refused while one is in flight', async (t) => {
+test('a second /hotfold on the same session is refused while one is in flight', async (t) => {
   const { session } = fakeSession()
   const seen = []
   const { registered } = mount(t, { meter: fakeMeter(), llm: fakeLlm(seen) })
-  const def = registered.get('fold')
+  const def = registered.get('hotfold')
   const [a, b] = await Promise.all([def.handler(invocation(session, '')), def.handler(invocation(session, ''))])
   const kinds = [a.kind, b.kind].sort()
   assert.deepEqual(kinds, ['error', 'success'])
   const refused = a.kind === 'error' ? a : b
   assert.match(refused.text, /already running/)
   assert.equal(seen.length, 1, 'only one summary is paid for')
+})
+
+test('the /coldfold command folds through the cold shape, unlike /hotfold', async (t) => {
+  // hotfold reuses the session head as the warm prefix, so its first message is the
+  // session's own system message.
+  const hot = fakeSession()
+  const seenHot = []
+  const hotMount = mount(t, { meter: fakeMeter(), llm: fakeLlm(seenHot) })
+  const hotResult = await hotMount.registered.get('hotfold').handler(invocation(hot.session, ''))
+  assert.equal(hotResult.kind, 'success')
+  assert.equal(seenHot[0].messages[0].content[0].text, 'you are a tool')
+
+  // coldfold drops the prefix, so its first message is the fold rules as a system
+  // prompt, not the session's own head - the whole difference between the two.
+  const cold = fakeSession()
+  const seenCold = []
+  const coldMount = mount(t, { meter: fakeMeter(), llm: fakeLlm(seenCold) })
+  const coldResult = await coldMount.registered.get('coldfold').handler(invocation(cold.session, ''))
+  assert.equal(coldResult.kind, 'success')
+  assert.equal(seenCold[0].messages[0].role, 'system')
+  assert.notEqual(seenCold[0].messages[0].content[0].text, 'you are a tool')
+})
+
+test('hot and cold folds share one in-flight guard across both commands', async (t) => {
+  const { session } = fakeSession()
+  const seen = []
+  const { registered } = mount(t, { meter: fakeMeter(), llm: fakeLlm(seen) })
+  const [a, b] = await Promise.all([
+    registered.get('hotfold').handler(invocation(session, '')),
+    registered.get('coldfold').handler(invocation(session, '')),
+  ])
+  assert.deepEqual([a.kind, b.kind].sort(), ['error', 'success'])
+  assert.match((a.kind === 'error' ? a : b).text, /already running/)
+  assert.equal(seen.length, 1, 'only one summary is paid for across both commands')
 })

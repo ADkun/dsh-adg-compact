@@ -1,12 +1,15 @@
 /**
- * dsh-adg-compact - four tools, a /fold command, and two hooks over a Rust kernel.
+ * dsh-adg-compact - four tools, two fold commands, and two hooks over a Rust kernel.
  *
  * fold      fold a settled span of the conversation into one note, archive the
  *           original, leave the cached prompt prefix alone.
  * unfold    read an archived span back, whole or by line range.
  * recall    full-text search across every archived span, with context lines.
  * budget    how full the context is, what the archive holds, what fold protects.
- * /fold     the same fold as a human command: type it, optionally with a focus.
+ * /hotfold  the same fold as a human command, reusing the warm session prefix:
+ *           type it, optionally with a focus.
+ * /coldfold the same fold as a human command through the cold shape - rules as the
+ *           system prompt, the span and nothing else, no cached prefix to reuse.
  *
  * Plus two automatic behaviours: a growth notice when the context has grown by a
  * configured step without a fold, and shape-aware slimming of oversized tool
@@ -438,11 +441,14 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerTool(ctx, unfoldTool({ kernel })), NS + ': register unfold')
   ctx.effect(() => registerTool(ctx, recallTool({ cfg, kernel })), NS + ': register recall')
   ctx.effect(() => registerTool(ctx, budgetTool({ cfg, kernel, meter })), NS + ': register budget')
-  // A second, human-driven door onto the same fold: `/fold`, optionally with a focus.
-  // It rides in only where a command registry is composed, so a host without one still
-  // gets the four tools and the automatic behaviours and nothing breaks.
+  // The human-driven doors onto the same fold: `/hotfold` (warm prefix) and `/coldfold`
+  // (cold request, no cache reuse), each optionally with a focus. They ride in only
+  // where a command registry is composed, so a host without one still gets the four
+  // tools and the automatic behaviours and nothing breaks.
   ctx.inject(['commands'], (scope) => {
-    scope.effect(() => scope.commands.register(foldCommand(foldDeps)), NS + ': register the /fold command')
+    for (const command of foldCommands(foldDeps)) {
+      scope.effect(() => scope.commands.register(command), NS + ': register the /' + command.name + ' command')
+    }
   })
 
   const slimmer = createSlimmer({ cfg, kernel, log, stats, meter })
@@ -567,7 +573,7 @@ function currentTokens(meter, session) {
 
 // ------------------------------------------------------------------ fold tool
 
-/** The one line a fold prints, whoever ran it: the tool or the /fold command. */
+/** The one line a fold prints, whoever ran it: the tool or a fold command. */
 function foldText(value) {
   if (!value || value.status !== 'folded') {
     return 'nothing folded: ' + (value && value.detail ? value.detail : 'no reason given')
@@ -625,7 +631,7 @@ function registerTool(ctx, tool) {
 }
 
 /**
- * One fold, shared by the tool and the /fold command: fold the span, and on a real
+ * One fold, shared by the tool and the fold commands: fold the span, and on a real
  * fold reset the growth baseline so the next notice counts from here. Returns the
  * raw foldSpan result, still carrying the internal `foldable` diagnostic.
  *
@@ -703,21 +709,25 @@ function foldTool(deps) {
 }
 
 /**
- * `/fold` - the fold tool's behaviour behind a human command, so a person can fold
- * on demand instead of waiting for the model or a threshold. The text after the
- * command is the same `focus`. A refusal (nothing foldable) is a success carrying the
- * reason, the way `/compact` reports an empty history; a fold that throws is an error.
- * No second code path: it runs the exact `runFold` the tool does.
+ * `/hotfold` and `/coldfold` - the fold tool's behaviour behind human commands, so a
+ * person can fold on demand instead of waiting for the model or a threshold.
+ * `hotfold` takes the warm path the tool does (reuses the session's cached prefix);
+ * `coldfold` forces the cold shape - rules as the system prompt, the span and nothing
+ * else, no cache to reuse - the same request the idle cold folder makes, but started
+ * by hand rather than by an idle timer. The text after either command is the same
+ * `focus`. A refusal (nothing foldable) is a success carrying the reason, the way
+ * `/compact` reports an empty history; a fold that throws is an error. No second code
+ * path: both run the exact `runFold` the tool does, `coldfold` only adds `{ cold: true }`.
  */
-function foldCommand(deps) {
-  // One fold at a time per session. The command path bypasses the tool scheduler
-  // (the tool is isConcurrencySafe:false, but commands go straight through the
-  // registry), so without this a fast double invocation would pay for two model
-  // summaries and hand the loser a misleading "conversation changed" error.
+function foldCommands(deps) {
+  // One fold at a time per session, shared by both commands: they bypass the tool
+  // scheduler (commands go straight through the registry), so without this a fast
+  // double invocation - hot then cold - would pay for two model summaries and hand
+  // the loser a misleading "conversation changed" error.
   const folding = new Set()
-  return {
-    name: 'fold',
-    description: 'Fold older conversation history into one note (optional focus)',
+  const make = (name, description, cold) => ({
+    name,
+    description,
     input: { hint: '[focus - what the note must not lose]' },
     async handler(invocation) {
       const session = invocation.agent && invocation.agent.session
@@ -726,7 +736,7 @@ function foldCommand(deps) {
       const focus = typeof invocation.rawInput === 'string' ? invocation.rawInput.trim() : ''
       folding.add(session)
       try {
-        const result = await runFold(deps, session, focus.length > 0 ? focus : undefined, invocation.signal)
+        const result = await runFold(deps, session, focus.length > 0 ? focus : undefined, invocation.signal, cold ? { cold: true } : undefined)
         return { kind: 'success', text: foldText(result) }
       } catch (error) {
         if (invocation.signal && invocation.signal.aborted) return { kind: 'error', text: 'Fold cancelled.' }
@@ -735,7 +745,11 @@ function foldCommand(deps) {
         folding.delete(session)
       }
     },
-  }
+  })
+  return [
+    make('hotfold', 'Fold older conversation history into one note, reusing the warm session prefix when reachable - falling back to a cold request otherwise (optional focus)', false),
+    make('coldfold', 'Fold older conversation history into one note through a cold request, without reusing any cached prefix (optional focus)', true),
+  ]
 }
 
 /**
@@ -956,7 +970,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     // will not open tomorrow.
     //
     // The start and end also name the turn the compaction is enclosed by. Inside a
-    // turn that is the open one; a settled fold (/fold after the last turn/end) runs
+    // turn that is the open one; a settled fold (/hotfold or /coldfold after the last turn/end) runs
     // outside every turn and must name none - the platform refuses a start whose
     // `turn` is not the open one, so the fallback is `null`, never the last turn.
     const state = turnState(session)
@@ -1030,7 +1044,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
       before,
       after,
       // The transaction record, for callers that must name the fold the way the
-      // platform does (the compaction engine). The tool and /fold ignore it.
+      // platform does (the compaction engine). The tool and the fold commands ignore it.
       compactionId,
       startSeq: startEvent ? startEvent.seq : undefined,
       summarySeq,

@@ -38,7 +38,7 @@ function fakeSession(options = {}) {
     { type: 'user/message', data: msg('user', 'now write it') },
   ]
   // A settled log: every turn, including the newest, has already closed. This is the
-  // state /fold runs in when typed at rest, and the compaction it writes must name no
+  // state a fold command runs in when typed at rest, and the compaction it writes must name no
   // turn - not the last turn number.
   if (options.settled) {
     log.push({ type: 'step/end', data: { turn: 2, step: 1 } })
@@ -137,8 +137,8 @@ function mount({ meter, llm, config }) {
       if (service === 'llm') return llm
       return undefined
     },
-    // This fixture composes no command registry, so the plugin's optional /fold
-    // command stays out and these tests stay about the tool and the log contract.
+    // This fixture composes no command registry, so the plugin's optional fold commands
+    // stay out and these tests stay about the tool and the log contract.
     inject() {},
   }
   const archive = mkdtempSync(join(scratch, 'archive-'))
@@ -736,7 +736,7 @@ test('budget reports the window and the archive', async (t) => {
   assert.equal(value.blocks, 0)
 })
 test('a fold after every turn has ended names no turn, and the log still loads', async (t) => {
-  // The reported corruption: /fold typed when the last turn had already closed. The
+  // The reported corruption: a fold command typed when the last turn had already closed. The
   // compaction must name no turn (null), not the last turn number - the platform
   // refuses a start whose turn is not the open one, so naming turn 2 here makes the
   // whole session unloadable the next time it is opened.
