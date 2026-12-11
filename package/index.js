@@ -588,16 +588,27 @@ function foldText(value) {
  * (compactionId, the *Seq fields, shadowedRange/shadowedSeqs/shadowedTokenCount,
  * summary) and the host rejected an otherwise-landed fold as "invalid output". Rather
  * than trust every execute() to hand out only declared keys, this projection runs at the
- * boundary for all tools: a value that reaches the model carries exactly the keys its
- * schema declares - undefined ones dropped, so an optional field is simply absent - and
- * any internal field a tool returns is kept back. One mechanism, every tool.
+ * boundary for all tools and follows the declared shape: an object keeps exactly the keys
+ * its schema's properties name (undefined ones dropped, so an optional field is simply
+ * absent), an array maps each item through its items schema, and it recurses wherever the
+ * schema closes a nested shape. A key a tool returns but its schema does not declare - at
+ * any depth - never reaches the model. One mechanism, every tool.
  */
 export function projectDeclared(schema, value) {
-  const declared = schema && schema.properties ? Object.keys(schema.properties) : null
-  if (!declared || !value || typeof value !== 'object' || Array.isArray(value)) return value
-  const crossed = {}
-  for (const key of declared) if (value[key] !== undefined) crossed[key] = value[key]
-  return crossed
+  if (!schema || typeof schema !== 'object') return value
+  if (Array.isArray(value)) {
+    return schema.items ? value.map((item) => projectDeclared(schema.items, item)) : value
+  }
+  if (value && typeof value === 'object') {
+    const properties = schema.properties
+    if (!properties) return value
+    const crossed = {}
+    for (const key of Object.keys(properties)) {
+      if (value[key] !== undefined) crossed[key] = projectDeclared(properties[key], value[key])
+    }
+    return crossed
+  }
+  return value
 }
 
 /** Register a tool with its output contract enforced at the boundary (see projectDeclared). */

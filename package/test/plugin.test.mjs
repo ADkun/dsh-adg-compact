@@ -145,6 +145,14 @@ test('the tool boundary keeps only the keys a tool declares', () => {
   // Non-objects and schemas without properties pass straight through.
   assert.equal(projectDeclared(schema, 'text'), 'text')
   assert.deepEqual(projectDeclared({ type: 'object' }, { a: 1 }), { a: 1 })
+  // A nested shape the schema closes is projected too: an array of objects keeps only each
+  // item's declared keys, so an undeclared key at any depth is dropped (recall's hits.items
+  // declares additionalProperties:false, and this is the guard against a leak that deep).
+  const nested = { type: 'object', additionalProperties: false, properties: { hits: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { block: { type: 'string' }, text: { type: 'string' } } } } } }
+  assert.deepEqual(
+    projectDeclared(nested, { hits: [{ block: 'b', text: 't', leak: 'x' }] }),
+    { hits: [{ block: 'b', text: 't' }] },
+  )
 })
 
 test('the /fold command rides in only when a command registry is present', (t) => {
