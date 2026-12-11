@@ -2,7 +2,7 @@
 title: dsh-adg-compact 测试与验证
 owner: adg
 status: current
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-12
 ---
 
 # 测试与验证
@@ -258,7 +258,6 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 
 | 项 | 结果（v0.3.1 · Windows） | 复核做法与判据 |
 | --- | --- | --- |
-| M-1 | 通过 | 真会话读大文件后调 `fold`，折后日志四事件齐全，平台校验器 `assertReleasedV4Relationships` 接受；会话能在后续 resume 中重开续跑 |
 | M-10 | 通过 | 会话跑一段后归档 `session_state` 存基线与提醒计数；新进程 resume 同一会话再跑，基线 `tokens` 不变（不被重锚定），`notices`、`noticeTokens` 连续累加——从原基线续算而非归零 |
 | M-12 | 通过 | 连续多次 `fold` 累积成多张笔记；有笔记后下一次折叠即把旧笔记并成一条（无阈值），新笔记头列出被吞块号与「摘要于」时间，`unfold` 任一子块取回原文；平台能重开该会话 |
 
@@ -275,11 +274,12 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | M-16 | 通过 | 独立 web profile（adgcleanweb，link: 开发树、归档隔离、minFoldTokens 600）：设置→上下文折叠→清理面板可见（天数额 30、`?` 说明已删会话数据也会删）；点「立即清理」变「再点一次确认」，4 秒不点自动退回；两次点完显示「已清理 1 个已删会话、2 段暂存、1 个折叠块，释放 68」。归档核对：孤儿块/孤儿暂存/活会话 40 天老暂存均删，活会话折叠块与新暂存保留，sessions 仅剩活会话。 |
 | M-17 | 通过 | 真 web GUI（web profile，package 以 `link:` 指向开发树）：手机尺寸 390×844 下输入框下方只剩宿主自己的两枚读数与占用环，统计条整条不在；同一页面把视口按 1666 → 600 → 390 → 640 → 1666 逐档改并触发 `resize`，统计条严格按 640 阈值显隐（600 / 390 不在，640 / 1666 在「折 1 裁 113 压 167.1k」），全程未重挂载；`documentElement.scrollWidth == innerWidth`，无横向溢出。窄屏行宽 358px（=390 − 两侧各 16px）下宿主两枚读数的可见宽度从 33px / 44px 回到 91px / 111px——让出来的正是统计条那 113px |
 
-| 项 | 结果（v0.12.0–v0.13.0 · 本机 Windows · 2026-12-11 · 每行自述版本 · M-10 / M-12 沿用 v0.3.1） | 复核做法与判据 |
+| 项 | 结果（v0.12.0–v0.13.0、v0.15.0 · 本机 Windows · 2026-12-11–12 · 每行自述版本 · M-10 / M-12 沿用 v0.3.1） | 复核做法与判据 |
 | --- | --- | --- |
 | M-18 | 通过 | 关掉 DSH → 删掉 `<DSH_HOME>\state\dsh-adg-compact\bin\adgc.exe` → 重启：输入框上方出现红条「内核未安装：折叠与减重都要靠它，点「安装」下载一次，装完下一次调用即生效。」+「安装」；点「安装」后文案换成「正在安装内核：装完下一次调用即生效。」、按钮变「正在下载内核…」且不可再点；约 6 秒后改说「内核已安装，下一次调用即生效。」并自行消失；随后折一次走通，宿主全程未重启。三态截图留档在会话里（缺内核 / 安装中 / 已安装） |
 | M-1（引擎路） | 通过 | v0.13.0 之后的引擎适配层：headless 真 profile resume 会话，探针经 `ctx.compaction.compactNow` 走真 `runMaintenance` 折一次；四件套落盘后平台校验器 `assertReleasedV4Relationships` 接受，surface 上的笔记是带 `sourceCommandId` 的 checkpoint；引擎注册行在真机日志可见 |
 | M-9 | 通过（断网那一支；非 link 安装的「更新」分支仍未做，沿用 v0.11.0 口径） | v0.13.0，Karing TUN 在跑、系统代理本就关着（ProxyEnable=0，插件只走直连）：hosts 把 `api.github.com`、`gh-proxy.com`、`gh-proxy.net` 三个域名指到 127.0.0.1（直连与两个默认镜像全断——v0.13.0 已发布，任一镜像活着都会变成成功路径），`ipconfig /flushdns`，重启 dsh。琥珀条点「更新」后几秒内显示「连不上 GitHub，这次没能完成；网络通了再试一次」（127.0.0.1 秒拒，不等 12 秒超时），设置页错误行同一张表同一句话，按钮按原动词还回，全程不出现「v0.13.0 还没有发布」；M-18② 的过期态同屏在验：卡片报「内核过期，应为 v0.13.0」（本地构建 · target\release\adgc.exe，v0.12.0）、按钮「更新内核」。删 hosts 块并刷 DNS 后确认干净（HOSTS-CLEAN）。两张截图（提示条 + 设置页）留档在会话里 |
+| M-1 | 通过 | v0.15.0（只改折叠提示词措辞）：headless 真会话（magpie 模型）读两份文档产生 8 条消息；driver resume 同一会话经 `ctx.compaction.compactNow` 真折一次（热路复用会话前缀，5,169 → 449 token，块 `ba3aaee2914`）；四件套顺序落盘（start → summary → 带 `surfaceOp: replace` 的 checkpoint 笔记 → end），平台校验器 `assertReleasedV4Relationships` 接受；折后再 resume 一次正常打开（无更多可折内容），会话可续 |
 
 ## 变更时要求
 

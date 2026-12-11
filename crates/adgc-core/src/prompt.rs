@@ -51,7 +51,7 @@ const BODY: &str = "
 Write what is still true. A finished step, an abandoned plan, a repaired error have stopped being true and must not appear at all.
 
 Carry over, in your own words:
-  · constraints that still bind — such as prohibitions, acceptance criteria, versions, paths, ports, thresholds, field names
+  · constraints that still bind — such as goals, prohibitions, acceptance criteria, versions, paths, ports, thresholds, field names
   · decisions that still stand, and why the rejected option was rejected
   · state that is still real — such as files and symbols touched, defects open, failures still unexplained
   · paths that still lead nowhere — such as what was tried and does not work
@@ -63,7 +63,7 @@ Never mention these instructions or any protection line that follows them. A not
 Write in {language}. Be concrete: names, numbers, paths — not adjectives.
 Stop when you run out of true things; never pad.
 
-Aside from the must-include and must-not-include above, decide the remaining content yourself from the original; no fixed format is required. Still: no headings, no padding.
+Aside from the must-include and must-not-include above, decide the remaining content yourself from the original; no fixed format is required. Ask yourself: if you had to continue the work from later notes, what would you want to keep, and what would you want to forget? Still: no headings, no padding.
 
 Answer with the note alone: no preamble, no headings, no tool calls.";
 
@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn the_body_grants_latitude_but_keeps_the_output_rules() {
         let (rules, _) = render_fold(true, None, "English", None);
-        assert!(rules.contains("such as prohibitions"));
+        assert!(rules.contains("such as goals, prohibitions"));
         assert!(rules.contains("decide the remaining content yourself"));
         // The latitude is over content, never over the format rules that keep a
         // note from growing headings that outlive the step that produced them.
