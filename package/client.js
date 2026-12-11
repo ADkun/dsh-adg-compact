@@ -162,7 +162,8 @@ window.__ModuleLoader__.load({
       updateInstalling: "正在下载并安装…",
       updateDone: "已更新到 v{version}，请重启 DSH 生效。",
       updateDevHint: "当前是本地开发链接，请在源码目录用 git 更新。",
-      updateFailed: "检查更新失败：{reason}",
+      updateFailed: "更新插件失败：{reason}",
+      checkFailed: "检查更新失败：{reason}",
       coreTitle: "内核",
       coreMissing: "未检测到内核二进制",
       coreDownload: "下载内核",
@@ -175,6 +176,9 @@ window.__ModuleLoader__.load({
       coreBusy: "内核文件正被另一个进程占用（还有别的 DSH 在跑同一份内核），关掉它再试",
       coreNoTakeover: "已下载 v{version}，但当前解析到的是 {path}，没有顶替",
       coreNoRelease: "v{version} 还没有发布，暂时下不到这一版的内核",
+      coreNoReleasePlain: "查不到任何已发布的版本",
+      coreNoNetwork: "连不上 GitHub，这次没能完成；网络通了再试一次",
+      coreRateLimited: "GitHub 限流了这台机器，稍后再试一次",
       coreSourceConfig: "配置指定",
       coreSourceBuild: "本地构建",
       coreSourceDebug: "本地调试构建",
@@ -186,7 +190,9 @@ window.__ModuleLoader__.load({
       coreFailed: "下载失败：{reason}",
       coreUnsupported: "当前平台没有预编译内核。",
       kernelMissing: "内核未安装：折叠与减重都要靠它，点「安装」下载一次，装完下一次调用即生效。",
+      kernelStale: "内核过期：当前 v{version}，应为 v{expected}，点「更新」换上新的，下一次调用即生效。",
       kernelInstall: "安装",
+      kernelUpdate: "更新",
       kernelInstalled: "内核已安装，下一次调用即生效。",
       kernelFailed: "安装失败：{reason}",
       kernelFailedPlain: "安装失败，宿主日志里有原因。",
@@ -296,7 +302,8 @@ window.__ModuleLoader__.load({
       updateInstalling: "Downloading and installing…",
       updateDone: "Updated to v{version}; restart DSH to use it.",
       updateDevHint: "This profile links a local working copy; update it with git in that directory.",
-      updateFailed: "Could not check for updates: {reason}",
+      updateFailed: "Could not update the plugin: {reason}",
+      checkFailed: "Could not check for updates: {reason}",
       coreTitle: "Kernel",
       coreMissing: "No kernel binary found",
       coreDownload: "Download kernel",
@@ -309,6 +316,9 @@ window.__ModuleLoader__.load({
       coreBusy: "The kernel file is held by another process (another DSH runs the same kernel); close it and try again",
       coreNoTakeover: "Downloaded v{version}, but {path} still wins; nothing was replaced",
       coreNoRelease: "v{version} is not published yet, so this release's kernel cannot be downloaded",
+      coreNoReleasePlain: "No published release could be found",
+      coreNoNetwork: "Could not reach GitHub; this could not finish. Try again when the network is back",
+      coreRateLimited: "GitHub is rate-limiting this machine; try again in a while",
       coreSourceConfig: "set in config",
       coreSourceBuild: "local build",
       coreSourceDebug: "local debug build",
@@ -320,7 +330,9 @@ window.__ModuleLoader__.load({
       coreFailed: "Download failed: {reason}",
       coreUnsupported: "There is no prebuilt kernel for this platform.",
       kernelMissing: "Kernel not installed: folding and trimming run in it - click Install once and the next call uses it.",
+      kernelStale: "Kernel out of date: v{version} runs here, the plugin wants v{expected} - click Update and the next call uses it.",
       kernelInstall: "Install",
+      kernelUpdate: "Update",
       kernelInstalled: "Kernel installed; the next call uses it.",
       kernelFailed: "Install failed: {reason}",
       kernelFailedPlain: "Install failed; the host log has the reason.",
@@ -424,7 +436,7 @@ window.__ModuleLoader__.load({
       row: { display: "flex", alignItems: "center", gap: "10px" },
       ver: { fontSize: "12px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-secondary)" },
       grow: { flex: 1, minWidth: 0 },
-      warn: { fontSize: "11px", color: "var(--dsw-alias-state-warning-primary)" },
+      warn: { fontSize: "11px", color: "var(--dsw-alias-state-warn-primary)" },
       // Which file the kernel row is talking about. Long paths lose their head, not
       // their filename, and the whole one stays in the tooltip.
       pathText: { fontSize: "11px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
@@ -806,7 +818,10 @@ window.__ModuleLoader__.load({
       const check = async () => {
         const value = await run("check", () => remote.checkUpdate());
         if (!value) return;
-        if (value.ok === false) { setNote({ kind: "err", text: t("updateFailed").replace("{reason}", reason(value)) }); return; }
+        if (value.ok === false) {
+          setNote({ kind: "err", text: coreReasonText(value, t) || t("checkFailed").replace("{reason}", reason(value)) });
+          return;
+        }
         setChecked(value);
       };
       const update = async () => {
@@ -994,12 +1009,12 @@ window.__ModuleLoader__.load({
       tick: { flex: "none", color: "var(--dsw-alias-label-tertiary)" },
       chip: { flex: "none", padding: "0 6px", borderRadius: "999px", border: "1px solid var(--dsw-alias-border-l1)", fontSize: "11px", lineHeight: "18px" },
       close: { flex: "none", width: "18px", height: "18px", padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "14px", lineHeight: "1", cursor: "pointer", color: "var(--dsw-alias-label-tertiary)", background: "transparent", border: 0, borderRadius: "4px" },
-      // The only red in this plugin: a kernel nobody installed is the one state in
-      // which nothing here can work at all. An error ring plus a thicker left edge
-      // rather than a filled red block - the row sits directly above the composer
-      // and a filled warning would shout across the whole page.
-      alert: { borderColor: "var(--dsw-alias-state-error-primary)", borderLeftWidth: "3px" },
-      alertIcon: { display: "inline-flex", flex: "none", alignItems: "center", color: "var(--dsw-alias-state-error-primary)" },
+      // Severity is the colour and the colour is the state: red only when nothing
+      // can run at all, amber when a kernel is there but older than the plugin -
+      // the settings card's own two tones for the same two answers. A tinted edge
+      // rather than a filled block: the row sits directly above the composer.
+      alert: { borderLeftWidth: "3px" },
+      alertIcon: { display: "inline-flex", flex: "none", alignItems: "center" },
       // A button that fits the 30px row, wearing the settings card's primary
       // button: it is the same action, so it must not look like a different one.
       action: { flex: "none", height: "22px", padding: "0 10px", borderRadius: "var(--dsw-radius-md)", border: "1px solid transparent", cursor: "pointer", fontFamily: "inherit", fontSize: "11px", lineHeight: "20px", color: "var(--dsw-alias-label-primary-foreground)", background: "var(--dsw-alias-state-business-primary)" },
@@ -1251,7 +1266,7 @@ window.__ModuleLoader__.load({
         ? "var(--dsw-alias-state-business-primary)"
         : view.tone === "folded"
           ? "var(--dsw-alias-state-success-primary)"
-          : "var(--dsw-alias-state-warning-primary)";
+          : "var(--dsw-alias-state-warn-primary)";
       const chipTint = view.chip && view.chip.tone === "hit"
         ? "var(--dsw-alias-state-success-primary)"
         : "var(--dsw-alias-label-tertiary)";
@@ -1360,52 +1375,86 @@ window.__ModuleLoader__.load({
       });
     }
 
-    // -------------------------------------------------------- the missing kernel
+    // -------------------------------------------------------- the kernel line
     // Everything this plugin does - folding, trimming, reading the archive - runs
-    // in the kernel, so an install without one looks like a plugin that does
-    // nothing: every tool this package offers fails, nothing gets trimmed, and the settings card
-    // that would explain it is the last place anyone looks. The composer says it
-    // first instead: one red line, two ways out - install, or close. Nothing is
-    // fetched until the button is clicked; a banner is not a licence to pull 3 MB.
+    // in the kernel, so two states make the whole package look broken or stale and
+    // neither says so anywhere the user is looking: no kernel at all (every tool
+    // fails, nothing is trimmed) and a kernel older than the plugin (it runs, but a
+    // version behind - what a git update of the plugin leaves behind). The settings
+    // card that explains both is the last place anyone looks, so the composer says
+    // it first: one row, two severities, and only two ways out - the button, or the
+    // cross. Nothing is fetched until the button is clicked; a row is not a licence
+    // to pull 3 MB.
     const KERNEL_POLL_MS = 30000;
     const KERNEL_DONE_MS = 6000;
 
     /**
-     * Whether a kernel is missing in a way this page could fix.
+     * What is wrong with the kernel in a way this page could fix: "missing",
+     * "stale", or null.
      *
      * `fix` matters as much as `state`: a path pinned by config, or a platform with
-     * no prebuilt kernel, is nothing an install from here would change, and a button
+     * no prebuilt kernel, is nothing a download from here would change, and a button
      * that cannot help is worse than no button.
+     *
+     * The kind comes back rather than a boolean because the two broken states are not
+     * one sentence: nothing installed means nothing works (red, verb "安装"), while a
+     * kernel older than the plugin still folds (amber, verb "更新"). Copy, verb and
+     * colour are all read off this one value, so they cannot disagree.
      */
-    function kernelMissing(stat) {
+    function kernelGap(stat) {
       const kernel = stat && stat.kernel;
-      return Boolean(kernel && kernel.state === "missing" && kernel.fix === "download");
+      if (!kernel || kernel.fix !== "download") return null;
+      return kernel.state === "missing" || kernel.state === "stale" ? kernel.state : null;
+    }
+
+    /** What the row says while the kernel is only missing or only older. */
+    function kernelLine(gap, kernel, t) {
+      if (gap !== "stale") return t("kernelMissing");
+      return t("kernelStale")
+        .replace("{version}", (kernel && kernel.version) || "")
+        .replace("{expected}", (kernel && kernel.expected) || "");
     }
 
     /**
-     * The three reasons a kernel download can name, each as its own sentence; null
-     * for everything else. One table for both surfaces - the card and the composer
-     * line would otherwise describe the same failure two ways, and the second copy
-     * is the one that goes stale.
+     * The reasons a kernel download or a version check can name, each as its own
+     * sentence; null for everything else. One table for both surfaces - the card and
+     * the composer line would otherwise describe the same failure two ways, and the
+     * second copy is the one that goes stale.
+     *
+     * "Not published" and "could not reach GitHub" are different sentences on
+     * purpose: the first sends the user to look for a release that exists, the second
+     * tells them to try again later. Printing one for the other is the failure this
+     * table exists to prevent (R25's rule about not calling one outcome another).
      */
     function coreReasonText(value, t) {
       const reason = value && value.reason;
       if (reason === "unsupported-platform") return t("coreUnsupported");
       if (reason === "kernel-busy") return t("coreBusy");
-      if (reason === "no-release") return t("coreNoRelease").replace("{version}", (value && value.version) || "");
+      if (reason === "no-release") {
+        const version = value && value.version;
+        return version ? t("coreNoRelease").replace("{version}", version) : t("coreNoReleasePlain");
+      }
+      // The release could not be fetched at all: a network sentence, never "not
+      // published" (R25's rule about not calling one failure another).
+      if (reason === "no-network") return t("coreNoNetwork");
+      if (reason === "rate-limited") return t("coreRateLimited");
       return null;
     }
 
     /**
-     * What to say once the bytes are in. "Downloaded" is only "installed" when the
-     * file became the kernel that runs - a line above the composer may not claim a
-     * version nobody will execute (R25), so it says what the settings card says.
+     * What to say once the bytes are in, given the kind of row the click was made on.
+     * "Downloaded" is only "installed" when the file became the kernel that runs - a
+     * line above the composer may not claim a version nobody will execute (R25), so
+     * it says what the settings card says.
      */
-    function kernelInstalledText(value, t) {
+    function kernelInstalledText(value, t, kind) {
       if (value && value.takeover === false) {
         return t("coreNoTakeover").replace("{version}", value.version || "").replace("{path}", value.chosen || "");
       }
-      return t("kernelInstalled");
+      // A kernel that was not there was installed; one that was there was updated -
+      // and the second sentence is the settings card's, so the same swap is worded
+      // once for both surfaces.
+      return kind === "stale" ? t("coreDone") : t("kernelInstalled");
     }
 
     /** The same failure as the banner says it: one of the three, or the raw reason. */
@@ -1416,23 +1465,36 @@ window.__ModuleLoader__.load({
       return detail ? t("kernelFailed").replace("{reason}", detail) : t("kernelFailedPlain");
     }
 
+    /**
+     * The row's two severities, in the platform's own tokens.
+     *
+     * The amber is `state-warn-primary`: a `state-warning-primary` does not exist in
+     * the shipped theme, so it resolves to nothing and the row silently loses its
+     * colour (measured in a real GUI: #f59e0b after the fix, label white before).
+     */
+    const TONE_COLOR = {
+      error: "var(--dsw-alias-state-error-primary)",
+      warn: "var(--dsw-alias-state-warn-primary)",
+    };
+
     /** The row as a row. Pure: given a view it renders, or returns null. */
     function KernelBannerView(props) {
       const view = props.view;
       if (!view) return null;
+      const tint = TONE_COLOR[view.tone] || TONE_COLOR.error;
       return h("div", {
         role: "status",
         "aria-live": "polite",
         "data-adgc-kernel": view.phase,
-        style: Object.assign({}, n.root, n.alert, view.wrap ? n.alertTall : null),
+        style: Object.assign({}, n.root, n.alert, { borderColor: tint }, view.wrap ? n.alertTall : null),
       },
-        h("span", { style: n.alertIcon, "aria-hidden": true }, h(CompactIcon, { size: 13 })),
+        h("span", { style: Object.assign({}, n.alertIcon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
         h("span", { style: Object.assign({}, n.text, view.wrap ? n.textTall : null), title: view.text }, view.text),
-        view.action === "none" ? null : h("button", {
+        view.label === null ? null : h("button", {
           type: "button",
-          disabled: view.action === "installing",
-          onClick: props.onInstall,
-          style: Object.assign({}, n.action, view.action === "installing" ? n.actionBusy : null),
+          disabled: view.busy === true,
+          onClick: props.onAction,
+          style: Object.assign({}, n.action, view.busy ? n.actionBusy : null),
         }, view.label),
         h("button", { type: "button", "aria-label": props.dismissLabel, title: props.dismissLabel, onClick: props.onClose, style: n.close }, "×"));
     }
@@ -1441,10 +1503,13 @@ window.__ModuleLoader__.load({
      * The dock entry.
      *
      * It asks the update service what is installed, and keeps asking every 30s until
-     * the answer stops being "nothing": a kernel fetched from the settings page, or
-     * one dropped into the package's bin, must retire this line without a reload. In
-     * that state the question is cheap - a probe starts a process only for a path
-     * that has a file, and a missing install has none.
+     * the row has nothing left to say: a kernel fetched from the settings page, or
+     * one dropped into the package's bin, must retire this line without a reload -
+     * and a kernel refreshed behind the plugin's back must retire the amber one too.
+     * In both states the question is cheap: a probe starts a process only for a path
+     * that has a file (a missing install has none), and the answer for a file is
+     * remembered by path + size + mtime (I44), so the poll re-reads at most the state
+     * the first question already paid for.
      */
     function KernelDock(props) {
       const t = typeof props.t === "function" ? props.t : ((key) => key);
@@ -1458,7 +1523,24 @@ window.__ModuleLoader__.load({
       // What the service said about the file it just wrote: "downloaded" is not
       // "running" unless it took over (R25).
       const [takeover, setTakeover] = React.useState(null);
-      const missing = phase === "idle" && kernelMissing({ kernel });
+      // The gap the click was made on. A row that is installing, done or failed
+      // speaks about that click, not about what the poll sees mid-flight: the kernel
+      // file may land (and read as current) before downloadCore answers, and
+      // 「更新」 must not turn into 「安装」 under the reader's cursor.
+      const [intent, setIntent] = React.useState(null);
+      const gap = kernelGap({ kernel });
+      // Only the idle row is the plain sentence, and it speaks about the kernel as it
+      // is right now; a row that is installing or done speaks about the click that
+      // started it. A failure is the other way round: its button is the next action,
+      // so it is labelled from the kernel as it is (and if the kernel became current
+      // while the answer was in the air, there is nothing left to say - see below).
+      const idle = phase === "idle" ? gap : null;
+      const acted = intent || gap;
+      // A download that lost to another copy leaves the same old kernel running: that
+      // row keeps its explanation and keeps watching instead of closing on the timer.
+      const stuck = phase === "installed" && takeover !== null && takeover.takeover === false;
+      const toneOf = (kind) => (kind === "stale" ? "warn" : "error");
+      const labelOf = (kind) => (kind === "stale" ? t("kernelUpdate") : t("kernelInstall"));
 
       React.useEffect(() => {
         if (!handle || typeof handle.subscribe !== "function") return undefined;
@@ -1468,7 +1550,11 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         if (!remote || typeof remote.status !== "function") return undefined;
-        if (phase === "installed" || phase === "closed") return undefined;
+        // A row that could not hand over ("downloaded, but <path> still wins") is still
+        // watching: it must retire on its own once the kernel that really runs is
+        // current, so it keeps asking like any other broken state.
+        const watching = phase !== "closed" && (phase !== "installed" || stuck);
+        if (!watching) return undefined;
         let live = true;
         const ask = async () => {
           let answer = null;
@@ -1476,25 +1562,31 @@ window.__ModuleLoader__.load({
           if (!live || !answer || !answer.ok) return;
           const next = answer.value && answer.value.kernel;
           setKernel(next);
-          // Someone else installed one: an error on screen is no longer true.
-          if (!kernelMissing({ kernel: next })) setPhase((prev) => (prev === "failed" ? "idle" : prev));
+          // Someone else installed or refreshed one: an error on screen is no longer
+          // true, and a "nothing was replaced" row has nothing left to explain.
+          if (!kernelGap({ kernel: next })) setPhase((prev) => (prev === "failed" || prev === "installed" ? "idle" : prev));
         };
         ask();
         // Only while it is broken: a page whose kernel is fine must not keep a timer
         // alive for a line nobody can see.
-        if (!missing && phase !== "failed") return () => { live = false; };
+        if (!gap && phase !== "failed") return () => { live = false; };
         const id = setInterval(ask, KERNEL_POLL_MS);
         return () => { live = false; clearInterval(id); };
-      }, [remote, phase, missing]);
+      }, [remote, phase, gap]);
 
       React.useEffect(() => {
-        if (phase !== "installed") return undefined;
+        // Six seconds is for a swap that happened. A download that did not take over
+        // leaves the same old kernel running, so its explanation stays until the user
+        // closes it or the kernel catches up - disappearing would hide the one thing
+        // worth knowing.
+        if (phase !== "installed" || stuck) return undefined;
         const id = setTimeout(() => setPhase("closed"), KERNEL_DONE_MS);
         return () => clearTimeout(id);
-      }, [phase]);
+      }, [phase, stuck]);
 
-      const install = async () => {
+      const fetchKernel = async () => {
         if (!remote || phase === "installing") return;
+        setIntent(gap);
         setPhase("installing");
         setNote("");
         let answer = null;
@@ -1517,16 +1609,19 @@ window.__ModuleLoader__.load({
       };
 
       let view = null;
-      if (phase === "installed") view = { phase: "installed", text: kernelInstalledText(takeover, t), action: "none", label: null };
-      // While it installs the sentence stops telling the reader to click Install:
-      // advice that is one click out of date is worse than no advice.
-      else if (phase === "installing") view = { phase: "installing", text: t("kernelInstalling"), action: "installing", label: t("coreDownloading") };
-      else if (phase === "failed") view = { phase: "failed", text: note, action: "install", label: t("kernelInstall"), wrap: true };
-      else if (missing) view = { phase: "missing", text: t("kernelMissing"), action: "install", label: t("kernelInstall") };
+      if (phase === "installed") view = { phase: "installed", tone: toneOf(acted), text: kernelInstalledText(takeover, t, acted), label: null };
+      // While it fetches the sentence stops telling the reader to click: advice that
+      // is one click out of date is worse than no advice.
+      else if (phase === "installing") view = { phase: "installing", tone: toneOf(acted), text: t("kernelInstalling"), label: t("coreDownloading"), busy: true };
+      // A failure with nothing wrong any more (the kernel became current while the
+      // answer was in the air) has no next step to offer: say nothing rather than
+      // quote a failure the reader can no longer act on.
+      else if (phase === "failed" && gap) view = { phase: "failed", tone: toneOf(gap), text: note, label: labelOf(gap), wrap: true };
+      else if (idle) view = { phase: idle, tone: toneOf(idle), text: kernelLine(idle, kernel, t), label: labelOf(idle) };
       if (!view) return null;
       return h(KernelBannerView, {
         view,
-        onInstall: install,
+        onAction: fetchKernel,
         onClose: () => setPhase("closed"),
         dismissLabel: t("newsDismiss"),
       });
@@ -1736,6 +1831,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelMissing, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath };
   },
 });

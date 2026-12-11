@@ -11,8 +11,8 @@ import { gzipSync } from 'node:zlib'
 
 import { fileURLToPath } from 'node:url'
 import { binaryCandidates, binaryName, chooseKernel, kernelVersion } from '../lib/binary.mjs'
-import { extractTarGz, extractZipEntry } from '../lib/net.mjs'
-import { checkUpdate, downloadCore, downloadVerified, installUpdate, kernelStatus, localStatus, replacePackageFiles, targetTriple, unpackPackage } from '../lib/update.mjs'
+import { downloadAny, extractTarGz, extractZipEntry } from '../lib/net.mjs'
+import { checkUpdate, downloadCore, downloadVerified, failedRelease, installUpdate, kernelStatus, localStatus, replacePackageFiles, targetTriple, unpackPackage } from '../lib/update.mjs'
 import { registerUpdateService, UPDATE_SERVICE_KEY } from '../lib/update-service.mjs'
 import { compareVersions, parseVersion } from '../lib/version.mjs'
 
@@ -281,6 +281,59 @@ test('the kernel row answers with its own version, not just whether a file exist
   assert.equal(report({ version: undefined, present: false, source: 'none', target: null }).state, 'unsupported')
   // A package.json version nobody can parse cannot make a kernel look stale.
   assert.equal(report({ version: '0.2.0', expected: '' }).state, 'ready')
+})
+
+/**
+ * The failure a release lookup reports must name what actually happened, and the
+ * status only counts when the route that gave it asked GitHub about this exact
+ * release. A mirror is a third party: its 404 may be an unsynced cache, its 429 its
+ * own upstream limit - neither is a word from GitHub. So this is a pure rule, tested
+ * without a server or a network (the old end-to-end mirror test was at the mercy of
+ * how fast the real api.github.com answered, which is not a property of the code).
+ */
+test('a release failure is named by what it was, and only a direct status is evidence', () => {
+  // A direct 404 is GitHub saying "no such tag" - the one case that means "not published".
+  const missing = failedRelease({ status: 404, fromDirect: true }, '9.9.9')
+  assert.equal(missing.reason, 'no-release')
+  assert.match(missing.message, /9\.9\.9 is not published yet/)
+  // A direct 403/429 is GitHub rate-limiting: wait, do not go looking for a release.
+  assert.equal(failedRelease({ status: 429, fromDirect: true }, '9.9.9').reason, 'rate-limited')
+  assert.equal(failedRelease({ status: 403, fromDirect: true }, '9.9.9').reason, 'rate-limited')
+  // A mirror's status is about the mirror, never "not published" and never "GitHub
+  // is rate-limiting" - we never heard it from GitHub. This is the hole the old
+  // code left open: GitHub unreachable + mirror 404 used to print "not published".
+  assert.equal(failedRelease({ status: 404, fromDirect: false }, '9.9.9').reason, 'no-network')
+  assert.equal(failedRelease({ status: 429, fromDirect: false }, '9.9.9').reason, 'no-network')
+  // No status at all (timeout, refused proxy, DNS): could not reach GitHub.
+  assert.equal(failedRelease({}, '9.9.9').reason, 'no-network')
+  assert.equal(failedRelease({ status: 500, fromDirect: true }, '9.9.9').reason, 'no-network')
+  // None of the network sentences may claim a release is missing.
+  for (const error of [{ status: 404, fromDirect: false }, {}, { status: 500, fromDirect: true }]) {
+    assert.doesNotMatch(failedRelease(error, '9.9.9').message, /is not published yet/)
+  }
+})
+
+test('downloadAny keeps the direct route\'s status as ground truth over a mirror\'s', async () => {
+  // Two local routes standing in for GitHub (direct) and a mirror: whichever speaks,
+  // the summary must carry the direct answer and say it came from the direct route.
+  const serve = (status) => createServer((request, response) => { response.statusCode = status; response.end() })
+  const direct = serve(404)
+  const mirror = serve(429)
+  await new Promise((resolve) => direct.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => mirror.listen(0, '127.0.0.1', resolve))
+  const url = (server) => 'http://127.0.0.1:' + server.address().port + '/x'
+  try {
+    const error = await downloadAny([
+      { url: url(direct), via: { kind: 'direct' } },
+      { url: url(mirror), via: { kind: 'mirror', mirror: '' } },
+    ], { timeoutMs: 1500 }).then(() => null, (caught) => caught)
+    // The mirror's 429 must not outrank GitHub's 404: direct is the ground truth.
+    assert.equal(error.status, 404)
+    assert.equal(error.fromDirect, true)
+  } finally {
+    await new Promise((resolve) => direct.close(resolve))
+    await new Promise((resolve) => mirror.close(resolve))
+  }
 })
 
 test('a kernel download is unzipped into binDir after its checksum agrees', async () => {

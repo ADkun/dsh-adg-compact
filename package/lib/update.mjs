@@ -75,11 +75,57 @@ async function githubJson(path, { mirrors, proxy, timeoutMs }) {
 
 /** The newest stable release, or the release of one exact version. */
 export async function fetchRelease({ version, mirrors = mirrorsFromEnv(), proxy, timeoutMs } = {}) {
-  const release = await githubJson(version === undefined ? '/releases/latest' : '/releases/tags/v' + version, { mirrors, proxy, timeoutMs })
+  let release
+  try {
+    release = await githubJson(version === undefined ? '/releases/latest' : '/releases/tags/v' + version, { mirrors, proxy, timeoutMs })
+  } catch (error) {
+    throw failedRelease(error, version)
+  }
   if (release === null || typeof release !== 'object' || typeof release.tag_name !== 'string') {
-    throw new Error('this repository has no published release')
+    const failed = new Error('this repository has no published release')
+    failed.reason = 'no-release'
+    throw failed
+  }
+  // A mirror that answers with *a* release is not the release we asked for: checking
+  // the tag keeps a stale or wrong mirror from handing downloadCore an asset name
+  // that does not exist (the old silent failure was a confusing "no such asset").
+  if (version !== undefined && release.tag_name !== 'v' + version && release.tag_name !== version) {
+    const failed = new Error('the release found for v' + version + ' is tagged ' + release.tag_name + ', not the version asked for')
+    failed.reason = 'no-release'
+    throw failed
   }
   return release
+}
+
+/**
+ * "That tag is not published" is one sentence and "we could not reach GitHub" is
+ * another; printing the first for the second sends the user to look for a release
+ * that exists.
+ *
+ * The status only means something if the route that gave it asked GitHub about this
+ * exact release. A mirror is a third party: its 404 may be an unsynced cache, its
+ * 429 its own upstream limit - neither is a word from GitHub about this tag. So only
+ * a **direct** 404 means "not published" and only a direct 403/429 means "GitHub is
+ * rate-limiting"; anything else (no answer, or only a mirror spoke) is "could not
+ * reach GitHub", never "not published". Exported so the rule is testable without a
+ * network.
+ */
+export function failedRelease(error, version) {
+  const status = error && typeof error.status === 'number' ? error.status : undefined
+  const fromDirect = !!(error && error.fromDirect)
+  if (fromDirect && status === 404) {
+    const failed = new Error('release v' + version + ' is not published yet: ' + error.message)
+    failed.reason = 'no-release'
+    return failed
+  }
+  if (fromDirect && (status === 403 || status === 429)) {
+    const failed = new Error('GitHub is rate-limiting this machine, so v' + version + ' could not be checked: ' + error.message)
+    failed.reason = 'rate-limited'
+    return failed
+  }
+  const failed = new Error('could not reach the release for v' + version + ': ' + error.message)
+  failed.reason = 'no-network'
+  return failed
 }
 
 export function findAsset(release, name) {
@@ -260,7 +306,12 @@ export async function downloadCore({ packageDir, binDir, mirrors = mirrorsFromEn
   try {
     latestRelease = release || await fetchRelease({ version, mirrors, proxy, timeoutMs })
   } catch (error) {
-    return { ok: false, reason: 'no-release', version, message: 'release v' + version + ' is not published yet: ' + error.message }
+    return {
+      ok: false,
+      reason: error && typeof error.reason === 'string' ? error.reason : 'no-network',
+      version,
+      message: error instanceof Error ? error.message : String(error),
+    }
   }
   const assetName = BINARY_ASSET_PREFIX + version + '-' + target + '.zip'
   const downloaded = await downloadVerified(latestRelease, assetName, { mirrors, proxy, timeoutMs })

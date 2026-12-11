@@ -59,7 +59,13 @@ function normalizeProxy(value) {
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : 'http://' + value
 }
 
-/** One HTTP(S) GET, answering the body and the final URL after redirects. */
+/**
+ * One HTTP(S) GET, answering the body and the final URL after redirects.
+ *
+ * A non-2xx/3xx answer is an error whose `status` says which: "GitHub says there is
+ * no such tag" (404) and "nothing answered" (no status at all) are different
+ * sentences for the user, and carrying the status is how they stay tellable apart.
+ */
 function getOnce(url, { proxy, timeoutMs, headers = {}, maxBytes = DEFAULT_MAX_BYTES } = {}) {
   return new Promise((resolve, reject) => {
     const target = new URL(url)
@@ -91,7 +97,9 @@ function getOnce(url, { proxy, timeoutMs, headers = {}, maxBytes = DEFAULT_MAX_B
         }
         if (status < 200 || status >= 300) {
           response.resume()
-          reject(new Error('HTTP ' + status + ' from ' + target.host + target.pathname))
+          const failed = new Error('HTTP ' + status + ' from ' + target.host + target.pathname)
+          failed.status = status
+          reject(failed)
           return
         }
         const chunks = []
@@ -172,7 +180,20 @@ export async function getBuffer(url, options = {}) {
 export async function downloadAny(candidates, { proxy, timeoutMs = ATTEMPT_TIMEOUT_MS, headers, maxBytes } = {}) {
   const dial = proxy === undefined ? detectProxy() : proxy
   const errors = []
+  // A status is only evidence about the thing it was asked of. The direct route asked
+  // GitHub about this exact resource, so its 404 ("no such release") is ground truth;
+  // a mirror is a third party that may not have synced, so its status is about the
+  // mirror, not GitHub. Keep the direct answer when there is one, and remember which
+  // route spoke so the caller can tell "GitHub said no" from "nobody we trust said
+  // anything" - the two that must never be printed as the same sentence.
+  let seenStatus = undefined
+  let seenFromDirect = false
+  const note = (status, fromDirect) => {
+    if (typeof status !== 'number') return
+    if (fromDirect || seenStatus === undefined) { seenStatus = status; seenFromDirect = fromDirect }
+  }
   for (const candidate of candidates) {
+    const candidateKind = (candidate.via && candidate.via.kind) || 'direct'
     const attempts = [{ proxy: undefined, via: candidate.via || { kind: 'direct' } }]
     if (dial !== undefined) attempts.push({ proxy: dial, via: { kind: 'proxy', proxy: dial } })
     for (const attempt of attempts) {
@@ -180,11 +201,14 @@ export async function downloadAny(candidates, { proxy, timeoutMs = ATTEMPT_TIMEO
         const result = await getBuffer(candidate.url, { proxy: attempt.proxy, timeoutMs, headers, maxBytes })
         return { buffer: result.buffer, url: result.url, via: attempt.via }
       } catch (error) {
+        note(error.status, candidateKind === 'direct')
         errors.push(attempt.via.kind + ': ' + error.message)
       }
     }
   }
-  throw new Error('all download routes failed: ' + errors.join(' | '))
+  const failed = new Error('all download routes failed: ' + errors.join(' | '))
+  if (seenStatus !== undefined) { failed.status = seenStatus; failed.fromDirect = seenFromDirect }
+  throw failed
 }
 
 /** Asset URLs GitHub serves, with each mirror prefix tried after the direct one. */

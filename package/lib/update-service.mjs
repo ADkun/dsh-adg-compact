@@ -23,9 +23,13 @@ const METHODS = ['status', 'checkUpdate', 'downloadCore', 'installUpdate']
  * one (`kernel-busy`: another process holds the file), because a card can act on a
  * reason and only prints a message.
  */
-function failure(error) {
+function failure(error, log) {
   const reason = error && typeof error.reason === 'string' ? error.reason : 'error'
-  return { ok: false, reason, message: error instanceof Error ? error.message : String(error) }
+  const message = error instanceof Error ? error.message : String(error)
+  // The card says "the host log has the reason", so the host log must actually have
+  // it: a promise the UI makes is a promise the log keeps, or it is a lie.
+  if (typeof log === 'function') log('update action failed (' + reason + '): ' + message)
+  return { ok: false, reason, message }
 }
 
 class UpdateService {
@@ -51,7 +55,7 @@ class UpdateService {
     try {
       return await checkUpdate({ packageDir: this.options.packageDir })
     } catch (error) {
-      return failure(error)
+      return failure(error, this.options.log)
     }
   }
 
@@ -69,7 +73,7 @@ class UpdateService {
         binary: this.options.binary,
       })
     } catch (error) {
-      return failure(error)
+      return failure(error, this.options.log)
     }
   }
 
@@ -83,7 +87,7 @@ class UpdateService {
         log: this.options.log,
       })
     } catch (error) {
-      return failure(error)
+      return failure(error, this.options.log)
     }
   }
 

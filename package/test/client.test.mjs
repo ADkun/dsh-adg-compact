@@ -141,8 +141,8 @@ test('it lands in every place the UI can show it', () => {
   const { ctx, registered } = fakeContext()
   client.apply(ctx)
   const names = registered.map((entry) => entry.meta.name).sort()
-  // Two of these are the composer's input dock: the missing-kernel line and the
-  // fold banner are separate rows with separate lifetimes.
+  // Two of these are the composer's input dock: the kernel line and the fold
+  // banner are separate rows with separate lifetimes.
   assert.deepEqual(names, ['conversation.composer.dock', 'conversation.input.dock', 'conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
   const section = registered.find((entry) => entry.meta.name === 'settings.section')
   assert.equal(section.meta.id, client.NS)
@@ -154,7 +154,7 @@ test('it lands in every place the UI can show it', () => {
   assert.equal(dock.meta.order, 10)
   assert.equal(dock.meta.locale, client.NS)
   assert.equal(typeof dock.component, 'function')
-  // The missing-kernel line outranks it: while nothing runs, a fold cannot happen.
+  // The kernel line outranks it: without a current kernel a fold cannot happen.
   const kernel = docks.find((entry) => entry.meta.id === 'adgc-kernel')
   assert.equal(kernel.meta.order, 5)
   assert.equal(kernel.meta.locale, client.NS)
@@ -169,32 +169,144 @@ test('it lands in every place the UI can show it', () => {
   assert.equal(typeof ledger.component, 'function')
 })
 
-test('the missing-kernel line shows only when nothing can run, and only what would help', () => {
+test('the kernel line shows for the two states a download would fix, and names which one it is', () => {
   const client = loadClient()
-  assert.equal(client.kernelMissing(null), false)
-  assert.equal(client.kernelMissing({}), false)
+  assert.equal(client.kernelGap(null), null)
+  assert.equal(client.kernelGap({}), null)
   // No fix means nothing this page does would change the answer (a pinned path, a
   // platform with no prebuilt kernel): a button there would be a dead end.
-  assert.equal(client.kernelMissing({ kernel: { state: 'missing' } }), false)
-  assert.equal(client.kernelMissing({ kernel: { state: 'missing', fix: 'pinned' } }), false)
-  assert.equal(client.kernelMissing({ kernel: { state: 'missing', fix: 'download' } }), true)
-  assert.equal(client.kernelMissing({ kernel: { state: 'unsupported', fix: 'none' } }), false)
-  assert.equal(client.kernelMissing({ kernel: { state: 'ready', fix: 'none' } }), false)
+  assert.equal(client.kernelGap({ kernel: { state: 'missing' } }), null)
+  assert.equal(client.kernelGap({ kernel: { state: 'missing', fix: 'pinned' } }), null)
+  assert.equal(client.kernelGap({ kernel: { state: 'missing', fix: 'download' } }), 'missing')
+  // An older kernel still folds, so it is the same slot with its own word and verb -
+  // and the same test for whether a download could change it.
+  assert.equal(client.kernelGap({ kernel: { state: 'stale', fix: 'download' } }), 'stale')
+  assert.equal(client.kernelGap({ kernel: { state: 'stale', fix: 'pinned' } }), null)
+  assert.equal(client.kernelGap({ kernel: { state: 'unsupported', fix: 'none' } }), null)
+  // A file that will not say what it is is not "older": nothing here judges it (I47).
+  assert.equal(client.kernelGap({ kernel: { state: 'unknown', fix: 'download' } }), null)
+  assert.equal(client.kernelGap({ kernel: { state: 'ready', fix: 'none' } }), null)
   // The two clocks the row was asked for: six seconds, thirty.
   assert.equal(client.KERNEL_DONE_MS, 6000)
   assert.equal(client.KERNEL_POLL_MS, 30000)
   // Every reason a download can name has its own sentence, and it is the same table
   // the settings card reads - two wordings for one failure is one too many.
-  const tpl = (key) => (key === 'coreNoRelease' ? 'v{version} is not out yet' : key === 'kernelFailed' ? 'install failed: {reason}' : key)
+  const tpl = (key) => (key === 'coreNoRelease' ? 'v{version} is not out yet'
+    : key === 'kernelFailed' ? 'install failed: {reason}'
+      : key === 'kernelStale' ? 'v{version} is old, wants v{expected}'
+        : key)
   assert.equal(client.kernelInstallFailure({ reason: 'unsupported-platform' }, tpl), 'coreUnsupported')
   assert.equal(client.kernelInstallFailure({ reason: 'kernel-busy' }, tpl), 'coreBusy')
   assert.equal(client.kernelInstallFailure({ reason: 'no-release', version: '9.9.9' }, tpl), 'v9.9.9 is not out yet')
   assert.equal(client.kernelInstallFailure({ reason: 'other', message: 'boom' }, tpl), 'install failed: boom')
   assert.equal(client.kernelInstallFailure({}, tpl), 'kernelFailedPlain')
+  // The row's sentence, by state: what it is, and - when it is only old - the two
+  // versions that make the click worth taking.
+  assert.equal(client.kernelLine('missing', {}, tpl), 'kernelMissing')
+  assert.equal(client.kernelLine('stale', { version: '0.11.0', expected: '0.12.0' }, tpl), 'v0.11.0 is old, wants v0.12.0')
   // Downloaded is not running: a file that did not take over may not be announced
   // as the kernel in use (R25).
   assert.equal(client.kernelInstalledText({ takeover: true }, tpl), 'kernelInstalled')
+  assert.equal(client.kernelInstalledText({ takeover: true }, tpl, 'stale'), 'coreDone')
   assert.equal(client.kernelInstalledText({ takeover: false, version: '0.11.0', chosen: 'C:/x/adgc.exe' }, tpl), 'coreNoTakeover')
+  assert.equal(client.kernelInstalledText({ takeover: false, version: '0.11.0', chosen: 'C:/x/adgc.exe' }, tpl, 'stale'), 'coreNoTakeover')
+})
+
+test('both sentences are whole in the shipped dictionaries, and they are not each other', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  // A stub t() cannot show a typo in the strings themselves: the placeholder is
+  // {expected}, and "内核过期" must be the shipped words, not an echo of the key.
+  for (const lang of ['zh', 'en']) {
+    const t = (key) => ctx.dictionaries[lang][key]
+    const stale = client.kernelLine('stale', { version: '0.12.0', expected: '0.13.0' }, t)
+    const missing = client.kernelLine('missing', {}, t)
+    for (const line of [stale, missing, t('kernelUpdate'), t('kernelInstall'), t('kernelInstalled'), t('coreDone')]) {
+      assert.ok(line && line.length > 0, lang + ': every string the row can show exists')
+      assert.doesNotMatch(line, /[{}]/, lang + ': no placeholder left unfilled in "' + line + '"')
+    }
+    // Both versions, so the reader can judge the click.
+    assert.match(stale, /0\.12\.0/)
+    assert.match(stale, /0\.13\.0/)
+    assert.notEqual(stale, missing)
+    assert.notEqual(t('kernelUpdate'), t('kernelInstall'))
+  }
+  const t = (key) => ctx.dictionaries.zh[key]
+  assert.match(client.kernelLine('stale', { version: '0.12.0', expected: '0.13.0' }, t), /^内核过期/)
+  assert.match(client.kernelLine('missing', {}, t), /^内核未安装/)
+})
+
+test('a download that lost to another copy says so, stays, and still watches', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => (key === 'coreNoTakeover' ? 'downloaded {version}, {path} still wins' : key)
+  let caughtUp = false
+  const remote = {
+    status: async () => ({ ok: true, value: { kernel: caughtUp
+      ? { state: 'ready', fix: 'none', version: '0.13.0' }
+      : { state: 'stale', fix: 'download', version: '0.12.0', expected: '0.13.0' } } }),
+    // The file was written, but the resolver still finds the older copy first (R25).
+    downloadCore: async () => ({ ok: true, value: { version: '0.13.0', takeover: false, chosen: 'D:/tree/target/release/adgc.exe' } }),
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  buttonIn(findKernel(mount.tree), 'kernelUpdate').props.onClick()
+  await flush()
+  const kept = findKernel(mount.tree)
+  assert.equal(kept.props['data-adgc-kernel'], 'installed')
+  // Never "updated" when the kernel that runs did not change.
+  assert.equal(bannerText(kept), 'downloaded 0.13.0, D:/tree/target/release/adgc.exe still wins')
+  // It does not close itself after six seconds: the row that says nothing was
+  // replaced is the one worth keeping on screen.
+  clock.advance(20000)
+  assert.equal(findKernel(mount.tree).props['data-adgc-kernel'], 'installed')
+  // But it keeps watching, and retires on its own once the kernel catches up.
+  caughtUp = true
+  clock.advance(30000)
+  await flush()
+  assert.equal(findKernel(mount.tree), null)
+})
+
+test('mid-flight: the row keeps the click it started on, and a moot failure says nothing', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => key
+  const stale = { state: 'stale', fix: 'download', version: '0.12.0', expected: '0.13.0' }
+  const ready = { state: 'ready', fix: 'none', version: '0.13.0' }
+  // The poll can see the new kernel before downloadCore answers. A swap that worked
+  // still says "updated" (that is the click), not "installed", and keeps the colour
+  // of the row it came from.
+  let landed = false
+  let release = () => {}
+  const winning = {
+    status: async () => ({ ok: true, value: { kernel: landed ? ready : stale } }),
+    downloadCore: () => { landed = true; return new Promise((resolve) => { release = () => resolve({ ok: true, value: { version: '0.13.0', takeover: true } }) }) },
+  }
+  const a = render(client.KernelDock, { t, updateRemote: { get: () => winning, subscribe: () => () => {} } })
+  await flush()
+  buttonIn(findKernel(a.tree), 'kernelUpdate').props.onClick()
+  await flush()
+  // Let the poll actually see the new kernel while the row still says installing.
+  clock.advance(30000)
+  await flush()
+  assert.equal(findKernel(a.tree).props['data-adgc-kernel'], 'installing')
+  release()
+  await flush()
+  const done = findKernel(a.tree)
+  assert.equal(done.props['data-adgc-kernel'], 'installed')
+  assert.equal(bannerText(done), 'coreDone')
+  assert.equal(done.props.style.borderColor, 'var(--dsw-alias-state-warn-primary)')
+  // The same race with a failure: by the time it lands there is nothing wrong any
+  // more, so the row goes rather than offering "安装" for a healthy kernel.
+  let current = false
+  const failing = {
+    status: async () => ({ ok: true, value: { kernel: current ? ready : stale } }),
+    downloadCore: async () => { current = true; return { ok: true, value: { ok: false, reason: 'kernel-busy' } } },
+  }
+  const b = render(client.KernelDock, { t, updateRemote: { get: () => failing, subscribe: () => () => {} } })
+  await flush()
+  buttonIn(findKernel(b.tree), 'kernelUpdate').props.onClick()
+  await flush()
+  assert.equal(findKernel(b.tree), null)
 })
 
 test('nothing installed: one line above the composer, nothing fetched until it is clicked, and it closes itself six seconds after installing', async () => {
@@ -237,6 +349,84 @@ test('nothing installed: one line above the composer, nothing fetched until it i
   assert.equal(findKernel(mount.tree).props['data-adgc-kernel'], 'installed')
   clock.advance(1)
   assert.equal(findKernel(mount.tree), null)
+})
+
+test('a kernel older than the plugin: same row, amber, and the verb is update', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => (key === 'kernelStale' ? 'v{version} is old, wants v{expected}' : key)
+  const calls = []
+  let release = () => {}
+  const staleKernel = { state: 'stale', fix: 'download', version: '0.11.0', expected: '0.12.0', path: 'C:/state/bin/adgc.exe' }
+  const remote = {
+    status: async () => ({ ok: true, value: { kernel: staleKernel } }),
+    // Held open, so "installing" is observable rather than skipped over.
+    downloadCore: () => { calls.push('download'); return new Promise((resolve) => { release = () => resolve({ ok: true, value: { version: '0.12.0', takeover: true } }) }) },
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  const row = findKernel(mount.tree)
+  assert.equal(row.props['data-adgc-kernel'], 'stale')
+  // Both versions: that is what makes the click worth taking.
+  assert.equal(bannerText(row), 'v0.11.0 is old, wants v0.12.0')
+  // An older kernel still folds, so this row is not the red that means "nothing runs".
+  assert.equal(row.props.style.borderColor, 'var(--dsw-alias-state-warn-primary)')
+  assert.equal(calls.length, 0)
+  buttonIn(row, 'kernelUpdate').props.onClick()
+  await flush()
+  assert.equal(calls.length, 1)
+  const busy = findKernel(mount.tree)
+  assert.equal(busy.props['data-adgc-kernel'], 'installing')
+  assert.equal(buttonIn(busy, 'coreDownloading').props.disabled, true)
+  release()
+  await flush()
+  const done = findKernel(mount.tree)
+  assert.equal(done.props['data-adgc-kernel'], 'installed')
+  // "Updated", not "installed": there was a kernel there before.
+  assert.equal(bannerText(done), 'coreDone')
+  clock.advance(6000)
+  assert.equal(findKernel(mount.tree), null)
+  // The verb survives a failure: the button handed back is the one that was pressed.
+  const failing = {
+    status: async () => ({ ok: true, value: { kernel: staleKernel } }),
+    downloadCore: async () => ({ ok: true, value: { ok: false, reason: 'kernel-busy' } }),
+  }
+  const again = render(client.KernelDock, { t, updateRemote: { get: () => failing, subscribe: () => () => {} } })
+  await flush()
+  buttonIn(findKernel(again.tree), 'kernelUpdate').props.onClick()
+  await flush()
+  const failed = findKernel(again.tree)
+  assert.equal(failed.props['data-adgc-kernel'], 'failed')
+  assert.equal(bannerText(failed), 'coreBusy')
+  assert.equal(failed.props.style.borderColor, 'var(--dsw-alias-state-warn-primary)')
+  assert.equal(buttonIn(failed, 'kernelUpdate').props.disabled, false)
+})
+
+test('a failure the user can act on is named, and an unnamed one still says what happened', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  // One table for both surfaces (settings card and composer line): the same failure
+  // may not be two sentences, and "not published" may never stand in for "could not
+  // reach GitHub" - the first sends the user looking for a release that exists.
+  for (const lang of ['zh', 'en']) {
+    const t = (key) => ctx.dictionaries[lang][key]
+    assert.equal(client.coreReasonText({ reason: 'unsupported-platform' }, t), t('coreUnsupported'))
+    assert.equal(client.coreReasonText({ reason: 'kernel-busy' }, t), t('coreBusy'))
+    assert.match(client.coreReasonText({ reason: 'no-release', version: '9.9.9' }, t), /9\.9\.9/)
+    assert.notEqual(client.coreReasonText({ reason: 'no-network' }, t), client.coreReasonText({ reason: 'no-release', version: '9.9.9' }, t))
+    assert.doesNotMatch(client.coreReasonText({ reason: 'no-network' }, t), /[{}]/)
+    assert.doesNotMatch(client.coreReasonText({ reason: 'rate-limited' }, t), /[{}]/)
+    // A lookup that found no release at all (no version to name) says so plainly,
+    // not "v is not published" with a dangling version (the check path has no version).
+    assert.equal(client.coreReasonText({ reason: 'no-release' }, t), t('coreNoReleasePlain'))
+    assert.doesNotMatch(client.coreReasonText({ reason: 'no-release' }, t), /\bv\b/)
+    // The network sentence is action-neutral: this one table feeds the check button,
+    // the download button and the install/update-kernel button, so it may not claim
+    // one action's verb - M-9 walks "更新内核" and must not read "检查更新失败".
+    assert.doesNotMatch(client.coreReasonText({ reason: 'no-network' }, t), /检查更新|check for updates/)
+    // Anything else is left to the caller: a raw reason beats a wrong sentence.
+    assert.equal(client.coreReasonText({ reason: 'something-else' }, t), null)
+  }
 })
 
 test('a failed install says why and gives the button back', async () => {
@@ -333,7 +523,7 @@ test('closing the line is final for this page, and the poll does not bring it ba
   }
 })
 
-test('a kernel installed somewhere else retires the line on the next poll', async () => {
+test('a kernel replaced somewhere else retires the line on the next poll', async () => {
   const { client, render, clock } = loadWithHooks()
   const t = (key) => key
   let installed = false
@@ -364,6 +554,20 @@ test('a kernel installed somewhere else retires the line on the next poll', asyn
   clock.advance(30000)
   await flush()
   assert.equal(findKernel(error.tree), null)
+  // The amber row is watched the same way: someone else's rebuild, or a download
+  // from the settings page, retires it on the next beat rather than at reload.
+  let rebuilt = false
+  const stale = {
+    status: async () => ({ ok: true, value: { kernel: rebuilt ? { state: 'ready', fix: 'none', version: '0.12.0' } : { state: 'stale', fix: 'download', version: '0.11.0', expected: '0.12.0' } } }),
+    downloadCore: async () => ({ ok: true, value: {} }),
+  }
+  const aged = render(client.KernelDock, { t, updateRemote: { get: () => stale, subscribe: () => () => {} } })
+  await flush()
+  assert.equal(findKernel(aged.tree).props['data-adgc-kernel'], 'stale')
+  rebuilt = true
+  clock.advance(30000)
+  await flush()
+  assert.equal(findKernel(aged.tree), null)
 })
 
 test('a page whose kernel works keeps no timer alive for a line nobody can see', async () => {
@@ -1017,7 +1221,7 @@ function loadWithHooks() {
   return { client: exports, clock, render, resizeTo, listeners }
 }
 
-/** The missing-kernel row inside the component tree, if it renders one. */
+/** The kernel row inside the component tree, if it renders one. */
 function findKernel(node) {
   if (!node) return null
   if (typeof node.type === 'function') return findKernel(node.type(node.props))
