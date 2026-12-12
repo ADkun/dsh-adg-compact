@@ -12,14 +12,15 @@ last_reviewed: 2026-12-11
 
 ## 在办
 
-无。
+| 目标 | 验收判据 | 状态 | 关联 |
+| --- | --- | --- | --- |
+| 收录进 dsh-market，插件页直接点击安装 | 市场索引收录本插件，点条目里的 tgz 安装后正常启用（v0.21.0 起条目 `tarball` 指向 `releases/latest/download/dsh-adg-compact.tgz`）。已在全新 profile 里验过安装与挂载，只剩维护者合并 | in-progress | PR #22665、README 的安装表、docs/releasing.md |
 
 ## 已定待做
 
 | 目标 | 验收判据 | 状态 | 关联 |
 | --- | --- | --- | --- |
 | 首个正式版 1.0 | ① `v1.0.0` 的 Release 附四平台二进制、插件 tgz 与 `SHA256SUMS.txt`，任一内核资产解压后 `adgc selftest` 14 项全过 ② M-4 在 Linux 与 macOS 各有一份真机留档 ③ 工具 schema、配置键、归档块格式、`adgcUpdate` 四方法契约在 0.x 末次发布后无破坏性改动 | approved | docs/releasing.md |
-| 收录进 dsh-market，插件页直接点击安装 | dsh-market 索引收录本插件，选定版本点击安装后正常启用 | approved | README 安装、docs/releasing.md |
 | 全面复盘统计页（跨会话 / 跨时间的折叠与减重总览） | 一个只读页面按时间与会话聚合折了几次、裁了几次、省多少 token 并可导出；数据全部取自既有 `session_stats` / `blocks`，不新增写入路径 | needs-decision | — |
 
 
