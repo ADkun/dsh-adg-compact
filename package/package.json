@@ -14,11 +14,12 @@
     "index.js",
     "client.js",
     "lib",
-    "assets",
+    "assets/icon.svg",
     "cordis.patch.yml"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=18",
+    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
   },
   "license": "MIT",
   "author": "ADkun (https://github.com/ADkun)",

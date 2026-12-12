@@ -1,19 +1,28 @@
 // Generate (or check) the mark in every place it appears, from one table.
 //
 //   node scripts/gen-icon.mjs           # rewrite assets/icon.svg and the client.js block
-//   node scripts/gen-icon.mjs --check   # exit 1 if either drifted, or if the PNG is not 180x180
+//   node scripts/gen-icon.mjs --check   # exit 1 if anything drifted - the bitmap included
 //   node scripts/gen-icon.mjs --png     # re-render assets/icon-180.png through a local Chrome or Edge
 //
-// The mark lives in four places: package.json's `icon` (the host reads it as a data URL
-// for the plugin page), the marketplace card (a raster, 180x180), the settings nav (a 20px
-// glyph that must take the text's colour) and the settings page's own header (the filled
-// mark, 28px). Four hand-kept copies drift; this table and one check do not.
+// The mark has three products for three consumers: package.json's `icon` -> the plugin page
+// (the host reads the file as a data URL), assets/icon-180.png -> the marketplace card (a raw
+// URL in the entry; the store takes bitmaps only), and client.js's MARK -> the settings page
+// header (filled, 28px) and the two 13px banners plus the settings nav glyph (stroked,
+// currentColor, 16px as the host passes it). Hand-kept copies drift; this table does not.
+//
+// The bitmap is checked by provenance rather than by pixels: --png stamps the SVG's sha256
+// into a PNG tEXt chunk and --check demands that it match the table. Rendering is machine
+// local, so pixel comparison would fail across machines; the source hash catches the two
+// things that actually go wrong - a table edited without re-rendering, and a bitmap swapped
+// by hand.
 //
 // The two drawings share the mark - a sheet, its turned corner, three rules that shorten -
 // and not every coordinate: on a 24 grid the sheet has to sit wider in its box or the
 // turned corner is gone at 13px. That is a drawing decision, not drift.
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { crc32 } from 'node:zlib'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -40,9 +49,9 @@ const FILLED = {
   ],
 }
 
-// The stroked mark: 20px in the settings nav, 13px in the two banner rows, currentColor
-// in both - a filled tile in a nav slot reads as a bug, and a glyph that carries its own
-// colour stops matching the row it sits in.
+// The stroked mark: the settings nav (the host asks for 16px), 13px in the two banner rows,
+// currentColor in both - a filled tile in a nav slot reads as a bug, and a glyph that carries
+// its own colour stops matching the row it sits in.
 const STROKED = {
   viewBox: '0 0 24 24',
   weight: 1.7,
@@ -95,12 +104,69 @@ function clientBlockSource() {
   ].join('\n')
 }
 
+const STAMP = 'svg-sha256'
+
+function sha256(text) {
+  return createHash('sha256').update(text, 'utf8').digest('hex')
+}
+
+function pngChunks(buf) {
+  if (buf.length < 8 || buf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return null
+  const chunks = []
+  let at = 8
+  while (at + 12 <= buf.length) {
+    const length = buf.readUInt32BE(at)
+    const type = buf.subarray(at + 4, at + 8).toString('latin1')
+    chunks.push({ type, start: at, data: buf.subarray(at + 8, at + 8 + length) })
+    if (type === 'IEND') break
+    at += 12 + length
+  }
+  return chunks
+}
+
 function pngSize(path) {
   if (!existsSync(path)) return null
+  const chunks = pngChunks(readFileSync(path))
+  const ihdr = chunks && chunks.find((c) => c.type === 'IHDR')
+  if (!ihdr || ihdr.data.length < 8) return null
+  return { width: ihdr.data.readUInt32BE(0), height: ihdr.data.readUInt32BE(4) }
+}
+
+// Which table the bitmap was rendered from, or null when nobody stamped it.
+function pngStamp(path) {
+  if (!existsSync(path)) return null
+  const chunks = pngChunks(readFileSync(path))
+  const prefix = Buffer.from(STAMP + '\0', 'latin1')
+  const chunk = chunks && chunks.find((c) => c.type === 'tEXt' && c.data.subarray(0, prefix.length).equals(prefix))
+  return chunk ? chunk.data.subarray(prefix.length).toString('latin1') : null
+}
+
+// Write the source hash into the bitmap as a tEXt chunk, right after IHDR, dropping any
+// earlier stamp. Returns false when the stamp was already the one asked for.
+function stampPng(path, digest) {
   const buf = readFileSync(path)
-  if (buf.length < 24 || buf.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return null
-  if (buf.subarray(12, 16).toString('latin1') !== 'IHDR') return null
-  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) }
+  const chunks = pngChunks(buf)
+  if (!chunks) return null
+  const prefix = Buffer.from(STAMP + '\0', 'latin1')
+  const isStamp = (c) => c.type === 'tEXt' && c.data.subarray(0, prefix.length).equals(prefix)
+  const existing = chunks.find(isStamp)
+  if (existing && existing.data.subarray(prefix.length).toString('latin1') === digest) return false
+  const payload = Buffer.concat([prefix, Buffer.from(digest, 'latin1')])
+  const type = Buffer.from('tEXt', 'latin1')
+  const header = Buffer.alloc(8)
+  header.writeUInt32BE(payload.length, 0)
+  type.copy(header, 4)
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(Buffer.concat([type, payload])) >>> 0, 0)
+  const stamp = Buffer.concat([header, payload, crc])
+  const out = [buf.subarray(0, 8)]
+  for (const chunk of chunks) {
+    if (isStamp(chunk)) continue
+    out.push(buf.subarray(chunk.start, chunk.start + 12 + chunk.data.length))
+    if (chunk.type === 'IHDR') out.push(stamp)
+  }
+  writeFileSync(path, Buffer.concat(out))
+  return true
 }
 
 function renderPng() {
@@ -142,7 +208,8 @@ function renderPng() {
     console.error(`rendered ${size ? `${size.width}x${size.height}` : 'no PNG'} instead of ${width}x${height}`)
     process.exit(1)
   }
-  console.log(`icon-180.png rendered (${size.width}x${size.height})`)
+  const stamped = stampPng(pngPath, sha256(svgSource()))
+  console.log(`icon-180.png rendered (${size.width}x${size.height}), ${stamped === false ? 'stamp already current' : 'svg-sha256 stamped'}`)
 }
 
 const check = process.argv.includes('--check')
@@ -182,6 +249,10 @@ const size = pngSize(pngPath)
 if (!size) problems.push('package/assets/icon-180.png is missing or is not a PNG')
 else if (size.width !== FILLED.tile.width || size.height !== FILLED.tile.height) {
   problems.push(`package/assets/icon-180.png is ${size.width}x${size.height}, the market takes ${FILLED.tile.width}x${FILLED.tile.height}`)
+} else {
+  const stamp = pngStamp(pngPath)
+  if (!stamp) problems.push('package/assets/icon-180.png carries no svg-sha256 stamp - re-render it: node scripts/gen-icon.mjs --png')
+  else if (stamp !== sha256(svg)) problems.push('package/assets/icon-180.png was rendered from another table - re-render it: node scripts/gen-icon.mjs --png')
 }
 
 if (problems.length > 0) {

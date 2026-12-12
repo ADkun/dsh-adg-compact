@@ -131,6 +131,9 @@ jobs:
           set -euo pipefail
           npm ci --prefix package --no-audit --no-fund
           mkdir -p dist
+          # MIT carries its notice with every copy, and npm only packs a LICENSE that sits
+          # in the package root. The repository keeps the one copy; this puts it in the tgz.
+          cp LICENSE package/LICENSE
           npm pack ./package --pack-destination dist
       - name: Zip one file per platform and checksum them
         run: |
@@ -158,7 +161,7 @@ jobs:
           # and the bytes are the versioned tarball's, not a second pack.
           # It stays out of SHA256SUMS.txt on purpose: that file lists releases, not copies,
           # and the versioned name in it covers exactly these bytes.
-          cp dist/dsh-adg-compact-*.tgz dist/dsh-adg-compact.tgz
+          cp dist/dsh-adg-compact-[0-9]*.tgz dist/dsh-adg-compact.tgz
           ls -l dist
       - name: Publish the Release for this tag
         env:

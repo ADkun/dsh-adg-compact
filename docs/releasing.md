@@ -26,6 +26,8 @@ last_reviewed: 2026-12-13
 
 用户拿到它的入口有两个，同一份字节：**dsh-market 的条目**（它的 `tarball` 指向 `https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz`，一个不带版本号的稳定名，写一次就再不随版本改）与**设置页的自更新**（认版本名那份 tgz）。流水线因此每次多挂一份稳定名副本，但只把版本名那份算进 `SHA256SUMS.txt`。
 
+条目本身在 `awesome-dsh-plugin/awesome-dsh-plugin`：一个 YAML 就是一个插件（`data/plugins/<owner>__<repo>--<子目录>.yml`），dsh-market 读的就是这份目录——改条目＝去那个仓库提 PR，本仓库里只有这份条目的底稿（`_tmp/`，不进版本控制）。
+
 稳定名换来的是「市场条目写一次、此后不必每版再来提 PR」，代价是市场读不到这一条的版本号：它只给指向 `releases/download/vX.Y.Z/…` 的固定地址解出版本，`releases/latest/…` 一律算未知。要让卡片显示版本，就得把条目改成钉死某一版并在每次发版时改一行——二选一，现在选前一种。
 
 ## 一次发布
@@ -36,7 +38,7 @@ last_reviewed: 2026-12-13
 3. **打 Tag 并推**：
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
-5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
+5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；插件 tgz 里有 `LICENSE`；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
 6. **干净 profile 装一遍**：市场那条入口和设置页自更新不是同一条路——市场装的是稳定名那个 URL，只有这一步能证明它真能装上。
    `dsh plugin --profile <新名字> add https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz` 应落在这次发布的版本号上，且不需要 `allowBuilds` 授权；再 `dsh --profile <新名字> --dump-config` 里 `dsh-adg-compact` 已挂载、`compaction-basic` 让位。已有 `link:` 的开发树不算数，那个 profile 留着当下一版的试验田就行。
 7. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `package/bin/`），起一个 headless 会话折一次。
@@ -47,7 +49,7 @@ last_reviewed: 2026-12-13
 | --- | --- | --- | --- |
 | verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix package`；`node --test "package/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；`npm pack ./package` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和），`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `package/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./package` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
 
 插件用例只在 verify 跑一次（Linux）；Windows、Linux、macOS x86_64 各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。macOS arm64 在 Intel runner 上交叉编译，无法本机执行，改用 `lipo -archs` 确认产物真是 arm64。
 
@@ -112,7 +114,7 @@ last_reviewed: 2026-12-13
 - **v0.18.1 已发布**（2026-12-12）：五个内部重构（提醒模块 / 22 键配置单一描述源 / 折叠裁决 `plan.mjs` / slim 字节接缝 `slim-protocol.mjs` / 内核提示条 `kernelBannerView`）后首发；四平台 zip + 插件 `dsh-adg-compact-0.18.1.tgz` + `SHA256SUMS.txt` 齐全，Windows 资产校验和一致、`selftest` 14/14。踩坑：版本 bump 后忘更新 `Cargo.lock`，verify 因 `--locked` 失败（已补进「一次发布」第 2 步）。
 - **v0.19.0 已发布**（2026-12-12）：四平台 zip、插件 `dsh-adg-compact-0.19.0.tgz` 与 `SHA256SUMS.txt` 齐全；这一版带 302 例插件用例与 95 例内核用例。
 - **v0.20.0 已发布**（2026-12-13）：切口标记描述符化（内核只写「切了什么」，取回把手归 JS 渲染）、手动钉死半强制阈值、免减重工具列表 `slimSkipTools`、低频键收进高级组、还原默认两击填表；四平台 zip + 插件 `dsh-adg-compact-0.20.0.tgz` + `SHA256SUMS.txt` 齐全，五份校验和逐一比对一致，Windows 资产 `selftest` 14/14 且自报 `adgc 0.20.0`；Linux 产物为 ELF，两个 macOS 产物为 Mach-O（cputype `0x0100000C` / `0x01000007`），zip 内 unix 资产带 0755——用 PowerShell 的 `Expand-Archive` 解压会丢掉可执行位，那是解压工具的行为，不是资产的问题。插件 tgz 只装运行所需文件（`index.js` / `client.js` / `cordis.patch.yml` / `lib/` / `package.json`），版本 0.20.0。
-- **v0.21.0 已发布**（2026-12-13）：图标收敛成一枚几何三处产物——`scripts/gen-icon.mjs` 的一张表同时产出 `package/assets/icon.svg`、`icon-180.png` 与 `client.js` 的 `MARK` 块，`--check` 逐字比对（CI 的 verify 里跑），`--png` 用无头 Chrome 出位图；插件页读 `package.json` 的 `icon`，设置页正文是 28px 填充版，导航槽 20px 与横幅 13px 用 `currentColor` 描边版。`package/package.json` 补 `icon` / `license` / `author` / `homepage` / `repository`（`directory: "package"`）/ `keywords`，`files` 收进 `assets`；Release 除版本名那份外多挂一份不带版本号的稳定名 `dsh-adg-compact.tgz` 给市场。四平台 zip + 插件 tgz + `SHA256SUMS.txt` 齐全，稳定名与版本名 `cmp` 字节相同，五份校验和与 GitHub 报的 asset `digest` 逐一相同；verify 里 310 例插件用例、95 例内核用例、`selftest` 14 项全过。市场条目（PR #22665）落地后另在一个全新 profile 里安装验了一遍：`dsh plugin --profile marketcheck add <稳定名 URL>` 2.3 秒装到 0.21.0、无需 `allowBuilds` 授权，`--dump-config` 里 `dsh-adg-compact` 已挂载且 `compaction-basic` 让位。
+- **v0.21.0 已发布**（2026-12-13）：图标收敛成一枚几何三处产物——`scripts/gen-icon.mjs` 的一张表同时产出 `package/assets/icon.svg`、`icon-180.png` 与 `client.js` 的 `MARK` 块，`--check` 逐字比对（CI 的 verify 里跑），`--png` 用无头 Chrome 出位图；插件页读 `package.json` 的 `icon`，设置页正文是 28px 填充版，导航槽（宿主给的 size 是 16）与横幅 13px 用 `currentColor` 描边版。`package/package.json` 补 `icon` / `license` / `author` / `homepage` / `repository`（`directory: "package"`）/ `keywords`，`files` 收进 `assets`；Release 除版本名那份外多挂一份不带版本号的稳定名 `dsh-adg-compact.tgz` 给市场。四平台 zip + 插件 tgz + `SHA256SUMS.txt` 齐全，稳定名与版本名 `cmp` 字节相同，五份校验和与 GitHub 报的 asset `digest` 逐一相同；verify 里 310 例插件用例、95 例内核用例、`selftest` 14 项全过。市场条目（PR #22665）落地后另在一个全新 profile 里安装验了一遍：`dsh plugin --profile marketcheck add <稳定名 URL>` 2.3 秒装到 0.21.0、无需 `allowBuilds` 授权，`--dump-config` 里 `dsh-adg-compact` 已挂载且 `compaction-basic` 让位。
 - M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
 

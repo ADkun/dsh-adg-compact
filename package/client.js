@@ -1131,7 +1131,7 @@ window.__ModuleLoader__.load({
       const t = props.t || ((key) => key);
       return h("div", { style: s.root },
         h("div", { style: s.head },
-          h("span", { style: s.identity },
+          h("div", { style: s.identity },
             h(AppIcon, { size: 28 }),
             h("div", { style: s.headText },
               h("div", { style: s.title }, t("title")),
@@ -1166,10 +1166,10 @@ window.__ModuleLoader__.load({
     };
     // <icon:end>
 
-    // The mark, filled, at the size the settings page can afford. It is the same drawing
-    // the plugin page shows (package.json's icon, which is package/assets/icon.svg) and
-    // the same one the marketplace card renders from icon-180.png - one table, three copies
-    // that scripts/gen-icon.mjs keeps equal.
+    // The mark, filled, at the size the settings page can afford. Same drawing as the one
+    // the plugin page loads (package.json's icon -> package/assets/icon.svg) and the one the
+    // marketplace card shows (icon-180.png, which carries the SVG's hash so the check knows
+    // which table rendered it). One table, three products.
     function AppIcon(props) {
       const size = (props && props.size) || 28;
       const app = MARK.app;
@@ -1181,11 +1181,12 @@ window.__ModuleLoader__.load({
         app.rules.map((rule) => h("rect", { key: rule.y, x: rule.x, y: rule.y, width: rule.width, height: rule.height, rx: rule.rx, fill: rule.fill })));
     }
 
-    // The slot glyph: the settings nav at 20px, the two banner rows at 13px. Stroked in
-    // currentColor because a nav slot is a line icon slot and the banners sit inside a row
-    // of text - a filled tile in either place reads as something that failed to load.
+    // The slot glyph: the settings nav (the host passes size 16), the two banner rows at 13px.
+    // Stroked in currentColor because a nav slot is a line icon slot and the banners sit
+    // inside a row of text - a filled tile in either place reads as something that failed
+    // to load. 16 is only the fallback for a caller that forgets to pass one.
     function CompactIcon(props) {
-      const size = (props && props.size) || 20;
+      const size = (props && props.size) || 16;
       const glyph = MARK.glyph;
       return h("svg", { width: size, height: size, viewBox: glyph.viewBox, fill: "none", stroke: "currentColor", strokeWidth: glyph.weight, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
         h("path", { d: glyph.paper }),

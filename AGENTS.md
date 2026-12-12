@@ -14,7 +14,7 @@ cargo test --release                                # Rust 用例
 target/release/adgc.exe selftest                    # 内核自检
 node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（技能装在哪里就换哪里）
 node scripts/check-version.mjs vX.Y.Z               # 发布前：Cargo / package.json / package-lock / Tag 版本一致
-node scripts/gen-icon.mjs --check                   # 图标：SVG / PNG / client.js 三处与生成表一致
+node scripts/gen-icon.mjs --check                   # 图标：SVG / client.js 与表逐字一致，位图带 svg-sha256 戳
 ```
 
 ## 关键红线
@@ -32,7 +32,7 @@ node scripts/gen-icon.mjs --check                   # 图标：SVG / PNG / clien
 9. **R25 · 内核版本以二进制自报为准，更新的内核必须真的接管运行**：卡片报的版本来自 `adgc --version`（读不出就报读不出，绝不猜）；下载的内核只有严格更新才顶替解析到的那份，显式配置的路径永不被顶替；写盘前先停当前内核进程（下载失败一次都不停；只有占用类错误才再停一次，三次为止，仍不进则交 `kernel-busy`，其余写失败原样上抛），写盘后要能说清那份是否接管（`takeover:false` + 真正在跑的路径，绝不把"下载成功"说成"内核已更新"）。—— 载体 [机检] `update.test` 的内核状态/顶替/停内核/占住重试/未接管五条、`kernel.test` 的 `restart` 三条；[人] M-8。
 10. **R26 · 内核缺了或过期不许静默**：输入框上方必须有那条提示条与唯一的取数入口（只在 `missing`/`stale` + `fix=download` 时出现，平台没有预编译内核或路径被钉死时不出现）；两支按状态换说法，别的都不换——没装＝红条「安装」，过期＝琥珀条「更新」并报出两份版本号（`kernelGap` 一个值决定文案、动词、颜色）。点之前不取任何字节、绝不自动下载；安装中按钮禁用，成功自报「已安装」/「已更新」并在 6 秒后消失，失败按原因说清楚并把按钮按原动词还回来；叉掉即结束，该行每 30 秒复查一次，别处装好或换新的内核下一拍就撤掉它。—— 载体 [机检] `client.test` 的十二条内核提示条用例（另改七处槽位注册断言）；[人] `docs/testing-guide.md` 的 M-18。
 11. **R27 · 提醒是一条渐进升级阶梯：第 1 次软提醒（只问「大阶段是否结束」、绝不说收工）、第 2 次半强制、第 3 次及以后强制；`delay` 把第 2 次提醒推到 `grown×100/p`（p=100 让它直接 fold、p=0 拒绝估值），每折叠周期最多生效一次，半强制触发后不再排期；任何折叠都清空阶梯**。—— 载体 [机检] `plugin.test` 的「the soft reminder fires first, then a delay lands the half-forced second rung」/「delay refuses the two ends and cannot schedule」/「the half-forced rung closes scheduling for the rest of the cycle」、`fold.test` 的「the soft reminder and the delay reply carry real numbers」、`reminder.test` 的「an unknown window falls back to the soft ceiling as the absolute anchor」/「delay before the soft reminder has fired is refused」。
-12. **R28 · 图标只有一份几何**：`scripts/gen-icon.mjs` 的一张表同时产出 `package/assets/icon.svg`（宿主把 `package.json` 的 `icon` 读成 data URL，插件页用它）、`icon-180.png`（市场只收位图）与 `client.js` 的 `MARK`（设置页 28px 填充版；导航槽 20px、横幅 13px 的 `currentColor` 描边版）——填充与描边共用同一枚标记，坐标不必逐位相同。别手改这三处产物，改表再跑脚本。—— 载体 [机检] `node scripts/gen-icon.mjs --check`；[人] 插件页与设置页各看一眼。
+12. **R28 · 图标只有一份几何**：`scripts/gen-icon.mjs` 的一张表产出三份产物——`package/assets/icon.svg` 给插件页（宿主把 `package.json` 的 `icon` 读成 data URL）、`package/assets/icon-180.png` 给市场卡片（位图，市场不收矢量）、`client.js` 的 `MARK` 给设置页（28px 填充版；导航槽与两处 13px 横幅是 `currentColor` 描边版，宿主给导航槽的 size 是 16）。填充与描边共用同一枚标记，坐标不必逐位相同。别手改这三份产物，改表再跑脚本；位图还带 `svg-sha256` 戳，改表不重出 `--png` 会被 `--check` 当场抓住。—— 载体 [机检] `node scripts/gen-icon.mjs --check`；[人] 插件页与设置页各看一眼。
 
 ## 生效方式
 
@@ -57,7 +57,7 @@ node scripts/gen-icon.mjs --check                   # 图标：SVG / PNG / clien
 | 设置页更新/下载、内核提示条 | [人] `docs/testing-guide.md` 的 M-8 / M-9 / M-18 | 插件版本与内核版本各读各的；检查更新、下载内核、更新内核、更新插件（非 link 安装）都走通；输入框上方那条提示条两支都走通——没有内核时能装上，内核比插件旧时能换上并真的接管 |
 | 文档机检 | [机检] `check-docs.mjs .` | exit 0 |
 | 版本一致性 | [机检] `node scripts/check-version.mjs vX.Y.Z`（Cargo / package.json / package-lock / Tag 逐位比对） | exit 0 |
-| 图标一致性 | [机检] `node scripts/gen-icon.mjs --check` | exit 0（SVG 与 `client.js` 的 `MARK` 与表逐字一致，PNG 为 180×180；图变了要 `--png` 重出位图） |
+| 图标一致性 | [机检] `node scripts/gen-icon.mjs --check` | exit 0（SVG 与 `client.js` 的 `MARK` 与表逐字一致，位图带 `svg-sha256` 戳且与表相符；图变了要 `--png` 重出位图） |
 | 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + 插件 tgz + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
 | 变更后对抗评审 | [评] 零上下文子代理，按 `docs/testing-guide.md` 的判据逐条挑错 | 无阻断、无严重，一般/建议逐条处置或说明不改的理由 |
 | 冷启动三问 | [评] 只读本文件 60 秒：做什么 / 改 X 读哪份 / 怎么算没改坏 | 三问都答得出 |
