@@ -86,10 +86,18 @@ window.__ModuleLoader__.load({
       minFoldTokensHint: "这段小于这个数就不值得花一次模型调用去折。",
       slimThresholdTokens: "减重门槛（token）",
       slimThresholdTokensHint: "工具结果超过这么多 token 才掐；报错的、退出码非零的、检索类结果永远不动。默认 4096。",
+      slimSkipTools: "免减重工具列表",
+      slimSkipToolsHint: "这些工具的结果原样透传：不裁剪、不暂存、不加任何标记。逗号分隔、不区分大小写；留空 = 不额外豁免任何工具。默认就已受保护、不用写进来的：本插件自己的 fold / unfold / recall / budget / delay，报错与非零退出的结果，检索类（名字含 search / recall / find / grep），以及非文本结果。别和下面的「免暂存工具列表」混：那个仍会裁剪、只是不存原文（给的是重读提示），这个是完全不碰。",
       slimSpillSkipTools: "免暂存工具列表",
       slimSpillSkipToolsHint: "这些工具的输出被裁剪后不暂存原文（如 read、glob：源头就在本地，带 offset/limit 重读即可）。逗号分隔；留空 = 全都不跳过（全部暂存）。默认：read、glob。注意：行内字符截断（单行过长或超宽结构被字符级切）无论如何都会暂存原文，不受这个列表影响——这里只免除整行省略的暂存。",
       noticeStep: "未折叠时的再提醒间隔（token）",
-      noticeStepHint: "上一档提醒之后一直不折，就每再涨这么多用更明确的措辞升一档（但都不会让你收工）。填 0 = 自动（一个软提醒阈值）；填得再大也会被压到不超过它。",
+      noticeStepHint: "上一档提醒之后一直不折，就每再涨这么多升一档、措辞一次比一次直白（但都不会让你收工）。填 0 = 自动（一个软提醒阈值）；填得再大也会被压到不超过它。它只决定提醒之间的疏密，不改变第一档何时出现。",
+      advanced: "高级",
+      advancedHint: "默认不建议开启，仅供特殊场景。展开后可调整保护窗口、再提醒间隔、半强制提醒阈值与压缩预算的尾部比例。",
+      halfForcedRatio: "半强制提醒阈值（占窗口 %）",
+      halfForcedRatioHint: "默认 0 = 自动：先发软提醒，模型用 delay 把第二次（半强制）提醒推到阶段末。填了非零值就不再出现软提醒，直接按此阈值发半强制提醒、其后是强制提醒；此时 delay 会被拒绝。仅特殊场景使用，默认不建议开启（低于最小可折叠量会被抬到 minFoldTokens）。",
+      halfForcedCeiling: "半强制提醒阈值上限（token）",
+      halfForcedCeilingHint: "与上一项合成同一个半强制阈值：取「窗口×百分比」与该上限的较小者，填 0 = 该值不参与；窗口未知或只填上限时用这个绝对上限；同样受 minFoldTokens 地板约束。默认 0。",
       softGrowthRatio: "软提醒首次阈值（占窗口 %）",
       softGrowthRatioHint: "软提醒（第一档）第一次触发所需的增长量占窗口的比例（默认 10%），另有上限，且不低于最小可折叠量。用它 delay 之后，下一次就是半强制提醒。",
       softGrowthCeiling: "软提醒阈值上限（token）",
@@ -125,6 +133,10 @@ window.__ModuleLoader__.load({
       save: "保存",
       saving: "保存中…",
       discard: "放弃修改",
+      restoreDefaults: "还原默认",
+      restoreConfirm: "再点一次：把默认值填进下方表单",
+      restoreDone: "已填入默认值，按「保存」生效",
+      restoreSame: "已填入默认值：与当前一致，无需保存",
       loading: "正在加载配置…",
       unavailable: "该插件当前未加载，暂时无法配置。",
       readOnly: "本部署的设置为只读。",
@@ -231,10 +243,18 @@ window.__ModuleLoader__.load({
       minFoldTokensHint: "A span below this is not worth a model call.",
       slimThresholdTokens: "Trim threshold (tokens)",
       slimThresholdTokensHint: "Tool results above this are cut; errors, non-zero exits and recall-like output never are. Default 4096.",
+      slimSkipTools: "Tools exempt from slimming",
+      slimSkipToolsHint: "These tools' results pass through exactly as produced: no cut, no spill, no markers. Comma-separated, case-insensitive; blank means nothing extra is exempt. Already protected, so no need to list: the plugin's own fold / unfold / recall / budget / delay, failing and non-zero-exit results, recall-like names (search / recall / find / grep), and non-text results. Not to be confused with 'Tools kept out of spill' below: those are still trimmed and only not archived (they get a re-read handle); these are not touched at all.",
       slimSpillSkipTools: "Tools kept out of spill",
       slimSpillSkipToolsHint: "These tools' outputs are trimmed but never spilled (e.g. read, glob: the source is local - re-read it with offset/limit). Comma-separated; blank means no tool is skipped (everything spills). Default: read, glob. Note a character-level cut (an over-long line or too-wide structure) is always spilled regardless of this list - this only skips spilling whole-line elisions.",
       noticeStep: "Re-remind step while unfolded (tokens)",
-      noticeStepHint: "After a reminder, each further step of growth earns the next, firmer rung - none of them asks you to stop working. 0 = one soft threshold; anything larger is clamped to it.",
+      noticeStepHint: "After a reminder, each further step of growth earns the next, firmer rung - none of them asks you to stop working. 0 = one soft threshold; anything larger is clamped to it. It sets only the spacing between reminders, not when the first one fires.",
+      advanced: "Advanced",
+      advancedHint: "Not recommended by default - special cases only. Expand to adjust the protected window, the re-remind step, the half-forced threshold and the retained tail share.",
+      halfForcedRatio: "Half-forced reminder threshold (% of window)",
+      halfForcedRatioHint: "Default 0 = automatic: a soft reminder fires first and the model uses delay to place the second (half-forced) one at the stage end. A non-zero value turns the soft reminder off - the half-forced reminder (and the forced ones after it) fire at this threshold directly, and delay is refused. Special cases only; not recommended by default (clamped up to minFoldTokens).",
+      halfForcedCeiling: "Half-forced reminder threshold ceiling (tokens)",
+      halfForcedCeilingHint: "Combines with the percentage above into one half-forced threshold: the smaller of window x percentage and this ceiling; 0 means it does not participate. With an unknown window, or when only the ceiling is set, this absolute cap is used (also floored at minFoldTokens). Default 0.",
       softGrowthRatio: "Soft reminder first threshold (% of window)",
       softGrowthRatioHint: "The growth (share of the window) at which the first (soft) reminder fires - default 10% - with a ceiling, and a floor at the minimum foldable size. After one delay, the next reminder is half-forced.",
       softGrowthCeiling: "Soft reminder ceiling (tokens)",
@@ -270,6 +290,10 @@ window.__ModuleLoader__.load({
       save: "Save",
       saving: "Saving…",
       discard: "Discard",
+      restoreDefaults: "Restore defaults",
+      restoreConfirm: "Click again: fill the form below with the defaults",
+      restoreDone: "Defaults filled in - press Save to apply",
+      restoreSame: "Defaults filled in - nothing differs, nothing to save",
       loading: "Loading configuration…",
       unavailable: "This plugin is not loaded right now, so it cannot be configured.",
       readOnly: "These settings are read-only in this deployment.",
@@ -370,57 +394,87 @@ window.__ModuleLoader__.load({
       {
         label: "folding",
         fields: [
-          { key: "protectMessages", kind: "number", min: 0 },
-          { key: "minFoldTokens", kind: "number", min: 100 },
-          { key: "noticeStep", kind: "number", min: 0 },
-          { key: "softGrowthRatio", kind: "percent", min: 1 },
-          { key: "softGrowthCeiling", kind: "number", min: 1000 },
-          { key: "forceFoldAt", kind: "percent", min: 1 },
-          { key: "thresholdRatio", kind: "percent", min: 1 },
-          { key: "retainRatio", kind: "percent", min: 1 },
-          { key: "noteLanguage", kind: "text" },
-          { key: "summaryBudgetPercent", kind: "number", min: 1 },
+          { key: "minFoldTokens", kind: "number", default: "8000", min: 100 },
+          { key: "softGrowthRatio", kind: "percent", default: "10", min: 1 },
+          { key: "softGrowthCeiling", kind: "number", default: "100000", min: 1000 },
+          { key: "forceFoldAt", kind: "percent", default: "80", min: 1 },
+          { key: "thresholdRatio", kind: "percent", default: "80", min: 1 },
+          { key: "noteLanguage", kind: "text", default: "" },
+          { key: "summaryBudgetPercent", kind: "number", default: "50", min: 1 },
         ],
       },
       {
         label: "slimming",
         fields: [
-          { key: "slimThresholdTokens", kind: "number", min: 200 },
-          { key: "slimSpillSkipTools", kind: "text" },
-          { key: "contextLines", kind: "number", min: 0 },
+          { key: "slimThresholdTokens", kind: "number", default: "4096", min: 200 },
+          { key: "slimSkipTools", kind: "text", default: "" },
+          { key: "slimSpillSkipTools", kind: "text", default: "read, glob" },
+          { key: "contextLines", kind: "number", default: "5", min: 0 },
         ],
       },
       {
         label: "cold",
         fields: [
-          { key: "coldCompactAfterMinutes", kind: "number", min: 0 },
-          { key: "summaryModel", kind: "model" },
-          { key: "summaryEffort", kind: "effort" },
+          { key: "coldCompactAfterMinutes", kind: "number", default: "0", min: 0 },
+          { key: "summaryModel", kind: "model", default: "" },
+          { key: "summaryEffort", kind: "effort", default: "" },
         ],
       },
       {
         label: "storage",
         fields: [
-          { key: "binary", kind: "text" },
-          { key: "archive", kind: "text" },
+          { key: "binary", kind: "text", default: "" },
+          { key: "archive", kind: "text", default: "" },
+        ],
+      },
+      {
+        label: "advanced",
+        fields: [
+          { key: "protectMessages", kind: "number", default: "0", min: 0 },
+          { key: "noticeStep", kind: "number", default: "0", min: 0 },
+          { key: "halfForcedRatio", kind: "percent", default: "0", min: 0 },
+          { key: "halfForcedCeiling", kind: "number", default: "0", min: 0 },
+          { key: "retainRatio", kind: "percent", default: "16", min: 1 },
         ],
       },
     ];
-    const FIELDS = GROUPS.reduce((all, group) => all.concat(group.fields), [{ key: "enabled", kind: "bool" }]);
+    const FIELDS = GROUPS.reduce((all, group) => all.concat(group.fields), [{ key: "enabled", kind: "bool", default: true }]);
     // <config-fields:end>
+
+    // The Advanced block starts collapsed; its expand state is a module-level flag so
+    // it survives the settings card unmounting and remounting during a DSH session -
+    // the "kept for the life of DSH" behaviour, without persisting to disk.
+    let ADVANCED_OPEN = false;
 
     function norm(value, kind) {
       if (kind === "bool") return value === true || value === "true";
       // A share of the window is stored as 0.8 and shown as 80.
       if (kind === "percent") {
+        // Two decimals, the same resolution save() writes: a share stored as 0.102
+        // has to read back as 10.2, or retyping what the box shows would count as
+        // a change and quietly drop the fraction.
         const share = Number(value);
-        return Number.isFinite(share) ? String(Math.round(share * 100)) : "";
+        return Number.isFinite(share) ? String(Math.round(share * 10000) / 100) : "";
       }
       if (value === undefined || value === null) return "";
       return String(value);
     }
-    function same(left, right, kind) {
-      return norm(left, kind) === norm(right, kind);
+    // The form side arrives in display units already; norm() scales a stored
+    // share x100. Normalising both sides would scale the display side twice -
+    // retyping what the form shows would read as a change and every save would
+    // rewrite the percent keys. A share compares its shown number against the
+    // stored share scaled; the other kinds round-trip through norm() unchanged.
+    function same(display, stored, kind) {
+      if (kind === "percent") {
+        // One grid for all three: norm() shows the share on a 0.01 percentage
+        // point grid, save() writes on it, and this compares on it - so a stored
+        // value off the grid (a hand-edited config) is not a change either, and a
+        // typed 80.001 cannot read as a change while writing back the old 0.8.
+        const shown = Math.round(Number(display) * 100);
+        const share = Math.round(Number(stored) * 10000);
+        return Number.isFinite(shown) && Number.isFinite(share) && shown === share;
+      }
+      return norm(display, kind) === norm(stored, kind);
     }
 
     const s = {
@@ -456,6 +510,10 @@ window.__ModuleLoader__.load({
       pathText: { fontSize: "11px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-tertiary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
       err: { fontSize: "11px", color: "var(--dsw-alias-state-error-primary)" },
       ok: { fontSize: "11px", color: "var(--dsw-alias-state-success-primary)" },
+      advHead: { display: "flex", alignItems: "center", gap: "6px" },
+      advToggle: { display: "inline-flex", alignItems: "center", gap: "6px", padding: 0, background: "transparent", border: "none", cursor: "pointer" },
+      advCaret: { fontSize: "10px", color: "var(--dsw-alias-label-tertiary)", width: "10px" },
+      advBody: { display: "grid", gap: "10px", marginTop: "10px" },
     };
 
     /**
@@ -615,21 +673,36 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState(null);
       const [saved, setSaved] = React.useState(false);
+      const [restored, setRestored] = React.useState(false);
+      const [armed, setArmed] = React.useState(false);
+      const armTimer = React.useRef(null);
+      React.useEffect(() => () => { if (armTimer.current) clearTimeout(armTimer.current); }, []);
+      const [advOpen, setAdvOpen] = React.useState(ADVANCED_OPEN);
 
       if (snap.status === "loading") return h("div", { style: s.note }, t("loading"));
       if (snap.status !== "ready") return h("div", { style: s.note }, t("unavailable"));
 
       const value = snap.value || {};
       const disabled = !snap.writable || busy;
+      // The confirm window is one armed flag and one timer: every way out of it
+      // runs through disarm(), so a stale timer can neither shorten the next
+      // window nor fire after the click it belonged to.
+      const disarm = () => {
+        if (armTimer.current) { clearTimeout(armTimer.current); armTimer.current = null; }
+        setArmed(false);
+      };
       const current = (field) => (Object.prototype.hasOwnProperty.call(edits, field.key) ? edits[field.key] : norm(value[field.key], field.kind));
       const edit = (key, next) => {
+        disarm();
         setSaved(false);
+        setRestored(false);
         setError(null);
         setEdits((prev) => Object.assign({}, prev, { [key]: next }));
       };
       const dirty = FIELDS.some((field) => Object.prototype.hasOwnProperty.call(edits, field.key) && !same(edits[field.key], value[field.key], field.kind));
 
       async function save() {
+        disarm();
         const ops = [];
         for (const field of FIELDS) {
           if (!Object.prototype.hasOwnProperty.call(edits, field.key)) continue;
@@ -672,10 +745,19 @@ window.__ModuleLoader__.load({
                 setError(t("integerRequired"));
                 return;
               }
-              out = field.kind === "percent" ? number / 100 : number;
+              // Shares live at 0.01% resolution; plain x/100 leaves IEEE noise
+              // (16.4 -> 0.16399999999999998) in config.yaml for no reason.
+              out = field.kind === "percent" ? Math.round(number * 100) / 10000 : number;
             }
           }
-          if (field.kind === "text" && String(raw).trim() === "") ops.push({ op: "unset", path: [field.key] });
+          // Empty is "not set" for every kind that holds text: a text box, a list,
+          // and the two pickers whose empty value already reads as "follow the
+          // session". Storing "" would write a value where the default is none.
+          // Unset means "back to the schema default", so it is only the empty box
+          // of a key whose default is empty. Where the default is not (the spill
+          // list ships "read, glob"), an empty box is a value the user meant - and
+          // unsetting it would put the default straight back in the box.
+          if (field.kind !== "bool" && field.kind !== "number" && field.kind !== "percent" && String(field.default) === "" && String(raw).trim() === "") ops.push({ op: "unset", path: [field.key] });
           else ops.push({ op: "set", path: [field.key], value: out });
         }
         if (ops.length === 0) {
@@ -689,7 +771,9 @@ window.__ModuleLoader__.load({
           if (ok) {
             setEdits({});
             setSaved(true);
+            setRestored(false);
           } else {
+            setRestored(false);
             setError(t("saveFailed"));
           }
         } catch (err) {
@@ -699,21 +783,55 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const groups = GROUPS.map((group) => h("div", { key: group.label, style: s.group },
+      const normalGroups = GROUPS.filter((group) => group.label !== "advanced");
+      const advancedGroup = GROUPS.find((group) => group.label === "advanced");
+
+      // 还原默认：两段式确认（与清理面板同款，4 秒不点自动收回）后，把每个字段的
+      // 编辑态填回描述源给的默认值。它只改表单、不发任何请求：确认权在眼睛里——
+      // 不想动的改回去，或按「放弃修改」原样退回；真正的生效交给现有的「保存」
+      // 差量，与当前一致的键不会重写。
+      const restore = () => {
+        if (!armed) { setArmed(true); armTimer.current = setTimeout(disarm, 4000); return; }
+        setSaved(false);
+        setError(null);
+        disarm();
+        setEdits(Object.fromEntries(FIELDS.map((field) => [field.key, field.default])));
+        setRestored(true);
+        // 高级组默认折叠：把看不见的键填成默认值，等于让用户盲签。只要有它的键
+        // 会变，就先把那块展开——改动在按「保存」之前就摆在眼前。
+        if (advancedGroup && advancedGroup.fields.some((field) => !same(field.default, value[field.key], field.kind))) {
+          ADVANCED_OPEN = true;
+          setAdvOpen(true);
+        }
+      };
+
+      const renderField = (field) => h(Field, { key: field.key, t, field, snap, catalog, value: current(field), disabled, onEdit: edit });
+      const groups = normalGroups.map((group) => h("div", { key: group.label, style: s.group },
         h("div", { style: s.groupTitle },
           t(group.label),
           group.label === "cold" ? h(Hint, { text: t("coldWarn"), symbol: "!" }) : null),
-        group.fields.map((field) => h(Field, { key: field.key, t, field, snap, catalog, value: current(field), disabled, onEdit: edit }))));
+        group.fields.map(renderField)));
+      // The Advanced block: collapsed by default, its fields only built when expanded.
+      // Collapsing is purely visual - the values still load and save through FIELDS.
+      const advanced = advancedGroup ? h("div", { key: "advanced", style: s.group },
+        h("div", { style: s.advHead },
+          h("button", { type: "button", style: s.advToggle, "aria-expanded": advOpen, onClick: () => { const next = !advOpen; ADVANCED_OPEN = next; setAdvOpen(next); } },
+            h("span", { style: s.advCaret }, advOpen ? "▾" : "▸"),
+            h("span", { style: s.groupTitle }, t("advanced"))),
+          h(Hint, { text: t("advancedHint"), symbol: "!" })),
+        advOpen ? h("div", { style: s.advBody }, advancedGroup.fields.map(renderField)) : null) : null;
 
       return h("div", { style: s.root },
         props.ctx ? h(UpdateCard, { t, updateRemote: props.updateRemote }) : null,
         h("div", { style: s.field },
           h(Field, { t, field: FIELDS[0], snap, catalog, value: current(FIELDS[0]), disabled, onEdit: edit })),
         groups,
+        advanced,
         h("div", { style: s.footer },
           h("button", { type: "button", disabled: disabled || !dirty, style: Object.assign({}, s.btn, s.primary, disabled || !dirty ? { opacity: 0.5, cursor: "default" } : {}), onClick: save }, busy ? t("saving") : t("save")),
-          h("button", { type: "button", disabled: disabled || !dirty, style: Object.assign({}, s.btn, s.ghost, disabled || !dirty ? { opacity: 0.5 } : {}), onClick: () => { setEdits({}); setError(null); setSaved(false); } }, t("discard")),
-          saved ? h("span", { style: s.ok }, t("saved")) : null,
+          h("button", { type: "button", disabled: disabled || !dirty, style: Object.assign({}, s.btn, s.ghost, disabled || !dirty ? { opacity: 0.5 } : {}), onClick: () => { disarm(); setEdits({}); setError(null); setSaved(false); setRestored(false); } }, t("discard")),
+          h("button", { type: "button", disabled: disabled, style: Object.assign({}, s.btn, armed ? s.primary : s.ghost, disabled ? { opacity: 0.5, cursor: "default" } : {}), onClick: restore }, armed ? t("restoreConfirm") : t("restoreDefaults")),
+          saved || restored ? h("span", { style: s.ok }, saved ? t("saved") : t(dirty ? "restoreDone" : "restoreSame")) : null,
           error ? h("span", { style: s.err }, error) : null,
           snap.writable ? null : h("span", { style: s.note }, t("readOnly"))));
     }

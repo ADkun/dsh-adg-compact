@@ -721,6 +721,274 @@ test('renders the settings section even when the guarded remote proxy throws on 
   assert.doesNotMatch(source, /ctx\.remote\.adgcUpdate/)
 })
 
+test('the advanced block starts collapsed and holds the knobs nobody touches', () => {
+  const client = loadClient()
+  const { ctx, registered } = fakeContext()
+  client.apply(ctx)
+  const section = registered.find((entry) => entry.meta.name === 'settings.section')
+  const props = Object.assign({ t: (key) => key }, section.meta.inject())
+  const render = () => section.component(props)
+  const MOVED = ['protectMessages', 'noticeStep', 'retainRatio']
+
+  const collapsed = renderToText(render()).join('')
+  assert.match(collapsed, /advanced/, 'the block is on screen, to be opened')
+  assert.match(collapsed, /slimSkipTools/, 'the exemption list sits in the open slimming group')
+  for (const key of MOVED) assert.ok(!collapsed.includes(key), key + ' renders only inside the collapsed block')
+  // Collapsing is visual only: the values still load and save through FIELDS.
+  for (const key of MOVED) assert.ok(client.FIELDS.some((field) => field.key === key), key + ' stays in the form list')
+
+  // The header is a button that reports its own state; opening it is that click.
+  const walk = (node, hit) => {
+    if (!node) return null
+    if (Array.isArray(node)) { for (const child of node) { const got = walk(child, hit); if (got) return got } return null }
+    if (typeof node !== 'object' || !node.type) return null
+    if (hit(node)) return node
+    return typeof node.type === 'function' ? walk(node.type(node.props || {}), hit) : walk(node.children, hit)
+  }
+  const header = walk(render(), (node) => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  assert.ok(header, 'the advanced header is a toggle button')
+  assert.equal(header.props['aria-expanded'], false, 'collapsed is the default')
+  header.props.onClick()
+  const open = renderToText(render()).join('')
+  for (const key of MOVED) assert.ok(open.includes(key), key + ' shows once the block is open')
+  assert.match(open, /halfForcedRatio/, 'the half-forced knobs stay with them')
+})
+test('the restore button asks twice, then fills the form with the defaults; save applies them', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const { ctx, registered } = fakeContext()
+  const mutations = []
+  let refuse = false
+  // A deployment materialises every key through the schema defaults; four of
+  // them differ here, so the honest save after a restore writes exactly those.
+  const stored = Object.fromEntries(client.FIELDS.map((f) => {
+    if (f.kind === 'percent') return [f.key, Number(f.default) / 100]
+    if (f.kind === 'bool') return [f.key, f.default]
+    if (f.kind === 'number') return [f.key, Number(f.default)]
+    return [f.key, f.default]
+  }))
+  let snapshotValue = Object.assign({}, stored)
+  ctx.configForms = {
+    get: (ns) => ({ ns, getSnapshot: () => ({ status: 'ready', value: snapshotValue, writable: true, revision: 7 }), subscribe: () => () => {}, mutate: async (ops, revision) => { mutations.push({ ops, revision }); return !refuse } }),
+    whileServed: (namespaces, fn) => fn(),
+  }
+  client.apply(ctx)
+  const section = registered.find((entry) => entry.meta.name === 'settings.section')
+  const props = Object.assign({ t: (key) => key }, section.meta.inject())
+  const walk = (node, hit) => {
+    if (!node) return null
+    if (Array.isArray(node)) { for (const child of node) { const got = walk(child, hit); if (got) return got } return null }
+    if (typeof node !== 'object' || !node.type) return null
+    if (hit(node)) return node
+    return typeof node.type === 'function' ? walk(node.type(node.props || {}), hit) : walk(node.children, hit)
+  }
+  let mount = null
+  // Every lookup re-renders first: a pass re-anchors the fake React hook list
+  // at zero, so the walk reads the state the clicks actually wrote instead of
+  // whatever slots the previous walk's leftover index happens to point at.
+  const buttonWith = (label) => { mount.rerender(); return walk(mount.tree, (node) => node.type === 'button' && node.children && node.children[0] === label) }
+  const inputWith = (key) => { mount.rerender(); return walk(mount.tree, (node) => node.props && node.props.id === 'dsh-adg-compact-' + key) }
+  const advToggle = () => { mount.rerender(); return walk(mount.tree, (node) => node.type === 'button' && node.props['aria-expanded'] !== undefined) }
+  // Reading the tree walks it, and a walk must start from a fresh pass or it
+  // lands on whatever hook slots the previous walk left the index at.
+  const text = () => { mount.rerender(); return renderToText(mount.tree).join('') }
+  const fillByClickingTwice = () => {
+    const restore = buttonWith('restoreDefaults')
+    assert.ok(restore, 'the footer carries the restore button')
+    restore.props.onClick()
+    assert.deepEqual(mutations, [], 'the first click only arms the confirm - nothing is sent')
+    const armed = buttonWith('restoreConfirm')
+    assert.ok(armed, 'the armed button says exactly what the second click will do')
+    armed.props.onClick()
+    assert.deepEqual(mutations, [], 'filling the form sends nothing - save owns the request')
+    assert.ok(buttonWith('restoreDefaults'), 'the fill closes the confirm window instead of leaving it armed')
+  }
+
+  // Already at the defaults: the filled form has nothing to save, and the card
+  // says so rather than pointing at a save button that stays greyed out.
+  mount = render(section.component, props)
+  fillByClickingTwice()
+  mount.rerender()
+  const parked = text()
+  assert.match(parked, /restoreSame/, 'the card says there is nothing left to save')
+  assert.doesNotMatch(parked, /restoreDone/, 'it does not tell the user to press a button that is off')
+  assert.equal(buttonWith('save').props.disabled, true, 'a form already showing the defaults is not dirty')
+
+  // Four keys differ: the filled form reads as dirty, and save writes just those.
+  snapshotValue = Object.assign({}, stored, { minFoldTokens: 123, softGrowthRatio: 0.2, slimSpillSkipTools: 'bash', enabled: false })
+  mount = render(section.component, props)
+  // The advanced block ships collapsed; open it so every field is on screen and
+  // the fill can be checked against all of them, not just the visible groups.
+  mount.rerender()
+  const advHead = advToggle()
+  assert.ok(advHead, 'the advanced header is a toggle button')
+  advHead.props.onClick()
+  fillByClickingTwice()
+  for (const f of client.FIELDS) {
+    if (f.kind === 'model' || f.kind === 'effort') continue
+    const input = inputWith(f.key)
+    if (f.kind === 'bool') assert.equal(input.props.checked, true, f.key + ' shows its default')
+    else assert.equal(input.props.value, String(f.default), f.key + ' shows its display-unit default')
+  }
+  assert.match(text(), /restoreDone/, 'a dirty form is told to press Save')
+  const save = buttonWith('save')
+  assert.equal(save.props.disabled, false, 'the filled form reads as dirty')
+  save.props.onClick()
+  await flush()
+  assert.equal(mutations.length, 1, 'saving applies the filled defaults')
+  {
+    const { ops, revision } = mutations[0]
+    assert.equal(revision, 7, 'the save carries the snapshot revision, like any save')
+    // The ops come from the client's own realm, so compare their contents as text.
+    assert.equal(ops.map((op) => op.path[0]).sort().join(','), 'enabled,minFoldTokens,slimSpillSkipTools,softGrowthRatio', 'only keys that differ from the snapshot are written')
+    const find = (key) => ops.find((op) => op.path[0] === key)
+    assert.equal(find('enabled').value, true)
+    assert.equal(find('minFoldTokens').value, 8000, 'a number arrives in storage units')
+    assert.equal(find('softGrowthRatio').value, 0.1, 'a percent arrives stored: the form value divided by 100')
+    assert.equal(find('slimSpillSkipTools').value, 'read, glob')
+  }
+
+  // Arming the confirm is not a change, and neither is letting it expire: the
+  // "Saved" note the last save left has to survive both.
+  assert.match(text(), /saved/, 'the save left its note')
+  buttonWith('restoreDefaults').props.onClick()
+  assert.match(text(), /saved/, 'arming the confirm does not drop the note')
+  clock.advance(4500)
+  assert.match(text(), /saved/, 'nor does the window expiring')
+
+  // A default that lives in the collapsed advanced block would be written blind,
+  // so filling one opens the block: the change is on screen before any save.
+  mutations.length = 0
+  snapshotValue = Object.assign({}, stored, { retainRatio: 0.3 })
+  mount = render(section.component, props)
+  // The block was opened by the previous scenario; fold it again first.
+  const still = advToggle()
+  if (still.props['aria-expanded']) { still.props.onClick(); mount.rerender() }
+  assert.equal(advToggle().props['aria-expanded'], false, 'the block starts collapsed')
+  fillByClickingTwice()
+  assert.equal(advToggle().props['aria-expanded'], true, 'a hidden default opens the block it hides in')
+  assert.equal(inputWith('retainRatio').props.value, '16', 'the restored ratio is visible before anything is written')
+  buttonWith('save').props.onClick()
+  await flush()
+  assert.equal(mutations.length, 1)
+  assert.equal(mutations[0].ops.map((op) => op.op + ' ' + op.path[0]).join(','), 'set retainRatio')
+  assert.equal(mutations[0].ops[0].value, 0.16, 'the share is stored at its own resolution')
+
+  // An empty picker means "follow the session", which the schema spells as unset:
+  // writing "" would store a value where the default is the absence of one.
+  mutations.length = 0
+  snapshotValue = Object.assign({}, stored, { summaryModel: 'acme/pro', summaryEffort: 'high' })
+  mount = render(section.component, props)
+  fillByClickingTwice()
+  buttonWith('save').props.onClick()
+  await flush()
+  assert.equal(mutations.length, 1)
+  assert.equal(mutations[0].ops.map((op) => op.op + ' ' + op.path[0]).sort().join(','), 'unset summaryEffort,unset summaryModel', 'the two pickers are cleared, not blanked')
+
+  // The spill list ships a non-empty default ("read, glob"), so its empty box is
+  // a value the user meant: unsetting it would put the default straight back.
+  mutations.length = 0
+  snapshotValue = Object.assign({}, stored)
+  mount = render(section.component, props)
+  inputWith('slimSpillSkipTools').props.onChange({ target: { value: '' } })
+  buttonWith('save').props.onClick()
+  await flush()
+  assert.equal(mutations.length, 1)
+  assert.equal(mutations[0].ops.map((op) => op.op + ' ' + op.path[0]).join(','), 'set slimSpillSkipTools', 'an emptied list is written, not unset')
+  assert.equal(mutations[0].ops[0].value, '', 'and it is written empty')
+
+  // A refused save must not leave "press Save" standing next to the error.
+  refuse = true
+  mutations.length = 0
+  snapshotValue = Object.assign({}, stored, { minFoldTokens: 123 })
+  mount = render(section.component, props)
+  fillByClickingTwice()
+  assert.match(text(), /restoreDone/)
+  buttonWith('save').props.onClick()
+  await flush()
+  const refused = text()
+  assert.match(refused, /saveFailed/, 'the card names the failure')
+  assert.doesNotMatch(refused, /restoreDone/, 'and drops the advice that no longer holds')
+  buttonWith('restoreDefaults').props.onClick()
+  assert.match(text(), /saveFailed/, 'arming the confirm leaves the error up until the second click')
+
+  // Any other move cancels the armed confirm: the next click cannot land on a
+  // two-click button the user thinks is a one-click one.
+  refuse = false
+  snapshotValue = Object.assign({}, stored)
+  mount = render(section.component, props)
+  buttonWith('restoreDefaults').props.onClick()
+  assert.ok(buttonWith('restoreConfirm'), 'the first click arms it')
+  inputWith('minFoldTokens').props.onChange({ target: { value: '9000' } })
+  assert.ok(buttonWith('restoreDefaults'), 'a retype disarms it again')
+})
+
+test('a share typed with decimals is a change, not a rounding difference', async () => {
+  const { client, render } = loadWithHooks()
+  const { ctx, registered } = fakeContext()
+  const mutations = []
+  const stored = Object.fromEntries(client.FIELDS.map((f) => {
+    if (f.kind === 'percent') return [f.key, Number(f.default) / 100]
+    if (f.kind === 'bool') return [f.key, f.default]
+    if (f.kind === 'number') return [f.key, Number(f.default)]
+    return [f.key, f.default]
+  }))
+  let snapshotValue = Object.assign({}, stored)
+  ctx.configForms = {
+    get: (ns) => ({ ns, getSnapshot: () => ({ status: 'ready', value: snapshotValue, writable: true, revision: 3 }), subscribe: () => () => {}, mutate: async (ops, revision) => { mutations.push({ ops, revision }); return true } }),
+    whileServed: (namespaces, fn) => fn(),
+  }
+  client.apply(ctx)
+  const section = registered.find((entry) => entry.meta.name === 'settings.section')
+  const props = Object.assign({ t: (key) => key }, section.meta.inject())
+  const walk = (node, hit) => {
+    if (!node) return null
+    if (Array.isArray(node)) { for (const child of node) { const got = walk(child, hit); if (got) return got } return null }
+    if (typeof node !== 'object' || !node.type) return null
+    if (hit(node)) return node
+    return typeof node.type === 'function' ? walk(node.type(node.props || {}), hit) : walk(node.children, hit)
+  }
+  let mount = render(section.component, props)
+  const input = (key) => { mount.rerender(); return walk(mount.tree, (node) => node.props && node.props.id === 'dsh-adg-compact-' + key) }
+  const save = () => { mount.rerender(); return walk(mount.tree, (node) => node.type === 'button' && node.children && node.children[0] === 'save') }
+
+  // Retyping what the box shows is not a change.
+  input('forceFoldAt').props.onChange({ target: { value: '80' } })
+  assert.equal(save().props.disabled, true, 'the same share typed again is not dirty')
+
+  // 80.1% against a stored 0.8 is. Rounding both sides to whole percents used to
+  // read it as unmodified, so the value never left the page. 80.1/100 is one of
+  // the inputs that lands on a float artefact (0.8009999999999999), so this also
+  // pins the rounding that keeps config.yaml clean.
+  input('forceFoldAt').props.onChange({ target: { value: '80.1' } })
+  assert.equal(save().props.disabled, false, 'a decimal is a change')
+  save().props.onClick()
+  await flush()
+  assert.equal(mutations.length, 1)
+  assert.equal(mutations[0].ops[0].value, 0.801, 'and it is stored cleanly, not as a float artefact')
+
+  // What save wrote is what the box shows next time: 0.801 reads back as 80.1.
+  // Showing it as 80 would make the next retype look like a change and quietly
+  // drop the fraction the user just set.
+  snapshotValue = Object.assign({}, stored, { forceFoldAt: 0.801 })
+  mount = render(section.component, props)
+  assert.equal(input('forceFoldAt').props.value, '80.1', 'the stored share reads back with its decimals')
+  assert.equal(save().props.disabled, true, 'and reading back is not a change')
+})
+test('the exemption list explains the tools it need not carry', () => {
+  // The defaults are already protected, so the list ships empty and the hint is the
+  // only place those names appear - delete it and the feature reads as a blank box.
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const { zh, en } = ctx.dictionaries
+  for (const text of [zh.slimSkipToolsHint, en.slimSkipToolsHint]) {
+    for (const name of ['unfold', 'recall', 'fold', 'budget', 'delay']) assert.match(text, new RegExp(name))
+  }
+  assert.match(zh.slimSkipToolsHint, /免暂存/, 'the two lists are told apart in the hint')
+  assert.match(en.slimSkipToolsHint, /spill/, 'the two lists are told apart in the hint')
+  assert.equal(client.FIELDS.filter((field) => field.key === 'slimSkipTools').length, 1)
+})
+
 test('the model menu keeps a removed model visible instead of letting it pose as the first', () => {
   // A summary model kept in settings can outlive the catalog entry it named. A
   // React controlled <select> whose value matches no option does NOT render
