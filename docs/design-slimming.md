@@ -14,12 +14,14 @@ last_reviewed: 2026-12-12
 `slim` 一次调用把每个裁剪单元作一条 item 放帧头（`id`、`len` = 该单元 UTF-8 字节数、可选 `exit_code` / `is_recall`），把各单元字节按序拼接放 payload；内核按 `len` 顺序切 payload，回每条单元一个 outcome（`mode` / `before` / `after` / `char_cut`，被削的再带 `len`），并把被削单元的字节按序拼回 payload。这套「顺序 / `len` 是字节数 / `none` 不占字节」的契约收在 `package/lib/slim-protocol.mjs` 两个纯函数：`slimRequest(units, { exitCode, recall })` 负责编码，`slimDecode(body, payload, count)` 负责解码（`id` 与索引不符、`len` 越界、数量或 `mode` 不符都抛，调用方据此跳过这次裁剪而不是拼错字节）。职责分居两侧：削到哪、是否行内 `char_cut` 由内核定；`spill` / 整行退回 / 恢复提示这套处置由 JS 定（只有它知道 session 与免暂存清单）。`is_error` 是内核的后备开关（错误不削），但 JS 侧失败已在入口 `result.isError` 整体拦下，故目前从不逐条下发。
 
 ## 切口标记（模型可见）
-- **按行裁剪**（generic / log / code / diff / table / jsonl）：写明「省略的原始行范围 + 行数 + 约 token 数」，英文、只描述省略了多少。
-- **结构性 JSON 收缩**：按 item / 字符计数并标省略量（解析后无行范围可言）。
-- **单一超长行**按字符保留头 260 / 尾 100 并标出省略字符数——即便该长行还伴随状态行或结尾空行也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。
-- **恢复提示**：已暂存的追加块号与 `unfold` 用法（`[use unfold <block> to read the elided content above]`，整行省略可加 `from_line/to_line` 取一段）；未暂存的追加「带范围重读」。
+- **分工**：内核只写「切了什么」——一段英文前缀（`… N lines elided …` / `… N chars elided …` / `… N more items …`）紧跟一个机器描述符 `\uE000<kind>:<fields>\uE001`（kind：`L` 原文行范围、`B` 仅块号（派生缓冲区，无原文行号）、`C` 省略字符数、`I` items、`S` 字符串字数；私用区字符，能穿过字节载荷与 JSON 字符串）。**取回提示与最终样式由 JS 渲染**（`index.js` 的 `renderCutMarkers`）——拿得到块号就按 kind 补块号/子区间、拿不到就退回重读或原括号，与「spill / 整行退回 / 恢复提示归 JS」的分工一致。
+- **按行裁剪**（generic / log / code / diff / table / jsonl）：`L` 描述符带**原文（存块）行范围**（first/last）与约 token 数。内核在 `lossless` 时同步记下「每条输出行来自哪些原文行」的 origin 映射，折叠重复行 / 合并空行造成的行号收缩都会映射回原文行号——所以 `from_line/to_line` 切片与暂存原文逐行一致。派生缓冲区（如 stderr 尾段、兜底头尾）没有原文行号，发 `B`（仅块号，整块取回）。
+- **结构性 JSON 收缩**：`I`（items）与 `S`（字符串字数）描述符；解析后无行范围可言。
+- **单一超长行**按字符保留头 260 / 尾 100，`C` 描述符带省略字符数与总字数——即便该长行还伴随状态行或结尾空行也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。
+- **恢复提示内联、精确子区间、不重复**：JS 把每个描述符就地渲染成把手，放在**省略处**而非内容末尾（末尾离缺口太远，实测模型宁可重读也不回头用它）。已暂存 + `L`：`… N lines elided (~T tokens)[unfold <block> from_line A to_line B] …`（行号即原文行号，切片逐行精确）；已暂存 + `B`/`C`/`I`/`S`：`[unfold <block> to retrieve]`（整块，逐字节准确）；重读类工具（read/glob，不暂存）：`[re-read with offset/limit, lines A–B]`（`B` 则 `[re-read with offset/limit or re-run narrower]`）；暂存失败（非重读工具）：`(lines A–B, ~T tokens)`（`B` 则 `(~T tokens)[re-run narrower or re-read a narrower range]`）。行号只出现在把手一处，不再于内容末尾追加。
 
 ## 两段式与保留算法
+- **入口先放行**：本插件自己的五个工具、`result.isError`、非文本结果在入口原样返回；配置的 `slimSkipTools`（免减重工具列表）再整条放行——不裁剪、不暂存、不加把手。它与 `slimSpillSkipTools`（免暂存）是两回事：后者仍裁剪，只是不落盘、给的是重读提示。
 - **lossless 恒做**（`≥512` 字节、非报错 / 检索 / 非零退出）。
 - **lossy 仅在 token 超过 `slimThresholdTokens`（默认 `4096`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
 

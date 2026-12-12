@@ -13,7 +13,7 @@ last_reviewed: 2026-12-12
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 302 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 310 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -122,6 +122,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-T07 | 提醒 | 软首阈值随窗口缩放并止于 softGrowthCeiling | — | `plugin.test`「the soft threshold scales with the window and stops at the ceiling」 |
 | T-T08 | 提醒 | 未理睬则逐档升级（软→半强制→强制），语气更直白；软提醒只谈检查点 | I51 | `plugin.test`「the unheeded ladder escalates soft, half-forced, then forced」；`fold.test`「a reminder is a checkpoint, never an ending」 |
 | T-T09 | 提醒 | 步长过宽被钳到软首阈值；无读数时不发 | — | `plugin.test`「a step wider than the first threshold is clamped to it」/「the growth notice stays silent without a meter」 |
+| T-T14 | 提醒（手动半强制） | 配置 halfForcedRatio/Ceiling>0：跳过软提醒、第一档即半强制、delay 拒绝、其后按一个 T2 升强制；窗口未知或只填上限时用绝对上限 | I54 | `reminder.test`「a configured half-forced threshold skips the soft rung and refuses delay」/「a half-forced ceiling alone is an absolute threshold when the window is unknown」 |
 | T-T10 | 强制折叠 | 到点自己折；折不动只记日志，不拦这一步 | R14 | `plugin.test`「a forced fold that cannot run leaves the step alone」 |
 | T-T11 | 增长状态 | 重启（新进程、空缓存）后按归档基线续算，增长不归零 | I29 | `plugin.test`「a restart continues the growth of a session instead of starting from zero」；`fold-e2e`「a real fold persists the baseline, and a resumed session continues from it」 |
 | T-T12 | 增长状态 | 分叉与子代理都不继承父基线（平台不向插件暴露用户分叉的父 id），首步各以自身 token 起算 | I30 | `plugin.test`「a forked session starts from its own token, not its parent's」/「a subagent session does not inherit the baseline of its parent」 |
@@ -134,7 +135,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-S01 | 软提醒（第 1 档） | 增长到软首阈值即发一条英文软提醒；软提醒只作第 1 次、同档一次性 | I51 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」；`fold.test`「the soft reminder and the delay reply carry real numbers」 |
 | T-S02 | delay | 1–99% 把第 2 次（半强制）提醒重排为 grown×100/p 并按新阈值触发；仅在软提醒之后、每周期最多一次；100 回 fold、0 拒绝估值、非数字报错 | I53 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」/「delay refuses the two ends and cannot schedule」 |
 | T-S03 | 升级与关闭排期 | 未 delay 则按 T1+step 升到半强制、再每 step 升强制；半强制后 delay 一律拒绝 | I51 / I52 | `plugin.test`「the unheeded ladder escalates soft, half-forced, then forced」/「the half-forced rung closes scheduling for the rest of the cycle」/「delay after the second rung reports scheduling is closed」 |
-| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I53 | `reminder.test`（12 例） |
+| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I54 | `reminder.test`（14 例） |
 | T-S05 | 窗口未知 | measure 的 window=0 时 T1=softGrowthCeiling、step=T1、forceFoldAt 不生效、文案省百分比 | I31 | `reminder.test`「an unknown window falls back to the soft ceiling as the absolute anchor」 |
 
 ### 摘要请求
@@ -179,6 +180,8 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
+| T-C23 | 界面 | 「高级」块默认折叠、正文不渲染（值仍随 FIELDS 载入与保存，折叠只是视觉）；点标题即展开，露出保护条数 / 再提醒间隔 / 半强制阈值 / 尾部比例；展开态是模块级量，DSH 存活期保持不变、整页刷新重置 | — | `client.test`「the advanced block starts collapsed and holds the knobs nobody touches」；`config.test`「the knobs nobody touches by default live in the advanced group」 |
+| T-C24 | 界面 | 页脚「还原默认」两段式确认：两击都只改表单不发请求——第二击把全部字段填回描述源默认值（显示单位），高级组有键要变就先展开让人看见；全一致时提示无需保存且保存键保持禁用，有差量才提示按「保存」生效；按「保存」走现有差量（percent ÷100 落库、保留两位小数、与当前一致的键不发 op；空串只在默认值也空时落 unset，默认值非空的键留空写空串）；保存被拒时那句提示随之撤掉，手改或放弃修改都收回确认态 | — | `client.test`「the restore button asks twice, then fills the form with the defaults; save applies them」「a share typed with decimals is a change, not a rounding difference」 |
 | T-D01 | 版本 | 版本按数字比较，正式版高于预发布；四个发布目标都有三元组 | — | `update.test`「versions compare numerically and a release beats its prerelease」/「every release target this project builds has a mapping」 |
 | T-D02 | 压缩包 | 能从发布 zip 里读出内核；插件 tgz 解到 `package/`，越界条目被拒 | I25 | `update.test`「a kernel is read out of the release zip」/「a plugin tarball is read back, package prefix and all」/「a plugin tarball unpacks under package/ and refuses to escape it」 |
 | T-D03 | 自更新 | 只替换旧版本发布过的文件，保留下载的内核等未发布文件 | I25 | `update.test`「installing over an old package replaces shipped files and keeps what it never shipped」 |
@@ -224,6 +227,8 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 ## 人工 review 项
 
 机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R26 是两件事，别混。
+
+真机折叠在独立 DSH 实例里的复现步骤与本次留档见 [testing-guide-real-machine](testing-guide-real-machine.md)（M-1）。
 
 | ID | 判据 | 判定人 |
 | --- | --- | --- |

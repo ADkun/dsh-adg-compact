@@ -18,17 +18,17 @@ last_reviewed: 2026-12-11
 
 | 目标 | 验收判据 | 状态 | 关联 |
 | --- | --- | --- | --- |
-| 首个正式版 1.0 | ① `v1.0.0` 的 Release 附四平台二进制、插件 tgz 与 `SHA256SUMS.txt`，任一内核资产解压后 `adgc selftest` 14 项全过 ② M-4 在 Linux 与 macOS 各有一份真机留档 ③ 工具 schema、配置 20 键、归档块格式、`adgcUpdate` 四方法契约在 0.x 末次发布后无破坏性改动 | approved | docs/releasing.md |
+| 首个正式版 1.0 | ① `v1.0.0` 的 Release 附四平台二进制、插件 tgz 与 `SHA256SUMS.txt`，任一内核资产解压后 `adgc selftest` 14 项全过 ② M-4 在 Linux 与 macOS 各有一份真机留档 ③ 工具 schema、配置键、归档块格式、`adgcUpdate` 四方法契约在 0.x 末次发布后无破坏性改动 | approved | docs/releasing.md |
 | 收录进 dsh-market，插件页直接点击安装 | dsh-market 索引收录本插件，选定版本点击安装后正常启用 | approved | README 安装、docs/releasing.md |
 | 全面复盘统计页（跨会话 / 跨时间的折叠与减重总览） | 一个只读页面按时间与会话聚合折了几次、裁了几次、省多少 token 并可导出；数据全部取自既有 `session_stats` / `blocks`，不新增写入路径 | needs-decision | — |
 
-### 工具输出减重的行号边界（一处已知，暂不修）
 
-0.4.1 起行内字符截断改为行内标记、必须暂存（ToolSpill·I21），整行 gap 的 `lines A–B` 不会再被字符截断撑大。仅剩一处会让行号相对原文件漂移，暂不修：`lossless` 把连续空行并成一条、把 ≥3 条相同的行折成一条（标 `repeated N times`；原「长度 ≥8」门槛已删，短行也会折，行号漂移面更大，仍暂不修），此后 gap 行号按清洗后的行计，相对原文件会偏。原先记录的“单行文档在 `json_cut` 内结构收缩后无可重读区间”已在 0.4.1 一并处理：这类收缩现标记为字符级并强制暂存（代价是每份大 JSON 的 read 多写一条 spill），可由 `unfold` 取回。
 
 ## 待决策
 
-无。
+| 目标 | 验收判据 | 状态 | 关联 |
+| --- | --- | --- | --- |
+| 内核与 JS 的职责边界重排：内核只产结构化事实（切了什么），面向模型的呈现/措辞/取回一律由 JS 渲染 | 切口标记「描述符化 + JS 渲染」是已落地的首例；逐项排查仍在内核里生成「面向模型文本」的位置并评估迁移，每迁一处都要有对应单测且 `slim` 字节契约不变 | needs-decision | docs/design-slimming.md |
 
 ## 明确不做
 

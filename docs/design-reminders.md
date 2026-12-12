@@ -37,7 +37,11 @@ last_reviewed: 2026-12-12
 - 第 3 档及以后（强制）：从第 2 档的落点起，每再涨 `step` 升一档，措辞一次比一次直白，但都不说"收工"（措辞红线见 [design](design.md) 的 R7）。
 - 绝对兜底：`tokens / window ≥ forceFoldAt`（默认 0.8）时不经模型、直接强制折叠一次；失败只记日志、不拦这一步。窗口未知时这条按 I31 不生效（没有占用可比），由上面的绝对上限阶梯顶住。
 
+### 手动钉死半强制阈值（特殊场景）
+默认 `halfForcedRatio`/`halfForcedCeiling` 都为 0 = 自动阶梯。任一 > 0 即进入手动模式：跳过软提醒、第一档就是半强制、`delay` 一律拒绝，其后每再涨一个步距（`step = noticeStep>0 ? min(noticeStep,T2) : round(T2)`）升一档强制。阈值 `T2 = max(minFoldTokens, min(窗口×ratio, ceiling))`，比例与上限各 0 = 不参与，窗口未知或只填上限时用上限。默认不建议开启。见 design 的 R27、testing-guide 的 T-T14 与 I54。
+
 ## 不变量（阶梯部分）
 - I51 一次性与重置：同一周期每档只发一次（`notices` 单调递增），绝不每步重复刷屏；任意折叠重置基线并清空阶梯（`notices` / `threshold` / `next` / `delayed` 全清），下一次从软提醒重新开始。
 - I52 升级而非并列：一次 `agent/pre-step` 只出一条消息，档位由 `notices` 决定，绝不并列两条。
 - I53 delay 的边界：`delay` 仅在软提醒已发之后可用、每周期最多生效一次（`delayed` 一旦置真，第二次返"已排期"）；第 2 档（半强制）一旦触发（`notices ≥ 2`），`delay` 一律返"半强制已触发、立即 fold"，不再排期。`next = grown × 100 / percent` 恒 ≥ 当前 `grown`（`percent ≤ 100`），故不会把提醒排到过去；`next` 一律以绝对 `grown` 记录，重启、换窗口后仍按"距基线的增长"比较。
+- I54 手动半强制阈值一旦配置（任一 > 0），软提醒永不出现、`delay` 恒拒绝、第一档即半强制，其后按 T2 起的步距升级；任意折叠重置后仍从该半强制阈值重新起算。默认 0/0 时手动模式关闭，走 I51–I53 的自动阶梯。
