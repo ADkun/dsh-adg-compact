@@ -37,7 +37,9 @@ last_reviewed: 2026-12-13
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
 5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
-6. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `package/bin/`），起一个 headless 会话折一次。
+6. **干净 profile 装一遍**：市场那条入口和设置页自更新不是同一条路——市场装的是稳定名那个 URL，只有这一步能证明它真能装上。
+   `dsh plugin --profile <新名字> add https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz` 应落在这次发布的版本号上，且不需要 `allowBuilds` 授权；再 `dsh --profile <新名字> --dump-config` 里 `dsh-adg-compact` 已挂载、`compaction-basic` 让位。已有 `link:` 的开发树不算数，那个 profile 留着当下一版的试验田就行。
+7. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `package/bin/`），起一个 headless 会话折一次。
 
 ## CI 的三个阶段
 
