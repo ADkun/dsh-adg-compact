@@ -38,9 +38,9 @@ const END = '    // <icon:end>'
 // would need a second, light-background variant to stay legible.
 const FILLED = {
   viewBox: '0 0 180 180',
-  tile: { width: 180, height: 180, rx: 40, fill: '#0F1620' },
-  ring: { x: 1, y: 1, width: 178, height: 178, rx: 39, stroke: '#1E2A38' },
-  sheet: { d: 'M50 44 H112 L130 62 V140 H50 Z', fill: '#16202C', stroke: '#3A4C60', weight: 5 },
+  tile: { width: 180, height: 180, rx: 40, fill: '#1B2534' },
+  ring: { x: 1, y: 1, width: 178, height: 178, rx: 39, stroke: '#33455C' },
+  sheet: { d: 'M50 44 H112 L130 62 V140 H50 Z', fill: '#1B2633', stroke: '#3A4C60', weight: 5 },
   fold: { d: 'M112 44 L130 62 H112 Z', fill: '#F0B46B' },
   rules: [
     { x: 64, y: 78, width: 50, height: 8, rx: 4, fill: '#41566D' },
