@@ -13,7 +13,7 @@ last_reviewed: 2026-12-12
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 249 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 254 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -110,29 +110,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 ### 工具结果减重
 
-| ID | 对象 | 断言 | 不变量 | 载体 |
-| --- | --- | --- | --- | --- |
-| T-S01 | Slim | 宽结果被削、头尾保留、其余字段原样 | — | `plugin.test`「slims a large text result and keeps the rest of the decision」 |
-| T-S02 | Slim | 小结果、失败结果、本插件自己的输出不动 | R10 | `plugin.test`「leaves small results, failures and its own output alone」/「a failed command keeps its output, and a search result is never cut」 |
-| T-S03 | Slim | 门槛以 token 计，调大就放行更多 | — | `plugin.test`「the threshold is in tokens, and a bigger setting lets more through」 |
-| T-S04 | Slim | 多块结果逐块判断，只削宽的那些 | — | `plugin.test`「a multi-block result keeps its blocks and only shortens the wide ones」 |
-| T-S05 | Slim | 报错、非零退出、检索类不削；进度条与 ANSI 无损；坏 UTF-8 不 panic | R10 | `adgc` 的 `slim::tests` 多条 |
-| T-S06 | Slim 观测层 | 每次裁剪切口写明「原始行范围 + 行数 + 约 token」（所有形状统一） | — | `adgc` 的 `slim::tests::marker_names_the_line_range` |
-| T-S07 | Slim 观测层 | 单一超长行无内部分行时按字符留头 260 / 尾 100 并标省略字符数 | — | `adgc` 的 `slim::tests::one_huge_line_is_char_truncated` |
-| T-S08 | Slim 形状 | diff 保留每个 `diff --git` 与 `@@` 头；表格被识别，超门槛时按头尾裁到 ≤ 门槛（保表头） | — | `adgc` 的 `slim::tests::diff_keeps_every_hunk_header`、`shape::tests::detects_table`、`table_shape_lands_under_the_threshold` |
-| T-S09 | ToolSpill | 大输出被削后原文进 `tool_spill`，`unfold` 按块号字节级取回 | I18 / I20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」 |
-| T-S10 | ToolSpill | 免暂存清单内的工具（默认 read/glob）**整行裁剪**只裁剪不落盘；`recall` 与 `stats` 看不见 spill | I19 | `plugin.test`「a read result is trimmed but never spilled」；`kernel.test`「a spilled tool result stays out of stats and search」 |
-| T-S11 | ToolSpill | 行内字符截断不可由更窄重读恢复，故**一律落盘**（即便工具在免暂存清单）；落盘不可得时原样输出整行，绝不呈现不可取回的有损文本 | ToolSpill·I21 | `plugin.test`「a read result with one huge line is archived, so the cut line reads back whole」/「a character cut with nowhere to archive it is handed back whole」；`adgc` 的 `slim::tests::a_char_cut_is_marked_for_archiving` |
-| T-S12 | Slim 观测层 | 行内字符标记不增删行，切口行范围只引用真实行号 | — | `adgc` 的 `slim::tests::char_cut_keeps_line_numbers_true` |
-| T-S13 | Slim | lossy 尽量保留到门槛：大日志保住中间 ERROR，结果不超门槛也不塌成残片（碎片 >32 段退连续头尾） | R20 | `adgc` 的 `slim::tests::a_big_log_keeps_its_middle_error_and_lands_near_the_budget` |
-| T-S14 | Slim | ≥3 条相同短行也折成一条（无长度门槛） | R20 | `adgc` 的 `slim::tests::repeated_short_lines_collapse_without_a_length_floor` |
-| T-S15 | Slim 形状 | 代码形状（800 小函数）在默认门槛下 after ≤ 门槛（保骨架/错误行，必要时退 generic 头尾） | R20 | `adgc` 的 `slim::tests::code_shape_lands_under_the_threshold` |
-| T-S16 | Slim 形状 | 表格 2000 行超门槛后裁到 ≤ 门槛且保留大半表体（非塌成残片） | R20 | `adgc` 的 `slim::tests::table_shape_lands_under_the_threshold` |
-| T-S17 | Slim | 宽 JSON 对象转储（4000 键 pretty）超门槛后按字符兜底到 ≤ 门槛，不被结构性收缩原样放过 | R20 | `adgc` 的 `slim::tests::a_wide_pretty_json_dump_lands_under_the_threshold` |
-| T-S18 | Slim | 超大 `[stderr]` 尾段也被压到 ≤ 门槛（不再无界追加）；错误/告警密集的尾段同样退连续头尾到 ≤ 门槛 | R20 | `adgc` 的 `slim::tests::a_huge_stderr_tail_is_bounded`、`an_error_dense_stderr_tail_is_bounded` |
-| T-S19 | Slim | 门槛边缘(夹具 8192)的表被裁到 ≤ 门槛，不退成 mode=none 原样 | R20 | `adgc` 的 `slim::tests::a_table_over_the_threshold_is_trimmed_not_returned_whole` |
-| T-S20 | Slim → 台账 | 削瘦被记进台账（次数 / 省下的 token / 段数；裁省按平台 `estimateMessage` 计，与横幅、占用环同源）；小到不用削的结果不记；同一归档重载后仍读得回 | SessionStats·I37 / ·I38 / ·I39 | `plugin.test`「a trim lands in the ledger the composer strip reads」/「a result too small to cut is not counted」/「a reloaded plugin reads its counters back out of the archive」 |
-| T-S21 | ToolSpill → 清理 | 删本地已删会话整卷（blocks / tool_spill / state / stats / sessions）与超龄 spill，保留仍存在会话的块与新鲜暂存；live 集未知时只按龄清、不清孤儿 | R24 | `adgc-store` 的 `cleanup_tests::purges_deleted_sessions_and_aged_spills_but_keeps_live` / `unknown_live_set_only_trims_by_age` |
+Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-slimming.md)。
 
 ### 触发时机（冷路 / 强制折叠 / 提醒）
 
@@ -224,7 +202,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | --- | --- | --- |
 | 四事件顺序与 `shadowedSeqs` | 平台的日志读取器（下次加载会话时） | T-R01、T-R02 |
 | `shadowedTokenCount` 的口径 | `dsh-token-meter` 的影子计价 | T-R03 |
-| 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | T-S01 |
+| 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | [testing-guide-slimming](testing-guide-slimming.md) 的 T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
 | 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04 |
 | 三个服务的方法与返回形状 | 设置页更新卡、折叠状态条与会话台账（`client.js` 的 `REMOTE_CONTRIBUTION`，三个命名空间共用一次 `$mount`） | T-D07、T-C12、T-C14、`client.test` |
@@ -274,12 +252,13 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | M-16 | 通过 | 独立 web profile（adgcleanweb，link: 开发树、归档隔离、minFoldTokens 600）：设置→上下文折叠→清理面板可见（天数额 30、`?` 说明已删会话数据也会删）；点「立即清理」变「再点一次确认」，4 秒不点自动退回；两次点完显示「已清理 1 个已删会话、2 段暂存、1 个折叠块，释放 68」。归档核对：孤儿块/孤儿暂存/活会话 40 天老暂存均删，活会话折叠块与新暂存保留，sessions 仅剩活会话。 |
 | M-17 | 通过 | 真 web GUI（web profile，package 以 `link:` 指向开发树）：手机尺寸 390×844 下输入框下方只剩宿主自己的两枚读数与占用环，统计条整条不在；同一页面把视口按 1666 → 600 → 390 → 640 → 1666 逐档改并触发 `resize`，统计条严格按 640 阈值显隐（600 / 390 不在，640 / 1666 在「折 1 裁 113 压 167.1k」），全程未重挂载；`documentElement.scrollWidth == innerWidth`，无横向溢出。窄屏行宽 358px（=390 − 两侧各 16px）下宿主两枚读数的可见宽度从 33px / 44px 回到 91px / 111px——让出来的正是统计条那 113px |
 
-| 项 | 结果（v0.12.0–v0.13.0、v0.15.0–v0.15.3 · 本机 Windows · 2026-12-11–12 · 每行自述版本 · M-10 / M-12 沿用 v0.3.1） | 复核做法与判据 |
+| 项 | 结果（v0.12.0–v0.13.0、v0.15.0–v0.15.3、v0.16.0 之后 PTC 分块 · 本机 Windows · 2026-12-11–12 · 每行自述版本 · M-10 / M-12 沿用 v0.3.1） | 复核做法与判据 |
 | --- | --- | --- |
 | M-18 | 通过 | 关掉 DSH → 删掉 `<DSH_HOME>\state\dsh-adg-compact\bin\adgc.exe` → 重启：输入框上方出现红条「内核未安装：折叠与减重都要靠它，点「安装」下载一次，装完下一次调用即生效。」+「安装」；点「安装」后文案换成「正在安装内核：装完下一次调用即生效。」、按钮变「正在下载内核…」且不可再点；约 6 秒后改说「内核已安装，下一次调用即生效。」并自行消失；随后折一次走通，宿主全程未重启。三态截图留档在会话里（缺内核 / 安装中 / 已安装） |
 | M-1（引擎路） | 通过 | v0.13.0 之后的引擎适配层：headless 真 profile resume 会话，探针经 `ctx.compaction.compactNow` 走真 `runMaintenance` 折一次；四件套落盘后平台校验器 `assertReleasedV4Relationships` 接受，surface 上的笔记是带 `sourceCommandId` 的 checkpoint；引擎注册行在真机日志可见 |
 | M-9 | 通过（断网那一支；非 link 安装的「更新」分支仍未做，沿用 v0.11.0 口径） | v0.13.0，Karing TUN 在跑、系统代理本就关着（ProxyEnable=0，插件只走直连）：hosts 把 `api.github.com`、`gh-proxy.com`、`gh-proxy.net` 三个域名指到 127.0.0.1（直连与两个默认镜像全断——v0.13.0 已发布，任一镜像活着都会变成成功路径），`ipconfig /flushdns`，重启 dsh。琥珀条点「更新」后几秒内显示「连不上 GitHub，这次没能完成；网络通了再试一次」（127.0.0.1 秒拒，不等 12 秒超时），设置页错误行同一张表同一句话，按钮按原动词还回，全程不出现「v0.13.0 还没有发布」；M-18② 的过期态同屏在验：卡片报「内核过期，应为 v0.13.0」（本地构建 · target\release\adgc.exe，v0.12.0）、按钮「更新内核」。删 hosts 块并刷 DNS 后确认干净（HOSTS-CLEAN）。两张截图（提示条 + 设置页）留档在会话里 |
 | M-1 | 通过 | v0.15.0（只改折叠提示词措辞）：headless 真会话（magpie 模型）读两份文档产生 8 条消息；driver resume 同一会话经 `ctx.compaction.compactNow` 真折一次（热路复用会话前缀，5,169 → 449 token，块 `ba3aaee2914`）；四件套顺序落盘（start → summary → 带 `surfaceOp: replace` 的 checkpoint 笔记 → end），平台校验器 `assertReleasedV4Relationships` 接受；折后再 resume 一次正常打开（无更多可折内容），会话可续。v0.15.3：宿主重载到 0.15.2 后本真实会话 `fold` 复验投影修复——`status:folded`、只含声明键（`extraKeys=[]`、无事务泄漏）、块 46→47、137,609→46,003 token、续接正常；同场 `recall` 撞出既有缺陷：47 块·50 命中×5 行、约 164 KB 页塞爆 16 位头 → 内核退出、报 `EXITED`（`ping` 自动重生），修复后 `search` 头仅 24 B、164 KB 走载荷、内核存活；0.15.3 活会话终验（宿主重载到 0.15.3 后本真实会话）：`fold` 复折一次——`status:folded`、块 `bcad42702c7`、124 条消息 103,562 → 794 token、48 块、`extraKeys=[]`、续接正常；`recall` 窄查（`kernel`，limit 5）total 5，大页（`fold`，limit 50 / context 10）50 命中、首条 10,743 字符整页经载荷完整返回，事后 `budget` 仍正常（48 块＝内核存活），载荷解码路径通过 |
+| T-S22 真机（PTC 分块） | 通过（v0.16.0 之后 · 开发树新版模块，重启后本会话 · web profile 的自定义 PTC 预设 `adg-ptc`） | 本会话即 PTC（`run_code` 是唯一直接工具）。① 读 6 个真实大文件的 `run_code`：6 个 `console.log` 块（400,103 B ≈ 100k token）各自独立裁剪——依次 `… N lines elided …`（index.js 2035 行、client.js 1663 行、design.md 181 行、testing-guide.md 多段、slim.rs 817 行、plugin.test 359 行），各带自己的 `[use unfold <块号>]`（6 个互不相同：`bb62dc60dc0` / `b982d2fa1b7` / `b40f4dfa0d8` / `bce33bf75fa` / `ba527811ded` / `ba7cd61b211`；注：testing-guide.md 对应的 `bce33bf75fa` 与合计 400,103 B 均为写入本条之前的观测——本条落进 testing-guide.md 后该文件自身变大、块号随之改变，其余 5 块重跑可逐字复现），小程序头、`[TOTAL]` 行与返回 JSON 原样未动；`unfold bb62dc60dc0` 取回第 223–229 行原文与文件一致。② 返回值独立裁剪（旧模块漏此项）：小 log `only-a-tiny-log-line…` 原样，`return 'RET-START '+ `z`×30000+` RET-END`` 被字符级截成 `… 29658 chars elided (of 30018) …` 并给 `[use unfold bf0e64645d8]`；`unfold bf0e64645d8` 取回 30,018 字符（`RET-START`+30000×`z`+`RET-END`）逐字一致。③ 合计 400,103 B → 87,184 B（≈100k → ≈22k token），6 块各自落进 4096 token 门槛 |
 
 ## 变更时要求
 
@@ -294,7 +273,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、统计条窄页让位（`statsRowFits` 阈值与视口变化翻转）、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），内核提示条（`missing`/`stale` + `download` 才出现；没装＝红「安装」、过期＝琥珀「更新」并报两份版本号；点它之前不取字节、6 秒自关、失败按原动词复原、叉掉即止）、否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
-| 减重规则 | `plugin.test` 里"该留的留、该削的削"两组用例，外加 `slim::tests` 的否决项 |
+| 减重规则 | 见 [testing-guide-slimming](testing-guide-slimming.md) 的 Slim / ToolSpill 用例组，外加 `slim::tests` 的否决项 |
 | 发版流程 / CI / 版本字段 | docs/releasing.md 的版本表、产物表与排障表跟着改；`node scripts/check-version.mjs` 必须仍 exit 0 |
 | 压缩引擎（ctx.compaction） | `compaction-engine.test` 的 T-E01–T-E06；平台校验那条必须跑起来 |
 | 更新 / 下载逻辑、内核版本与解析（哪一版、跑哪份） | `update.test` 的校验、拒绝、替换、失败三态用例与 T-D11 / T-D12；`client.test` 的 `kernelView` 与 `coreReasonText` 用例；`kernel.test` 的 `restart` 条；CI publish 的 tgz 资产；design 的 I44–I46 与 R25 同步；改解析顺序必然连带动 `stage.test`（R6：内核从工作区外跑）与真机 M-8 / M-9 |

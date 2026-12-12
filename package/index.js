@@ -2146,116 +2146,199 @@ function createSlimmer({ cfg, kernel, log, stats, meter }) {
     const content = decision.kind === 'accept' && Array.isArray(decision.content) ? decision.content : result.content
     if (!allText(content)) return decision
 
-    const texts = content.map((block) => block.text)
-    const items = texts.map((text, index) => ({ id: String(index), len: Buffer.byteLength(text, 'utf8') }))
-    const exitCode = exitCodeOf(result)
-    const recall = RECALL_LIKE.test(exec.name)
-    for (const item of items) {
-      if (typeof exitCode === 'number') item.exit_code = exitCode
-      if (recall) item.is_recall = true
+    // PTC mode: a run_code result is `{ logs, result?, sandbox? }`, rendered as one text
+    // block: logs.join('\n') + the rendered return (+ any sandbox notice). Every channel
+    // is its own unit - each console.log, and the rendered return value - trimmed to the
+    // threshold independently; the sandbox notice (if present) rides the tail verbatim.
+    // Nothing is cut as one whole blob: if every unit fits, the result is left untouched.
+    const rcLogs = String(exec.name || '') === 'run_code' ? runCodeLogs(result, content) : null
+    if (rcLogs) {
+      const out = await slimRunCode({ cfg, kernel, log, meter, exec, result, contentText: content[0].text, logs: rcLogs })
+      if (!out) return decision
+      await recordSlimRun({ kernel, stats, log }, exec, out.res)
+      return { kind: 'accept', content: [{ type: 'text', text: out.text }] }
     }
 
-    let out
+    // Standard mode: one tool result, cut in place (each content block is its own unit).
+    const res = await slimUnits({
+      cfg,
+      kernel,
+      log,
+      meter,
+      exec,
+      units: content.map((block) => block.text),
+      skipThis: skipTools(cfg).has(String(exec.name || '').toLowerCase()),
+      exitCode: exitCodeOf(result),
+      recall: RECALL_LIKE.test(exec.name),
+      alwaysSpill: false,
+      keepOriginalWhenUnrecoverable: false,
+    })
+    if (!res) return decision
+    await recordSlimRun({ kernel, stats, log }, exec, res)
+    return { kind: 'accept', content: res.rebuilt.map((text) => ({ type: 'text', text })) }
+  }
+}
+
+/** Record a slim pass's saving for the composer ledger, quietly. Never throws. */
+async function recordSlimRun({ kernel, stats, log }, exec, res) {
+  if (res.cutSegments <= 0) return
+  const sess = quietSessionOf(exec)
+  if (sess) await recordSlimStat({ kernel, stats, log }, sess, { saved: res.savedTokens, segments: res.cutSegments, lossy: res.lossySegments })
+}
+
+/**
+ * Slim a list of text units through the kernel: one item per unit, one payload of
+ * them joined; the kernel reports which it shortened. A shortened unit is spilled
+ * (so `unfold` hands the original back) and gets a recovery hint; a unit that cannot
+ * be archived is handed back whole rather than as an unrecoverable phantom.
+ *
+ * Returns the rebuilt units and the ledger of what it cut, or null when the kernel
+ * shaped nothing (every unit already fits) or could not be reached.
+ */
+async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitCode, recall, alwaysSpill, keepOriginalWhenUnrecoverable }) {
+  const items = units.map((text, index) => ({ id: String(index), len: Buffer.byteLength(text, 'utf8') }))
+  for (const item of items) {
+    if (typeof exitCode === 'number') item.exit_code = exitCode
+    if (recall) item.is_recall = true
+  }
+
+  let out
+  try {
+    out = await call(kernel, 'slim', { items, threshold_tokens: cfg.slimThresholdTokens }, Buffer.from(units.join(''), 'utf8'), exec.signal)
+  } catch (error) {
+    log('slim skipped for ' + exec.name + ': ' + message(error))
+    return null
+  }
+  const body = out.body || {}
+  const outcomes = Array.isArray(body.items) ? body.items : []
+  if (outcomes.length !== units.length) return null
+  if (!(Number(body.after) < Number(body.before))) return null
+
+  // The session is fetched lazily: a whole-line elision on a cheap-to-re-read tool
+  // never needs it; only a character cut (or a unit that must always be spilled) does.
+  let session
+  let sessionTried = false
+  const getSession = () => {
+    if (sessionTried) return session
+    sessionTried = true
     try {
-      out = await call(kernel, 'slim', {
-        items,
-        threshold_tokens: cfg.slimThresholdTokens,
-      }, Buffer.from(texts.join(''), 'utf8'), exec.signal)
+      session = sessionOf(exec)
     } catch (error) {
-      log('slim skipped for ' + exec.name + ': ' + message(error))
-      return decision
+      session = undefined
+      log('spill unavailable for ' + exec.name + ' (no session): ' + message(error))
     }
+    return session
+  }
+  // What the rebuilt result really saved, read with the platform's own heuristic -
+  // the ruler that draws the context ring and the fold banner; the kernel's
+  // before/after only decide WHERE to cut.
+  const estimateText = (text) => {
+    const service = meter && meter()
+    if (!service || typeof service.estimateMessage !== 'function') return null
+    const tokens = Number(service.estimateMessage({ role: 'tool', content: [{ type: 'text', text }] }))
+    return Number.isFinite(tokens) && tokens >= 0 ? tokens : null
+  }
 
-    const body = out.body || {}
-    const outcomes = Array.isArray(body.items) ? body.items : []
-    if (outcomes.length !== texts.length) return decision
-    if (!(Number(body.after) < Number(body.before))) return decision
-
-    const skipThis = skipTools(cfg).has(String(exec.name || '').toLowerCase())
-    // The session is fetched lazily: a whole-line elision on a cheap-to-re-read
-    // tool never needs it, and only a character cut can force it.
-    let session
-    let sessionTried = false
-    const getSession = () => {
-      if (sessionTried) return session
-      sessionTried = true
-      try {
-        session = sessionOf(exec)
-      } catch (error) {
-        session = undefined
-        log('spill unavailable for ' + exec.name + ' (no session): ' + message(error))
-      }
-      return session
+  let savedTokens = 0
+  let cutSegments = 0
+  let lossySegments = 0
+  let offset = 0
+  const rebuilt = []
+  for (let index = 0; index < units.length; index += 1) {
+    const outcome = outcomes[index] || {}
+    if (outcome.mode === 'none') {
+      rebuilt.push(units[index])
+      continue
     }
-
-    // What the rebuilt result really saved, read with the platform's own heuristic
-    // - the same ruler that draws the context ring and the fold banner. The kernel's
-    // before/after only decide WHERE to cut; counting them here would add a second
-    // ruler to the same strip, and for CJK the two differ by ~3.8x. A block handed
-    // back whole saves nothing and does not count as a segment.
-    const estimateText = (text) => {
-      const service = meter && meter()
-      if (!service || typeof service.estimateMessage !== 'function') return null
-      const tokens = Number(service.estimateMessage({ role: 'tool', content: [{ type: 'text', text }] }))
-      return Number.isFinite(tokens) && tokens >= 0 ? tokens : null
-    }
-    let savedTokens = 0
-    let cutSegments = 0
-    let lossySegments = 0
-    // Only the changed items ride the payload, in order, so the offset walks it.
-    let offset = 0
-    const rebuilt = []
-    for (let index = 0; index < texts.length; index += 1) {
-      const outcome = outcomes[index] || {}
-      if (outcome.mode === 'none') {
-        rebuilt.push(texts[index])
-        continue
-      }
-      const length = Number(outcome.len) || 0
-      let text = out.payload.subarray(offset, offset + length).toString('utf8')
-      offset += length
-      if (outcome.mode === 'lossy') {
-        // A character-level cut inside one line has no narrower read to fall back
-        // on: the same read returns the same cut, so it must be archived wherever
-        // it happens - even for a tool otherwise cheap to re-read. Only a whole-line
-        // elision may lean on "re-read a narrower range".
-        const charCut = outcome.char_cut === true
-        let blockId = null
-        if (charCut || !skipThis) {
-          const sess = getSession()
-          if (sess) {
-            try {
-              const put = await call(kernel, 'spill.put', { session: String(sess.id) }, Buffer.from(texts[index], 'utf8'), exec.signal)
-              blockId = put && put.body && put.body.block_id ? String(put.body.block_id) : null
-            } catch (error) {
-              log('spill skipped for ' + exec.name + ': ' + message(error))
-            }
+    const length = Number(outcome.len) || 0
+    let text = out.payload.subarray(offset, offset + length).toString('utf8')
+    offset += length
+    if (outcome.mode === 'lossy') {
+      // A character cut inside one line has no narrower read to fall back on: the same
+      // read returns the same cut, so it must be archived wherever it happens. A whole-
+      // line elision may lean on a narrower re-read only for a tool cheap to re-read.
+      const charCut = outcome.char_cut === true
+      let blockId = null
+      if (alwaysSpill || charCut || !skipThis) {
+        const sess = getSession()
+        if (sess) {
+          try {
+            const put = await call(kernel, 'spill.put', { session: String(sess.id) }, Buffer.from(units[index], 'utf8'), exec.signal)
+            blockId = put && put.body && put.body.block_id ? String(put.body.block_id) : null
+          } catch (error) {
+            log('spill skipped for ' + exec.name + ': ' + message(error))
           }
         }
-        // Never show a char-truncated line the model cannot get back: if the archive
-        // did not take, hand back the untouched original instead of a lossy phantom.
-        if (charCut && !blockId) {
-          rebuilt.push(texts[index])
-          continue
-        }
-        text += blockId ? (charCut ? charHint(blockId) : spillHint(blockId)) : rereadHint()
       }
-      // The act counts either way; only its price needs the platform meter. No
-      // meter (or no estimateMessage) -> the saving reads 0, exactly like a fold
-      // whose before/after the meter could not price.
-      const beforeTokens = estimateText(texts[index])
-      const afterTokens = estimateText(text)
-      rebuilt.push(text)
-      savedTokens += beforeTokens === null || afterTokens === null ? 0 : Math.max(0, beforeTokens - afterTokens)
-      cutSegments += 1
-      if (outcome.mode === 'lossy') lossySegments += 1
+      // Never show text the model cannot get back: hand the unit back whole.
+      if (!blockId && (charCut || keepOriginalWhenUnrecoverable)) {
+        rebuilt.push(units[index])
+        continue
+      }
+      text += blockId ? (charCut ? charHint(blockId) : spillHint(blockId)) : rereadHint()
     }
-    if (cutSegments > 0) {
-      const sess = quietSessionOf(exec)
-      if (sess) await recordSlimStat({ kernel, stats, log }, sess, { saved: savedTokens, segments: cutSegments, lossy: lossySegments })
-    }
-    return { kind: 'accept', content: rebuilt.map((text) => ({ type: 'text', text })) }
+    const beforeTokens = estimateText(units[index])
+    const afterTokens = estimateText(text)
+    rebuilt.push(text)
+    savedTokens += beforeTokens === null || afterTokens === null ? 0 : Math.max(0, beforeTokens - afterTokens)
+    cutSegments += 1
+    if (outcome.mode === 'lossy') lossySegments += 1
   }
+  return { rebuilt, savedTokens, cutSegments, lossySegments }
+}
+
+/**
+ * The log chunks of a PTC run_code result, or null when this is not one.
+ *
+ * A run_code result is `{ logs: string[], result?, sandbox? }`, rendered as one text
+ * block: the joined logs, then the rendered return and any sandbox notice. `logs` (one
+ * entry per console.log) is the per-channel boundary the output carries.
+ */
+function runCodeLogs(result, content) {
+  const value = result && result.value
+  if (!value || !Array.isArray(value.logs)) return null
+  if (!value.logs.every((entry) => typeof entry === 'string')) return null
+  if (!Array.isArray(content) || content.length !== 1 || typeof content[0].text !== 'string') return null
+  return value.logs
+}
+
+/**
+ * Slim a run_code result channel by channel: each console.log chunk and the rendered
+ * return value are independent units trimmed to the threshold, each spilled so `unfold`
+ * hands its own original back; the file sandbox notice (if the tail still carries one)
+ * is split off and kept verbatim. Only the model-visible content is rewritten - the
+ * program's `value` is never touched (R4). Returns the new text and the ledger, or null
+ * when nothing needed shortening (the whole result then passes through untouched).
+ */
+async function slimRunCode({ cfg, kernel, log, meter, exec, result, contentText, logs }) {
+  const joined = logs.join('\n')
+  if (!contentText.startsWith(joined)) return null
+  let rest = contentText.slice(joined.length)
+  // Peel the sandbox notice off the tail so trimming the rendered return cannot eat it.
+  let protectedSuffix = ''
+  const sandbox = result && result.value && result.value.sandbox
+  if (sandbox) {
+    const markers = []
+    if (sandbox.enforcement === 'partial') markers.push('File sandbox enforcement is partial on this host.')
+    if (sandbox.denied) markers.push('The ' + sandbox.mode + ' file sandbox denied an operation.')
+    let at = -1
+    for (const marker of markers) {
+      const index = rest.indexOf('\n' + marker)
+      if (index >= 0 && (at < 0 || index < at)) at = index
+    }
+    if (at >= 0) {
+      protectedSuffix = rest.slice(at)
+      rest = rest.slice(0, at)
+    }
+  }
+  let lead = ''
+  if (rest.startsWith('\n')) { lead = '\n'; rest = rest.slice(1) }
+  const units = rest.length > 0 ? logs.concat([rest]) : logs.slice()
+  const res = await slimUnits({ cfg, kernel, log, meter, exec, units, skipThis: false, alwaysSpill: true, keepOriginalWhenUnrecoverable: true })
+  if (!res) return null
+  const trimmedLogs = res.rebuilt.slice(0, logs.length).join('\n')
+  const trimmedRest = rest.length > 0 ? res.rebuilt[logs.length] : ''
+  return { text: trimmedLogs + lead + trimmedRest + protectedSuffix, res }
 }
 
 /** Tools the config calls cheap to recompute: trimmed, never spilled. */
@@ -2265,11 +2348,11 @@ function skipTools(cfg) {
 }
 
 function spillHint(blockId) {
-  return '\n[original archived as block ' + blockId + '; use unfold ' + blockId + ' with from_line/to_line to read a range, or re-run narrower]'
+  return '\n[use unfold ' + blockId + ' to read the elided content above (with from_line/to_line for a range, or re-run narrower)]'
 }
 
 function charHint(blockId) {
-  return '\n[original archived as block ' + blockId + '; use unfold ' + blockId + ' to read the whole line]'
+  return '\n[use unfold ' + blockId + ' to read the elided content above]'
 }
 
 function rereadHint() {

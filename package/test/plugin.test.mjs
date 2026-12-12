@@ -277,7 +277,7 @@ test('a lossy bash result spills its original and unfold reads it back', async (
   assert.equal(decision.kind, 'accept')
   const shown = decision.content[0].text
   assert.match(shown, /lines elided \(lines /)
-  const match = shown.match(/archived as block (b[0-9a-z]+)/)
+  const match = shown.match(/use unfold (b[0-9a-z]+)/)
   assert.ok(match, 'the cut text must name the spill block: ' + shown)
   const unfold = tools.get('unfold')
   const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-spill-1' } }, signal: new AbortController().signal })
@@ -307,7 +307,7 @@ test('a read result with one huge line is archived, so the cut line reads back w
   const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
   const shown = decision.content[0].text
   assert.match(shown, /chars elided/)
-  const match = shown.match(/archived as block (b[0-9a-z]+)/)
+  const match = shown.match(/use unfold (b[0-9a-z]+)/)
   assert.ok(match, 'a character-cut read must still be archived: ' + shown)
   const unfold = tools.get('unfold')
   const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-read-2' } }, signal: new AbortController().signal })
@@ -324,6 +324,89 @@ test('a character cut with nowhere to archive it is handed back whole', async (t
   const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
   assert.equal(decision.content[0].text, wide)
   assert.doesNotMatch(decision.content[0].text, /chars elided/)
+})
+
+test('a run_code result is trimmed chunk by chunk, and its value is left whole', async (t) => {
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const bigChunk = Array.from({ length: 400 }, (_, i) => 'line ' + i + ' of a long tool output chunk').join('\n')
+  const smallChunk = 'a short tail chunk from another tool'
+  const logs = [bigChunk, smallChunk]
+  const rendered = 'returned value'
+  const contentText = logs.join('\n') + '\n' + rendered
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-run-code-1' } } }
+  const result = { isError: false, value: { logs, result: rendered }, content: [{ type: 'text', text: contentText }] }
+  const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
+  assert.equal(decision.kind, 'accept')
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(lines /, 'the fat chunk is cut')
+  assert.ok(shown.includes(smallChunk), 'the small chunk survives whole')
+  assert.ok(shown.endsWith(rendered), 'the rendered return stays at the tail')
+  const ids = [...shown.matchAll(/use unfold (b[0-9a-z]+)/g)].map((m) => m[1])
+  assert.equal(ids.length, 1, 'only the fat chunk earns a recovery hint')
+  const unfold = tools.get('unfold')
+  const got = await unfold.execute({ block: ids[0] }, { agent: { session: { id: 'sess-run-code-1' } }, signal: new AbortController().signal })
+  assert.equal(got.text, bigChunk, 'unfold returns just that chunk, not the whole run_code output')
+  assert.equal(result.value.logs.length, 2, 'the program value is untouched')
+  assert.equal(result.value.logs[0], bigChunk, 'the program value is untouched')
+})
+
+test('a run_code of many small chunks is left whole, never cut as one blob', async (t) => {
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const chunk = (n) => Array.from({ length: 40 }, (_, i) => 'line ' + i + ' of chunk ' + n).join('\n')
+  const logs = Array.from({ length: 30 }, (_, n) => chunk(n))
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-run-code-2' } } }
+  const result = { isError: false, value: { logs }, content: [{ type: 'text', text: logs.join('\n') }] }
+  assert.deepEqual(await slim(exec, result, async () => ({ kind: 'accept' })), { kind: 'accept' }, 'each chunk fits, so nothing is cut - no whole-blob fallback')
+})
+
+test('a run_code return value is trimmed like a log chunk, and unfold reads it back', async (t) => {
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const bigReturn = Array.from({ length: 400 }, (_, i) => 'return row ' + i + ' of a long returned value').join('\n')
+  const logs = ['a tiny log line']
+  const contentText = logs.join('\n') + '\n' + bigReturn
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-run-code-ret' } } }
+  const result = { isError: false, value: { logs, result: bigReturn }, content: [{ type: 'text', text: contentText }] }
+  const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
+  assert.equal(decision.kind, 'accept')
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(lines /, 'the big return is cut')
+  assert.ok(shown.includes('a tiny log line'), 'the tiny log survives')
+  const match = shown.match(/use unfold (b[0-9a-z]+)/)
+  assert.ok(match, 'the trimmed return names its block: ' + shown)
+  const unfold = tools.get('unfold')
+  const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-run-code-ret' } }, signal: new AbortController().signal })
+  assert.equal(got.text, bigReturn, 'unfold returns the full return value')
+  assert.equal(result.value.result, bigReturn, 'value untouched')
+})
+
+test('a run_code return is trimmed but a sandbox notice in the tail is kept', async (t) => {
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const bigReturn = Array.from({ length: 400 }, (_, i) => 'line ' + i + ' of a huge returned blob').join('\n')
+  const notice = 'File sandbox enforcement is partial on this host.'
+  const logs = ['tiny']
+  const contentText = logs.join('\n') + '\n' + bigReturn + '\n' + notice
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-run-code-sb' } } }
+  const result = { isError: false, value: { logs, result: bigReturn, sandbox: { enforcement: 'partial' } }, content: [{ type: 'text', text: contentText }] }
+  const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(lines /)
+  assert.ok(shown.includes(notice), 'the sandbox notice is preserved verbatim')
+  assert.ok(shown.trimEnd().endsWith(notice), 'the notice stays at the tail')
+})
+
+test('a run_code with no logs still trims a huge return value', async (t) => {
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const bigReturn = Array.from({ length: 400 }, (_, i) => 'value line ' + i + ' of a big no-log return').join('\n')
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-run-code-nolog' } } }
+  const result = { isError: false, value: { logs: [], result: bigReturn }, content: [{ type: 'text', text: bigReturn }] }
+  const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
+  assert.equal(decision.kind, 'accept')
+  assert.match(decision.content[0].text, /lines elided \(lines /, 'a zero-log run_code still trims its return')
 })
 
 test('a setting saved mid-session is already in force on the next call', async (t) => {
