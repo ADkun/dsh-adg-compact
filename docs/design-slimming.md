@@ -9,6 +9,10 @@ last_reviewed: 2026-12-12
 
 模型看到的工具结果可以被内核削短；只改模型读到的 `content`，规范 `value` 与 system 头都不动（R4 / R11）。本文件写「怎么削」的真相；不变量与红线（R10 / R20、ToolSpill 的 I18–I21）见 [design](design.md) 的「非功能红线」与 `ToolSpill` 数据模型，用例见 [testing-guide-slimming](testing-guide-slimming.md)。
 
+## JS ↔ 内核的字节接缝
+
+`slim` 一次调用把每个裁剪单元作一条 item 放帧头（`id`、`len` = 该单元 UTF-8 字节数、可选 `exit_code` / `is_recall`），把各单元字节按序拼接放 payload；内核按 `len` 顺序切 payload，回每条单元一个 outcome（`mode` / `before` / `after` / `char_cut`，被削的再带 `len`），并把被削单元的字节按序拼回 payload。这套「顺序 / `len` 是字节数 / `none` 不占字节」的契约收在 `package/lib/slim-protocol.mjs` 两个纯函数：`slimRequest(units, { exitCode, recall })` 负责编码，`slimDecode(body, payload, count)` 负责解码（`id` 与索引不符、`len` 越界、数量或 `mode` 不符都抛，调用方据此跳过这次裁剪而不是拼错字节）。职责分居两侧：削到哪、是否行内 `char_cut` 由内核定；`spill` / 整行退回 / 恢复提示这套处置由 JS 定（只有它知道 session 与免暂存清单）。`is_error` 是内核的后备开关（错误不削），但 JS 侧失败已在入口 `result.isError` 整体拦下，故目前从不逐条下发。
+
 ## 切口标记（模型可见）
 - **按行裁剪**（generic / log / code / diff / table / jsonl）：写明「省略的原始行范围 + 行数 + 约 token 数」，英文、只描述省略了多少。
 - **结构性 JSON 收缩**：按 item / 字符计数并标省略量（解析后无行范围可言）。

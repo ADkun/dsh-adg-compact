@@ -32,6 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Kernel, KernelError } from './lib/kernel.mjs'
 import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderNote, spanText, turnState } from './lib/fold.mjs'
 import { foldVerdict } from './lib/plan.mjs'
+import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
@@ -1979,23 +1980,27 @@ async function recordSlimRun({ kernel, stats, log }, exec, res) {
  * shaped nothing (every unit already fits) or could not be reached.
  */
 async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitCode, recall, alwaysSpill, keepOriginalWhenUnrecoverable }) {
-  const items = units.map((text, index) => ({ id: String(index), len: Buffer.byteLength(text, 'utf8') }))
-  for (const item of items) {
-    if (typeof exitCode === 'number') item.exit_code = exitCode
-    if (recall) item.is_recall = true
-  }
+  const { items, payload } = slimRequest(units, { exitCode, recall })
 
   let out
   try {
-    out = await call(kernel, 'slim', { items, threshold_tokens: cfg.slimThresholdTokens }, Buffer.from(units.join(''), 'utf8'), exec.signal)
+    out = await call(kernel, 'slim', { items, threshold_tokens: cfg.slimThresholdTokens }, payload, exec.signal)
   } catch (error) {
     log('slim skipped for ' + exec.name + ': ' + message(error))
     return null
   }
   const body = out.body || {}
-  const outcomes = Array.isArray(body.items) ? body.items : []
-  if (outcomes.length !== units.length) return null
   if (!(Number(body.after) < Number(body.before))) return null
+  // Decode the reply's byte framing before any spill policy touches it: the module owns
+  // order / len / "none takes no bytes" and throws if the reply disagrees, so a seam slip
+  // skips the slim instead of splicing the wrong bytes into a result.
+  let results
+  try {
+    results = slimDecode(body, out.payload, units.length)
+  } catch (error) {
+    log('slim reply rejected for ' + exec.name + ': ' + message(error))
+    return null
+  }
 
   // The session is fetched lazily: a whole-line elision on a cheap-to-re-read tool
   // never needs it; only a character cut (or a unit that must always be spilled) does.
@@ -2025,17 +2030,14 @@ async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitC
   let savedTokens = 0
   let cutSegments = 0
   let lossySegments = 0
-  let offset = 0
   const rebuilt = []
   for (let index = 0; index < units.length; index += 1) {
-    const outcome = outcomes[index] || {}
+    const outcome = results[index]
     if (outcome.mode === 'none') {
       rebuilt.push(units[index])
       continue
     }
-    const length = Number(outcome.len) || 0
-    let text = out.payload.subarray(offset, offset + length).toString('utf8')
-    offset += length
+    let text = outcome.text
     if (outcome.mode === 'lossy') {
       // A character cut inside one line has no narrower read to fall back on: the same
       // read returns the same cut, so it must be archived wherever it happens. A whole-
