@@ -217,6 +217,29 @@ test('leaves small results, failures and its own output alone', async (t) => {
   assert.deepEqual(await slim({ name: 'unfold', signal: new AbortController().signal }, big, async () => ({ kind: 'accept' })), { kind: 'accept' })
 })
 
+test('a tool the config exempts from slimming is handed over exactly as produced', async (t) => {
+  const wide = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output').join('\n')
+  const result = { isError: false, content: [{ type: 'text', text: wide }] }
+  const exec = { name: 'bash', signal: new AbortController().signal, agent: { session: { id: 'sess-exempt-1' } } }
+  const run = (config) => mount(t, config).handlers.get('tools/post-execute')(exec, result, async () => ({ kind: 'accept' }))
+
+  // The control: the same result, no entry - it is cut, so the list is what spares it.
+  const cut = await run({ slimThresholdTokens: 1000 })
+  assert.ok(cut.content[0].text.length < wide.length / 2, 'control: this result really is over the threshold')
+
+  // Case and stray spaces are ignored; nothing is cut, spilled or marked.
+  const kept = await run({ slimThresholdTokens: 1000, slimSkipTools: ' Bash ' })
+  assert.deepEqual(kept, { kind: 'accept' })
+
+  // The gate sits above the run_code branch too: that result is not even parsed.
+  const logs = Array.from({ length: 400 }, (_, index) => 'log line ' + index)
+  const rc = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-exempt-2' } } }
+  const rcResult = { isError: false, value: { logs }, content: [{ type: 'text', text: logs.join('\n') }] }
+  const rcKept = await mount(t, { slimThresholdTokens: 1000, slimSkipTools: 'run_code' })
+    .handlers.get('tools/post-execute')(rc, rcResult, async () => ({ kind: 'accept' }))
+  assert.deepEqual(rcKept, { kind: 'accept' })
+})
+
 test('the threshold is in tokens, and a bigger setting lets more through', async (t) => {
   const text = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output').join('\n')
   const big = { isError: false, content: [{ type: 'text', text }] }
@@ -276,13 +299,48 @@ test('a lossy bash result spills its original and unfold reads it back', async (
   const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
   assert.equal(decision.kind, 'accept')
   const shown = decision.content[0].text
-  assert.match(shown, /lines elided \(lines /)
-  const match = shown.match(/use unfold (b[0-9a-z]+)/)
+  assert.match(shown, /lines elided \(~/)
+  const match = shown.match(/unfold (b[0-9a-z]+)/)
   assert.ok(match, 'the cut text must name the spill block: ' + shown)
   const unfold = tools.get('unfold')
   const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-spill-1' } }, signal: new AbortController().signal })
   assert.equal(got.found, true)
   assert.equal(got.text, wide, 'unfold returns the untouched original from the spill store')
+})
+
+test('a spilled from_line/to_line handle cuts the stored original exactly, despite lossless line folding', async (t) => {
+  // Regression for the line-number drift. The kernel's gap line numbers are counted on a
+  // buffer where blank runs are merged and >=3 repeated lines folded, but the kernel maps
+  // them back to the STORED original's line numbers (origin map). So `unfold <block>
+  // from_line A to_line B` must return exactly original lines A..B - not the normalized slice.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const parts = []
+  for (let i = 0; i < 400; i += 1) {
+    parts.push('INFO row ' + i + ' payload padding padding')
+    if (i % 40 === 0) { parts.push('DUP', 'DUP', 'DUP') }
+    if (i % 50 === 0) { parts.push('', '', '') }
+  }
+  const wide = parts.join('\n')
+  const exec = { name: 'bash', signal: new AbortController().signal, agent: { session: { id: 'sess-drift-1' } } }
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(~/)
+  const m = shown.match(/unfold (b[0-9a-z]+) from_line (\d+) to_line (\d+)/)
+  assert.ok(m, 'the cut names a spill block AND an original line range: ' + shown)
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-drift-1' } }, signal: new AbortController().signal }
+  const whole = await unfold.execute({ block: m[1] }, sess)
+  assert.equal(whole.text, wide, 'whole-block unfold returns the exact original, despite lossless line folding')
+  const a = Number(m[2])
+  const b = Number(m[3])
+  const slice = wide.split('\n').slice(a - 1, b).join('\n')
+  assert.ok(slice.length > 0, 'the named range must cover real original lines')
+  const part = await unfold.execute({ block: m[1], from_line: a, to_line: b }, sess)
+  assert.equal(part.found, true)
+  // unfold's line mode terminates the slice with one newline; split/join carries none.
+  assert.equal(part.text.replace(/\n$/, ''), slice, 'from_line/to_line is exact against the stored original')
+  assert.equal(part.text.replace(/\n$/, '').split('\n').length, b - a + 1, 'the slice carries exactly the named lines')
 })
 
 test('a read result is trimmed but never spilled: the source is cheap to re-read', async (t) => {
@@ -292,8 +350,8 @@ test('a read result is trimmed but never spilled: the source is cheap to re-read
   const exec = { name: 'read', signal: new AbortController().signal, agent: { session: { id: 'sess-read-1' } } }
   const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
   const shown = decision.content[0].text
-  assert.match(shown, /lines elided \(lines /)
-  assert.match(shown, /re-read a narrower range/)
+  assert.match(shown, /lines elided \(~/)
+  assert.match(shown, /re-read with offset\/limit/)
   assert.doesNotMatch(shown, /archived as block/)
 })
 
@@ -307,7 +365,7 @@ test('a read result with one huge line is archived, so the cut line reads back w
   const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
   const shown = decision.content[0].text
   assert.match(shown, /chars elided/)
-  const match = shown.match(/use unfold (b[0-9a-z]+)/)
+  const match = shown.match(/unfold (b[0-9a-z]+)/)
   assert.ok(match, 'a character-cut read must still be archived: ' + shown)
   const unfold = tools.get('unfold')
   const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-read-2' } }, signal: new AbortController().signal })
@@ -339,10 +397,10 @@ test('a run_code result is trimmed chunk by chunk, and its value is left whole',
   const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
   assert.equal(decision.kind, 'accept')
   const shown = decision.content[0].text
-  assert.match(shown, /lines elided \(lines /, 'the fat chunk is cut')
+  assert.match(shown, /lines elided \(~/, 'the fat chunk is cut')
   assert.ok(shown.includes(smallChunk), 'the small chunk survives whole')
   assert.ok(shown.endsWith(rendered), 'the rendered return stays at the tail')
-  const ids = [...shown.matchAll(/use unfold (b[0-9a-z]+)/g)].map((m) => m[1])
+  const ids = [...shown.matchAll(/unfold (b[0-9a-z]+)/g)].map((m) => m[1])
   assert.equal(ids.length, 1, 'only the fat chunk earns a recovery hint')
   const unfold = tools.get('unfold')
   const got = await unfold.execute({ block: ids[0] }, { agent: { session: { id: 'sess-run-code-1' } }, signal: new AbortController().signal })
@@ -372,9 +430,9 @@ test('a run_code return value is trimmed like a log chunk, and unfold reads it b
   const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
   assert.equal(decision.kind, 'accept')
   const shown = decision.content[0].text
-  assert.match(shown, /lines elided \(lines /, 'the big return is cut')
+  assert.match(shown, /lines elided \(~/, 'the big return is cut')
   assert.ok(shown.includes('a tiny log line'), 'the tiny log survives')
-  const match = shown.match(/use unfold (b[0-9a-z]+)/)
+  const match = shown.match(/unfold (b[0-9a-z]+)/)
   assert.ok(match, 'the trimmed return names its block: ' + shown)
   const unfold = tools.get('unfold')
   const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-run-code-ret' } }, signal: new AbortController().signal })
@@ -393,7 +451,7 @@ test('a run_code return is trimmed but a sandbox notice in the tail is kept', as
   const result = { isError: false, value: { logs, result: bigReturn, sandbox: { enforcement: 'partial' } }, content: [{ type: 'text', text: contentText }] }
   const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
   const shown = decision.content[0].text
-  assert.match(shown, /lines elided \(lines /)
+  assert.match(shown, /lines elided \(~/)
   assert.ok(shown.includes(notice), 'the sandbox notice is preserved verbatim')
   assert.ok(shown.trimEnd().endsWith(notice), 'the notice stays at the tail')
 })
@@ -406,7 +464,7 @@ test('a run_code with no logs still trims a huge return value', async (t) => {
   const result = { isError: false, value: { logs: [], result: bigReturn }, content: [{ type: 'text', text: bigReturn }] }
   const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
   assert.equal(decision.kind, 'accept')
-  assert.match(decision.content[0].text, /lines elided \(lines /, 'a zero-log run_code still trims its return')
+  assert.match(decision.content[0].text, /lines elided \(~/, 'a zero-log run_code still trims its return')
 })
 
 test('a setting saved mid-session is already in force on the next call', async (t) => {

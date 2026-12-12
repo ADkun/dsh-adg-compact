@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { CONFIG_KEYS, DEFAULTS, buildSchema, buildConfig, clientBlockSource, clientFields } from '../lib/config.mjs'
+import { CONFIG_KEYS, DEFAULTS, buildSchema, buildConfig, clientBlockSource, clientFields, clientGroups } from '../lib/config.mjs'
 
 const clientPath = fileURLToPath(new URL('../client.js', import.meta.url))
 
@@ -22,12 +22,24 @@ test('the client form block is generated from the descriptor (no hand drift)', (
 })
 
 test('DEFAULTS is derived one value per key', () => {
-  assert.equal(CONFIG_KEYS.length, 19)
+  assert.equal(CONFIG_KEYS.length, 22)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
   assert.equal(DEFAULTS.softGrowthRatio, 0.1)
   assert.equal(DEFAULTS.softGrowthCeiling, 100000)
   assert.equal(DEFAULTS.minFoldTokens, 8000)
   assert.equal(DEFAULTS.retainRatio, 0.16)
+  assert.equal(DEFAULTS.halfForcedRatio, 0)
+  assert.equal(DEFAULTS.halfForcedCeiling, 0)
+  assert.equal(DEFAULTS.slimSkipTools, '')
+})
+
+test('the knobs nobody touches by default live in the advanced group', () => {
+  const groups = Object.fromEntries(clientGroups().map((group) => [group.label, group.fields.map((field) => field.key)]))
+  assert.deepEqual(groups.advanced, ['protectMessages', 'noticeStep', 'halfForcedRatio', 'halfForcedCeiling', 'retainRatio'])
+  assert.ok(!groups.folding.includes('noticeStep'), 'the re-remind step left the folding group')
+  assert.ok(!groups.folding.includes('retainRatio'), 'the retained tail share left the folding group')
+  // The two exemption lists sit together, and the wider one comes first.
+  assert.deepEqual(groups.slimming, ['slimThresholdTokens', 'slimSkipTools', 'slimSpillSkipTools', 'contextLines'])
 })
 
 test('buildConfig returns every key at its default, with the right type', () => {
@@ -36,6 +48,7 @@ test('buildConfig returns every key at its default, with the right type', () => 
   assert.equal(typeof cfg.enabled, 'boolean')
   assert.equal(typeof cfg.softGrowthRatio, 'number')
   assert.equal(typeof cfg.slimSpillSkipTools, 'string')
+  assert.equal(typeof cfg.slimSkipTools, 'string')
 })
 
 test('buildConfig clamps and coerces exactly as before', () => {
@@ -77,4 +90,28 @@ test('the schemastery schema mirrors the descriptor bounds', () => {
 
 test('the form field list covers exactly the descriptor keys', () => {
   assert.deepEqual(clientFields().map((f) => f.key).sort(), CONFIG_KEYS.map((k) => k.key).sort())
+  // Every field carries its display-unit default: the restore button fills the
+  // form with these, so a drifted default would restore the wrong numbers.
+  const fields = Object.fromEntries(clientFields().map((f) => [f.key, f]))
+  assert.equal(fields.enabled.default, true)
+  assert.equal(fields.minFoldTokens.default, '8000')
+  assert.equal(fields.retainRatio.default, '16')
+  assert.equal(fields.softGrowthRatio.default, '10')
+  assert.equal(fields.forceFoldAt.default, '80')
+  assert.equal(fields.slimSpillSkipTools.default, 'read, glob')
+  assert.equal(fields.slimSkipTools.default, '')
+  for (const f of clientFields()) {
+    if (f.kind === 'percent') assert.match(String(f.default), /^\d+(\.\d{1,2})?$/, f.key + ' shows the stored share in percent, to two decimals at most')
+    else if (f.kind === 'bool') assert.equal(typeof f.default, 'boolean', f.key + ' stays boolean')
+    else assert.equal(typeof f.default, 'string', f.key + ' arrives as the input would hold it')
+  }
+  // A default the form itself would refuse is worse than none: restore would fill
+  // a box that save then rejects, leaving the user with no way to keep it.
+  for (const f of clientFields()) {
+    if (f.min === undefined) continue
+    const shown = Number(f.default)
+    const top = f.kind === 'percent' ? 100 : Infinity
+    assert.ok(Number.isFinite(shown) && shown >= f.min && shown <= top, f.key + ' default sits inside what the form accepts')
+    if (f.kind === 'number') assert.ok(Number.isInteger(shown), f.key + ' default is a whole number')
+  }
 })

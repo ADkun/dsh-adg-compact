@@ -18,6 +18,7 @@
         retainRatio: 0.16
         minFoldTokens: 8000
         slimThresholdTokens: 4096
+        slimSkipTools: ''
         slimSpillSkipTools: 'read, glob'
         coldCompactAfterMinutes: 0
         contextLines: 5

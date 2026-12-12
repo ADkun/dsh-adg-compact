@@ -1918,7 +1918,8 @@ function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats 
  * It runs inside the post-execute waterfall, so the canonical value the program
  * produced is untouched - only the text the model reads is shortened, and the
  * shortened text says how to get the rest. A result that fits, a failure, or a
- * result the kernel cannot shape safely is passed through unchanged.
+ * result the kernel cannot shape safely is passed through unchanged, and a tool
+ * the config exempts (or one of ours) is not read at all.
  */
 /** Tools whose results the model asked to read: never shortened. */
 const RECALL_LIKE = /search|recall|find|grep/i
@@ -1927,7 +1928,10 @@ function createSlimmer({ cfg, kernel, log, stats, meter }) {
   return async function slim(exec, result, next) {
     const decision = await next()
     if (!cfg.enabled || !result || result.isError) return decision
-    if (TOOLS.includes(exec.name)) return decision
+    // Our own tools, and every tool the config names, are handed over exactly as
+    // produced: a note, an archived line or a budget figure is only useful verbatim.
+    const name = String(exec.name || '')
+    if (TOOLS.includes(name) || slimExemptTools(cfg).has(name.toLowerCase())) return decision
     const content = decision.kind === 'accept' && Array.isArray(decision.content) ? decision.content : result.content
     if (!allText(content)) return decision
 
@@ -1952,7 +1956,7 @@ function createSlimmer({ cfg, kernel, log, stats, meter }) {
       meter,
       exec,
       units: content.map((block) => block.text),
-      skipThis: skipTools(cfg).has(String(exec.name || '').toLowerCase()),
+      skipThis: spillExemptTools(cfg).has(name.toLowerCase()),
       exitCode: exitCodeOf(result),
       recall: RECALL_LIKE.test(exec.name),
       alwaysSpill: false,
@@ -2061,7 +2065,7 @@ async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitC
         rebuilt.push(units[index])
         continue
       }
-      text += blockId ? (charCut ? charHint(blockId) : spillHint(blockId)) : rereadHint()
+      text = renderCutMarkers(text, { blockId, skip: Boolean(skipThis) })
     }
     const beforeTokens = estimateText(units[index])
     const afterTokens = estimateText(text)
@@ -2128,21 +2132,64 @@ async function slimRunCode({ cfg, kernel, log, meter, exec, result, contentText,
 }
 
 /** Tools the config calls cheap to recompute: trimmed, never spilled. */
-function skipTools(cfg) {
-  const raw = String(cfg.slimSpillSkipTools == null ? '' : cfg.slimSpillSkipTools)
-  return new Set(raw.split(',').map((name) => name.trim().toLowerCase()).filter(Boolean))
+function spillExemptTools(cfg) {
+  return nameSet(cfg.slimSpillSkipTools)
 }
 
-function spillHint(blockId) {
-  return '\n[use unfold ' + blockId + ' to read the elided content above (with from_line/to_line for a range, or re-run narrower)]'
+/** Tools the config leaves entirely alone: no cut, no spill, no inline handle. */
+function slimExemptTools(cfg) {
+  return nameSet(cfg.slimSkipTools)
 }
 
-function charHint(blockId) {
-  return '\n[use unfold ' + blockId + ' to read the elided content above]'
+/** A comma-separated tool-name list as a lowercase set; blank means none. */
+function nameSet(raw) {
+  return new Set(String(raw == null ? '' : raw).split(',').map((name) => name.trim().toLowerCase()).filter(Boolean))
 }
 
-function rereadHint() {
-  return '\n[re-read a narrower range (offset/limit or line range) or re-run narrower]'
+/**
+ * Render the kernel's cut descriptors into the model-visible inline retrieval
+ * handle, placed AT the elision rather than as a trailing footnote the model skips.
+ *
+ * The kernel marks every elision with a private-use-delimited descriptor
+ * "\uE000<kind>:<fields>\uE001": L = line range (first:last:tokens, already in the
+ * STORED original's line numbers via the kernel's origin map), B = block only (a
+ * derived-buffer cut with no original line range), C = char cut, I = items, S = string
+ * chars. This replaces each with a handle pointing at the block the unit was spilled
+ * to. The line range lives only in the handle (never repeated in the marker's brackets):
+ * spilled L -> "(~t tokens)[unfold <block> from_line A to_line B]", spilled B/C/I/S ->
+ * "(~t tokens)[unfold <block> to retrieve]"; a cheap-to-re-read tool (skip) -> "(~t
+ * tokens)[re-read with offset/limit, lines A–B]"; a failed spill -> "(lines A–B, ~t
+ * tokens)" for L and "(~t tokens)[re-run narrower …]" for B.
+ */
+function renderCutMarkers(text, { blockId, skip }) {
+  if (text.indexOf('\uE000') < 0) return text
+  return text.replace(/\uE000([^\uE000\uE001]*)\uE001/g, (whole, descriptor) => cutClause(descriptor, blockId, skip))
+}
+
+function cutClause(descriptor, blockId, skip) {
+  const parts = String(descriptor).split(':')
+  const kind = parts[0]
+  if (kind === 'L') {
+    const first = parts[1]
+    const last = parts[2]
+    const tokens = parts[3]
+    const range = first === last ? 'line ' + first : 'lines ' + first + '–' + last
+    if (blockId) return '(~' + tokens + ' tokens)[unfold ' + blockId + ' from_line ' + first + ' to_line ' + last + ']'
+    if (skip) return '(~' + tokens + ' tokens)[re-read with offset/limit, ' + range + ']'
+    return '(' + range + ', ~' + tokens + ' tokens)'
+  }
+  if (kind === 'B') {
+    const tokens = parts[1]
+    if (blockId) return '(~' + tokens + ' tokens)[unfold ' + blockId + ' to retrieve]'
+    if (skip) return '(~' + tokens + ' tokens)[re-read with offset/limit or re-run narrower]'
+    return '(~' + tokens + ' tokens)[re-run narrower or re-read a narrower range]'
+  }
+  if (kind === 'C') {
+    const total = parts[2]
+    return blockId ? '(of ' + total + ')[unfold ' + blockId + ' to retrieve]' : '(of ' + total + ')'
+  }
+  // I (items) / S (string chars): no line range, just point at the block.
+  return blockId ? '[unfold ' + blockId + ' to retrieve]' : ''
 }
 
 /** A tool result's own exit code, when the tool reports one. */

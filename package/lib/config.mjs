@@ -25,17 +25,20 @@
 
 export const CONFIG_KEYS = [
   { key: 'enabled', kind: 'bool', default: true, group: null },
-  { key: 'protectMessages', kind: 'number', default: 0, min: 0, group: 'folding' },
+  { key: 'protectMessages', kind: 'number', default: 0, min: 0, group: 'advanced' },
   { key: 'minFoldTokens', kind: 'number', default: 8000, min: 100, group: 'folding' },
-  { key: 'noticeStep', kind: 'number', default: 0, min: 0, group: 'folding' },
+  { key: 'noticeStep', kind: 'number', default: 0, min: 0, group: 'advanced' },
+  { key: 'halfForcedRatio', kind: 'percent', default: 0, min: 0, max: 1, group: 'advanced' },
+  { key: 'halfForcedCeiling', kind: 'number', default: 0, min: 0, group: 'advanced' },
   { key: 'softGrowthRatio', kind: 'percent', default: 0.1, min: 0.01, max: 1, group: 'folding' },
   { key: 'softGrowthCeiling', kind: 'number', default: 100000, min: 1000, group: 'folding' },
   { key: 'forceFoldAt', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'folding' },
   { key: 'thresholdRatio', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'folding' },
-  { key: 'retainRatio', kind: 'percent', default: 0.16, min: 0.01, max: 1, group: 'folding' },
+  { key: 'retainRatio', kind: 'percent', default: 0.16, min: 0.01, max: 1, group: 'advanced' },
   { key: 'noteLanguage', kind: 'text', default: '', group: 'folding' },
   { key: 'summaryBudgetPercent', kind: 'number', default: 50, min: 1, group: 'folding' },
   { key: 'slimThresholdTokens', kind: 'number', default: 4096, min: 200, group: 'slimming' },
+  { key: 'slimSkipTools', kind: 'list', default: '', group: 'slimming' },
   { key: 'slimSpillSkipTools', kind: 'list', default: 'read, glob', group: 'slimming' },
   { key: 'contextLines', kind: 'number', default: 5, min: 0, group: 'slimming' },
   { key: 'coldCompactAfterMinutes', kind: 'number', default: 0, min: 0, group: 'cold' },
@@ -47,8 +50,10 @@ export const CONFIG_KEYS = [
 
 export const DEFAULTS = Object.fromEntries(CONFIG_KEYS.map((k) => [k.key, k.default]))
 
-const GROUP_ORDER = ['folding', 'slimming', 'cold', 'storage']
+const GROUP_ORDER = ['folding', 'slimming', 'cold', 'storage', 'advanced']
 const CLIENT_KIND = { bool: 'bool', number: 'number', percent: 'percent', text: 'text', list: 'text', model: 'model', effort: 'effort' }
+/** The form's display-unit default: a share shows x100, a bool stays boolean, the rest as text. */
+const displayDefault = (k) => (k.kind === 'percent' ? String(Math.round(k.default * 10000) / 100) : k.kind === 'bool' ? k.default : String(k.default))
 
 /** The schemastery schema, built from the descriptor. */
 export function buildSchema(z) {
@@ -113,7 +118,7 @@ export function clientGroups() {
   return GROUP_ORDER.map((label) => ({
     label,
     fields: CONFIG_KEYS.filter((k) => k.group === label).map((k) => {
-      const f = { key: k.key, kind: CLIENT_KIND[k.kind] }
+      const f = { key: k.key, kind: CLIENT_KIND[k.kind], default: displayDefault(k) }
       if (k.kind === 'number') f.min = k.min
       if (k.kind === 'percent') f.min = Math.round(k.min * 100)
       return f
@@ -123,7 +128,9 @@ export function clientGroups() {
 
 /** The flat FIELDS list the form iterates, with the standalone enabled toggle first. */
 export function clientFields() {
-  return clientGroups().reduce((all, group) => all.concat(group.fields), [{ key: 'enabled', kind: 'bool' }])
+  const standalone = CONFIG_KEYS.find((k) => k.group === null)
+  const toggle = { key: standalone.key, kind: CLIENT_KIND[standalone.kind], default: displayDefault(standalone) }
+  return clientGroups().reduce((all, group) => all.concat(group.fields), [toggle])
 }
 
 /** The exact source of the client.js GROUPS/FIELDS block (generated, do not hand-edit). */
@@ -135,7 +142,7 @@ export function clientBlockSource() {
     lines.push('        label: "' + group.label + '",')
     lines.push('        fields: [')
     for (const f of group.fields) {
-      let s = '          { key: "' + f.key + '", kind: "' + f.kind + '"'
+      let s = '          { key: "' + f.key + '", kind: "' + f.kind + '", default: ' + JSON.stringify(f.default)
       if (f.min !== undefined) s += ', min: ' + f.min
       s += ' },'
       lines.push(s)
@@ -144,6 +151,7 @@ export function clientBlockSource() {
     lines.push('      },')
   }
   lines.push('    ];')
-  lines.push('    const FIELDS = GROUPS.reduce((all, group) => all.concat(group.fields), [{ key: "enabled", kind: "bool" }]);')
+  const toggle = clientFields()[0]
+  lines.push('    const FIELDS = GROUPS.reduce((all, group) => all.concat(group.fields), [{ key: "' + toggle.key + '", kind: "' + toggle.kind + '", default: ' + JSON.stringify(toggle.default) + ' }]);')
   return lines.join('\n')
 }
