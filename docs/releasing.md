@@ -28,9 +28,13 @@ last_reviewed: 2026-12-13
 
 条目本身在 `awesome-dsh-plugin/awesome-dsh-plugin`：一个 YAML 就是一个插件（`data/plugins/<owner>__<repo>--<子目录>.yml`），dsh-market 读的就是这份目录——改条目＝去那个仓库提 PR，本仓库里只有这份条目的底稿（`_tmp/`，不进版本控制）。
 
-稳定名换来的是「市场条目写一次、此后不必每版再来提 PR」，代价是市场读不到这一条的版本号：它只给指向 `releases/download/vX.Y.Z/…` 的固定地址解出版本，`releases/latest/…` 一律算未知。要让卡片显示版本，就得把条目改成钉死某一版并在每次发版时改一行——二选一，现在选前一种。
+稳定名换来的是「市场条目写一次、此后不必每版再来提 PR」，代价只有一处：**目录里这一条的 `version` 字段是空的，卡片上不显示版本号**（列表构建只从 npm 或钉死 tag 的 tarball 里取版本；不发 npm 的条目一律如此，不是本条目特有的缺陷）。
 
-**同一个稳定名地址会被 pnpm 钉死在 lock 里**，这条是 v0.21.1 实测出来的，别再凭直觉写升级指引：`add` 同一个 URL、`update <包名>`、`add --force <URL>` 三种都不会重新解析（输出是「Lockfile is up to date, resolution step is skipped」），装着的仍是旧版本；只有 `remove` 之后重 `add` 才取到新的（0.21.0 → 0.21.1 ✓）。所以市场装法的老用户升级靠设置页那个「更新到 vX.Y.Z」——它直接替换安装副本里的文件，实测把 0.21.0 换成 0.21.1，之后普通 `dsh plugin install` 报 already up to date、不会把它拉回去（pnpm 不校验已装文件的内容）；命令行走 `remove` + `add` 两步。
+更新能力不受影响，但走的是另一条路：dsh-market 对「按 URL 装」的插件单独有一套判定（v1.88 的 `lib/release-updates.js`）——条目的 tarball 只要是 `releases/latest/download/<asset>.tgz` 这个**浮动**形状，它就 HEAD `github.com/<repo>/releases/latest`，从 302 的 Location 里取出 tag（要求形如 `v1.2.3`），读该 tag 下的 `package/package.json` 校验 `name` 对得上、`version` 与 tag 一致，再把升级目标换成 `releases/download/<tag>/<asset>` 与已装版本比较。v0.21.1 对着真实 Release 实测：别名条目解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`，版本判为 `0.21.1`。
+
+所以稳定名不只是给人复制的地址：它同时是「市场认可的形状」和升级目标里的文件名。**别把条目改成钉死版本号**——钉死之后这套判定直接解不出（实测返回 `null`），市场从此不再检查这一条的更新，而卡片上那点版本号并不值得这个代价。
+
+**同一个稳定名地址会被 pnpm 钉死在 lock 里**，这条是 v0.21.1 实测出来的，别再凭直觉写升级指引：`add` 同一个 URL、`update <包名>`、`add --force <URL>` 三种都不会重新解析（输出是「Lockfile is up to date, resolution step is skipped」），装着的仍是旧版本；只有 `remove` 之后重 `add` 才取到新的（0.21.0 → 0.21.1 ✓）。所以市场装法的老用户升级有两条路，都不靠 `add` 同一个地址：**设置页的「更新到 vX.Y.Z」**——它直接替换安装副本里的文件，实测把 0.21.0 换成 0.21.1，之后普通 `dsh plugin install` 报 already up to date、不会把它拉回去（pnpm 不校验已装文件的内容）；**在市场里点更新**——它换的是钉死 tag 的 URL，pnpm 看到新地址必然重新解析。命令行仍是 `remove` + `add` 两步。
 
 ## 一次发布
 
