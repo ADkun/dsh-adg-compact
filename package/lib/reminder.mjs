@@ -27,7 +27,7 @@
  * The words themselves stay in fold.mjs - this module decides when to speak and
  * which rung, fold.mjs decides what it says.
  */
-import { delayRefusal, delayText, renderForcedNotice, renderHalfForcedNotice, renderSoftNotice } from './fold.mjs'
+import { delayRefusal, delayText, renderForcedNotice, renderHalfForcedFirst, renderHalfForcedNotice, renderSoftNotice } from './fold.mjs'
 
 export function createReminder({ cfg, measure, store, log = () => {} }) {
   const cache = new WeakMap()
@@ -169,6 +169,31 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     return cfg.noticeStep > 0 ? Math.min(cfg.noticeStep, first) : Math.max(1, Math.round(first))
   }
 
+  /** A manual half-forced threshold is configured when either value is above zero. */
+  function manualForced() {
+    return (Number(cfg.halfForcedRatio) || 0) > 0 || (Number(cfg.halfForcedCeiling) || 0) > 0
+  }
+
+  /**
+   * The fixed half-forced threshold when a manual override is set, in the same "grown"
+   * currency as the rest of the ladder; 0 means "no manual override" (the automated
+   * ladder applies). The window share and the token ceiling combine as the soft
+   * threshold's do: the smaller of the two wins, each 0 = not participating, an unknown
+   * window falls back to the absolute ceiling, and the floor is the minimum foldable size.
+   */
+  function halfForcedThreshold(window) {
+    const ratio = Number(cfg.halfForcedRatio) || 0
+    const ceiling = Number(cfg.halfForcedCeiling) || 0
+    if (ratio <= 0 && ceiling <= 0) return 0
+    const share = ratio > 0 && window > 0 ? Math.round(window * ratio) : 0
+    let base
+    if (share > 0 && ceiling > 0) base = Math.min(share, ceiling)
+    else if (share > 0) base = share
+    else if (ceiling > 0) base = ceiling
+    else base = cfg.minFoldTokens
+    return Math.max(1, Math.max(cfg.minFoldTokens, base))
+  }
+
   /** The "grown" value at which the next reminder fires. */
   function nextTarget(state, window) {
     if (state.next !== null && state.next !== undefined) return Number(state.next)
@@ -199,6 +224,25 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
       const state = cache.get(session)
       if (!state) return undefined
       const grown = tokens - Number(state.tokens || 0)
+      // A manual half-forced threshold replaces the whole automated ladder: the soft
+      // rung never appears, the first reminder IS the half-forced one (delay refused),
+      // and each further step of growth (noticeStep, default one T2) fires the next,
+      // firmer forced rung.
+      if (manualForced()) {
+        const t2 = halfForcedThreshold(window)
+        if (t2 > 0) {
+          const notices = Number(state.notices) || 0
+          const target = notices === 0 ? t2 : (Number(state.threshold) > 0 ? Number(state.threshold) : t2) + stepOf(t2)
+          if (grown < target) return undefined
+          const n = notices + 1
+          state.notices = n
+          state.threshold = target
+          state.next = null
+          await persist(session)
+          if (n === 1) return { text: renderHalfForcedFirst({ grown, total: tokens, window, threshold: target }), form: 'notice' }
+          return { text: renderForcedNotice({ n, grown, total: tokens, window, threshold: target }), form: 'notice' }
+        }
+      }
       const target = nextTarget(state, window)
       if (grown < target) return undefined
       const n = (Number(state.notices) || 0) + 1
@@ -233,6 +277,7 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     }
     const state = cache.get(session)
     if (!state) return { recorded: false, percent: p, detail: delayRefusal('no-baseline') }
+    if (manualForced()) return { recorded: false, percent: p, detail: delayRefusal('fixed-half') }
     if ((Number(state.notices) || 0) >= 2) return { recorded: false, percent: p, detail: delayRefusal('escalated') }
     if (state.delayed) return { recorded: false, percent: p, detail: delayRefusal('once') }
     if (p === 100) return { recorded: false, percent: 100, detail: delayRefusal('done') }

@@ -548,6 +548,20 @@ export function renderHalfForcedNotice({ n, grown, total, window, threshold }) {
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
+export function renderHalfForcedFirst({ grown, total, window, threshold }) {
+  const share = window > 0
+    ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
+    : ''
+  const over = Math.max(0, grown - threshold)
+  const mark = over > 0
+    ? ', ' + fmt(over) + ' past the ' + fmt(threshold) + '-token mark.'
+    : ', at the ' + fmt(threshold) + '-token mark.'
+  return 'Reminder 1 (half-forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
+    ' Soft reminders are off because a fixed half-forced threshold is configured, so scheduling is closed - do not call delay. ' +
+    'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold, then call fold immediately and carry on with your work. ' +
+    'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
+}
+
 export function renderForcedNotice({ n, grown, total, window, threshold }) {
   const share = window > 0
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
@@ -600,6 +614,7 @@ export function delayRefusal(kind) {
     case 'too-early': return 'No reminder has fired yet this cycle - keep working; when the soft reminder comes, answer it with fold or delay.'
     case 'escalated': return 'The half-forced reminder has already fired for this cycle - fold now; scheduling is no longer available until after the next fold.'
     case 'once': return 'You have already scheduled this cycle - the next reminder is fixed; fold now if the stage is finished.'
+    case 'fixed-half': return 'A fixed half-forced threshold is configured, so there is no soft reminder to schedule - fold now if the stage is done.'
     case 'done': return '100% means the stage is done - call fold now.'
     case 'zero': return '0% cannot project the stage length - give an estimate of 1-100, or fold if the stage is actually done.'
     case 'no-growth': return 'Nothing has accumulated since the last fold to project the stage - keep working.'
