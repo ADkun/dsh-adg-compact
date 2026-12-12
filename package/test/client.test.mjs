@@ -236,6 +236,58 @@ test('both sentences are whole in the shipped dictionaries, and they are not eac
   assert.match(client.kernelLine('stale', { version: '0.12.0', expected: '0.13.0' }, t), /^内核过期/)
   assert.match(client.kernelLine('missing', {}, t), /^内核未安装/)
 })
+test('the banner view: one shape per phase, colour and verb off the same gap', () => {
+  const client = loadClient()
+  const t = (key) => key
+  // installed: says the swap happened, keeps the colour of the click, offers no button
+  const installed = client.kernelBannerView({ phase: 'installed', gap: null, intent: 'stale', kernel: null, takeover: { takeover: true }, note: '' }, t)
+  assert.equal(installed.phase, 'installed')
+  assert.equal(installed.tone, 'warn')
+  assert.equal(installed.text, 'coreDone')
+  assert.equal(installed.label, null)
+  // installing: advice stops telling the reader to click, and it is busy
+  const installing = client.kernelBannerView({ phase: 'installing', gap: 'stale', intent: 'stale', kernel: null, takeover: null, note: '' }, t)
+  assert.equal(installing.phase, 'installing')
+  assert.equal(installing.tone, 'warn')
+  assert.equal(installing.text, 'kernelInstalling')
+  assert.equal(installing.label, 'coreDownloading')
+  assert.equal(installing.busy, true)
+  // failed with the gap still there: the failure words and the next action
+  const failed = client.kernelBannerView({ phase: 'failed', gap: 'missing', intent: null, kernel: {}, takeover: null, note: 'boom' }, t)
+  assert.equal(failed.phase, 'failed')
+  assert.equal(failed.tone, 'error')
+  assert.equal(failed.text, 'boom')
+  assert.equal(failed.label, 'kernelInstall')
+  assert.equal(failed.wrap, true)
+})
+
+test('the banner view: the idle row is the plain sentence by state, nothing when clean', () => {
+  const client = loadClient()
+  const t = (key) => key
+  const missing = client.kernelBannerView({ phase: 'idle', gap: 'missing', intent: null, kernel: {}, takeover: null, note: '' }, t)
+  assert.equal(missing.phase, 'missing')
+  assert.equal(missing.tone, 'error')
+  assert.equal(missing.text, 'kernelMissing')
+  assert.equal(missing.label, 'kernelInstall')
+  assert.equal(client.kernelBannerView({ phase: 'idle', gap: 'stale', intent: null, kernel: { version: '1', expected: '2' }, takeover: null, note: '' }, t).tone, 'warn')
+  // Nothing wrong, or the user closed it: no row at all.
+  assert.equal(client.kernelBannerView({ phase: 'idle', gap: null, intent: null, kernel: {}, takeover: null, note: '' }, t), null)
+  assert.equal(client.kernelBannerView({ phase: 'closed', gap: 'missing', intent: null, kernel: {}, takeover: null, note: '' }, t), null)
+})
+
+test('the banner view: a failed row with no gap left says nothing; a stuck install keeps the click colour', () => {
+  const client = loadClient()
+  const t = (key) => key
+  // The kernel became current while the answer was in the air: nothing left to act on.
+  assert.equal(client.kernelBannerView({ phase: 'failed', gap: null, intent: 'missing', kernel: {}, takeover: null, note: 'boom' }, t), null)
+  // Downloaded but did not take over: an "installed" row, but its colour is the click's
+  // (error for a missing kernel), not a success green, and it says the file did not win.
+  const stuck = client.kernelBannerView({ phase: 'installed', gap: null, intent: 'missing', kernel: null, takeover: { takeover: false, version: '1', chosen: 'p' }, note: '' }, t)
+  assert.equal(stuck.phase, 'installed')
+  assert.equal(stuck.tone, 'error')
+  assert.equal(stuck.text, 'coreNoTakeover')
+})
+
 
 test('a download that lost to another copy says so, stays, and still watches', async () => {
   const { client, render, clock } = loadWithHooks()

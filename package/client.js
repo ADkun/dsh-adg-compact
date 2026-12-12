@@ -1512,6 +1512,35 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The row as KernelBannerView will draw it, decided in one place.
+     *
+     * The phase machine (idle -> installing -> installed | failed, plus the user's own
+     * "closed") stays in KernelDock because it needs timers and effects. The question
+     * "given this phase and this kernel, what does the row say and how does it look" is
+     * pure and used to live inline in the component, where only a render could test it.
+     * It lives here now: a snapshot in, a view out (or null when there is no row).
+     *
+     * Colour and verb are read off the same gap value the row is about (R26): an
+     * installed or installing row keeps the colour of the click that started it
+     * (acted = intent || gap); a live failure and the idle row take theirs from the
+     * kernel as it is now. One value decides words, verb and colour, so they cannot
+     * disagree. A failure whose gap is gone says nothing: there is no next step.
+     */
+    function kernelBannerView({ phase, gap, intent, kernel, takeover, note }, t) {
+      const idle = phase === "idle" ? gap : null;
+      const acted = intent || gap;
+      const tone = (kind) => (kind === "stale" ? "warn" : "error");
+      const verb = (kind) => (kind === "stale" ? t("kernelUpdate") : t("kernelInstall"));
+      if (phase === "installed") return { phase: "installed", tone: tone(acted), text: kernelInstalledText(takeover, t, acted), label: null };
+      // While it fetches the sentence stops telling the reader to click: advice that is
+      // one click out of date is worse than no advice.
+      if (phase === "installing") return { phase: "installing", tone: tone(acted), text: t("kernelInstalling"), label: t("coreDownloading"), busy: true };
+      if (phase === "failed" && gap) return { phase: "failed", tone: tone(gap), text: note, label: verb(gap), wrap: true };
+      if (idle) return { phase: idle, tone: tone(idle), text: kernelLine(idle, kernel, t), label: verb(idle) };
+      return null;
+    }
+
+    /**
      * The row's two severities, in the platform's own tokens.
      *
      * The amber is `state-warn-primary`: a `state-warning-primary` does not exist in
@@ -1575,18 +1604,9 @@ window.__ModuleLoader__.load({
       // 「更新」 must not turn into 「安装」 under the reader's cursor.
       const [intent, setIntent] = React.useState(null);
       const gap = kernelGap({ kernel });
-      // Only the idle row is the plain sentence, and it speaks about the kernel as it
-      // is right now; a row that is installing or done speaks about the click that
-      // started it. A failure is the other way round: its button is the next action,
-      // so it is labelled from the kernel as it is (and if the kernel became current
-      // while the answer was in the air, there is nothing left to say - see below).
-      const idle = phase === "idle" ? gap : null;
-      const acted = intent || gap;
       // A download that lost to another copy leaves the same old kernel running: that
       // row keeps its explanation and keeps watching instead of closing on the timer.
       const stuck = phase === "installed" && takeover !== null && takeover.takeover === false;
-      const toneOf = (kind) => (kind === "stale" ? "warn" : "error");
-      const labelOf = (kind) => (kind === "stale" ? t("kernelUpdate") : t("kernelInstall"));
 
       React.useEffect(() => {
         if (!handle || typeof handle.subscribe !== "function") return undefined;
@@ -1654,16 +1674,7 @@ window.__ModuleLoader__.load({
         setPhase((prev) => (prev === "closed" ? prev : "installed"));
       };
 
-      let view = null;
-      if (phase === "installed") view = { phase: "installed", tone: toneOf(acted), text: kernelInstalledText(takeover, t, acted), label: null };
-      // While it fetches the sentence stops telling the reader to click: advice that
-      // is one click out of date is worse than no advice.
-      else if (phase === "installing") view = { phase: "installing", tone: toneOf(acted), text: t("kernelInstalling"), label: t("coreDownloading"), busy: true };
-      // A failure with nothing wrong any more (the kernel became current while the
-      // answer was in the air) has no next step to offer: say nothing rather than
-      // quote a failure the reader can no longer act on.
-      else if (phase === "failed" && gap) view = { phase: "failed", tone: toneOf(gap), text: note, label: labelOf(gap), wrap: true };
-      else if (idle) view = { phase: idle, tone: toneOf(idle), text: kernelLine(idle, kernel, t), label: labelOf(idle) };
+      const view = kernelBannerView({ phase, gap, intent, kernel, takeover, note }, t);
       if (!view) return null;
       return h(KernelBannerView, {
         view,
@@ -1877,6 +1888,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions };
   },
 });

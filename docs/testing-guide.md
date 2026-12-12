@@ -13,7 +13,7 @@ last_reviewed: 2026-12-12
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 299 通过、0 失败 |
+| Node 单测 | `npm ci --prefix package && node --test "package/test/*.test.mjs"` | 302 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -172,6 +172,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C17 | 清理面板 | 存活会话集从 `sessions` 目录与回收站索引读、UUID 归一；面板把报告读成一句话（已删会话数 / 暂存段数 / 块数 / 释放量），输入天数校验、二次点击确认 | R24 | `cleanup.test` 的 `scanLiveSessionIds` / `normalizeSessionId`；`client.test`「the cleanup panel reads a report into one sentence」 |
 | T-C18 | 界面 | 页面窄于 640px 时统计条整条不渲染（不再把宿主读数挤成省略号）；视口变宽带回来、再变窄再让位，全程不重挂载；宿主没有窗口时按宽处理 | SessionStats·I43 | `client.test`「the strip claims room the page can spare, and none it cannot」/「a page too narrow for the strip hides it instead of narrowing the host readings」 |
 | T-C19 | 界面 | 输入框上方那条内核提示条：只有 `missing` / `stale` 与 `fix=download` 同时成立才出现（平台没有预编译内核、路径被配置钉死都不出现），且两支各说各的——没装是红条「安装」，过期是琥珀条「更新」并报出两份版本号；点按钮之前不取任何字节，安装中按钮禁用且重复点击不再发请求，成功后自报「已安装」/「已更新」并在 6 秒后消失，失败按四种原因说清楚并把按钮还回来（还回来的仍是原动词）；叉掉即结束、轮询不再把它带回来；别处装好或换新的内核在下一拍撤掉这一行 | R26 / I47 | `client.test`「the kernel line shows for the two states a download would fix, and names which one it is」/「nothing installed: one line above the composer, nothing fetched until it is clicked, and it closes itself six seconds after installing」/「a kernel older than the plugin: same row, amber, and the verb is update」/「both sentences are whole in the shipped dictionaries, and they are not each other」/「a download that lost to another copy says so, stays, and still watches」/「mid-flight: the row keeps the click it started on, and a moot failure says nothing」/「a failed install says why and gives the button back」/「closing the line is final for this page, and the poll does not bring it back」/「a kernel replaced somewhere else retires the line on the next poll」/「a failed call carries its reason to the row, and says so plainly when it has none」/「a page whose kernel works keeps no timer alive for a line nobody can see」/「a Host with no update service shows no line rather than a dead button」 |
+| T-C22 | 内核提示条 | phase→view 决策收在纯函数 `kernelBannerView`（installed / installing / failed+gap / idle 四态 + 无行时 null + stuck installed 的色取自 acted）；颜色、动词、文案由同一个 gap 值决定（R26）；`KernelDock` 只留 phase 状态机与副作用 | R26 / I47 | `client.test`「the banner view: one shape per phase, colour and verb off the same gap」/「the banner view: the idle row is the plain sentence by state, nothing when clean」/「the banner view: a failed row with no gap left says nothing; a stuck install keeps the click colour」 |
 
 ### 更新与内核下载
 
