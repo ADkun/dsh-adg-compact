@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="dsh-adg-compact">
+  <rect width="180" height="180" rx="40" fill="#0F1620"/>
+  <rect x="1" y="1" width="178" height="178" rx="39" fill="none" stroke="#1E2A38"/>
+  <path d="M50 44 H112 L130 62 V140 H50 Z" fill="#16202C" stroke="#3A4C60" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M112 44 L130 62 H112 Z" fill="#F0B46B"/>
+  <rect x="64" y="78" width="50" height="8" rx="4" fill="#41566D"/>
+  <rect x="64" y="96" width="40" height="8" rx="4" fill="#41566D"/>
+  <rect x="64" y="114" width="26" height="8" rx="4" fill="#F0B46B"/>
+</svg>
