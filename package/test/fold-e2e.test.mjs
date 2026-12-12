@@ -378,7 +378,7 @@ test('a real fold persists the baseline, and a resumed session continues from it
     ...base,
     measure: () => ({ ...base.measure(), totalTokens: readings.tokens }),
   }
-  const m = mount({ meter, llm: fakeLlm([]) })
+  const m = mount({ meter, llm: fakeLlm([]), config: { growthRatio: 0.2, softEnabled: false } })
   t.after(m.close)
   const folded = await m.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
   assert.equal(folded.status, 'folded')
@@ -393,12 +393,30 @@ test('a real fold persists the baseline, and a resumed session continues from it
   assert.equal(decision.messages.length, 1, 'the folded baseline survives into the next process')
 })
 
+test('a fold clears the soft reminder state, so the next one is Soft reminder 1 again', async (t) => {
+  const { session } = fakeSession()
+  const readings = { tokens: 12040 }
+  const base = fakeMeter()
+  const meter = { ...base, measure: () => ({ ...base.measure(), totalTokens: readings.tokens }) }
+  const m = mount({ meter, llm: fakeLlm([]), config: { softEnabled: true, minFoldTokens: 300, softGrowthRatio: 0.01, growthRatio: 0.9 } })
+  t.after(m.close)
+  const preStep = m.handlers.get('agent/pre-step')
+  const step = () => preStep({ agent: { session }, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  await step() // seed baseline at 12,040
+  readings.tokens = 12040 + 1500 // grown 1,500 >= soft first threshold (1% of 100k = 1,000)
+  assert.match((await step()).messages[0].content[0].text, /Soft reminder 1:/)
+  const folded = await m.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(folded.status, 'folded')
+  readings.tokens = readings.tokens + 1500 // grow again past the soft threshold from the reset baseline
+  assert.match((await step()).messages[0].content[0].text, /Soft reminder 1:/, 'the fold cleared soft state and the baseline, so the count restarts at 1')
+})
+
 test('a fold that settled high self-heals: a warm session re-anchors down and reminds on time', async (t) => {
   const { session } = fakeSession()
   const readings = { tokens: 83699 } // the inflated settle the fold leaves behind
   const base = fakeMeter()
   const meter = { ...base, measure: () => ({ ...base.measure(), totalTokens: readings.tokens }) }
-  const m = mount({ meter, llm: fakeLlm([]) })
+  const m = mount({ meter, llm: fakeLlm([]), config: { growthRatio: 0.2, softEnabled: false } })
   t.after(m.close)
   const folded = await m.tools.get('fold').execute({}, { agent: { session }, signal: new AbortController().signal })
   assert.equal(folded.status, 'folded')

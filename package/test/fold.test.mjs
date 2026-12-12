@@ -10,6 +10,8 @@ import {
   planTail,
   readSurface,
   renderGrowthNotice,
+  renderSoftNotice,
+  delayText,
   renderNote,
   spanText,
 } from '../lib/fold.mjs'
@@ -187,6 +189,21 @@ test('the growth notice carries real numbers', () => {
   const noWindow = renderGrowthNotice({ grown: 40000, total: 400000, window: 0 })
   assert.match(noWindow, /40,000 tokens/)
   assert.doesNotMatch(noWindow, /%/)
+})
+
+test('the soft reminder and the delay reply carry real numbers', () => {
+  const soft = renderSoftNotice({ n: 2, grown: 30000, total: 330000, window: 300000 })
+  assert.match(soft, /Soft reminder 2:/)
+  assert.match(soft, /30,000 tokens/)
+  assert.match(soft, /330,000/)
+  assert.match(soft, /big stage finished/)
+  assert.match(soft, /1-100%/)
+  const noWindow = renderSoftNotice({ n: 1, grown: 30000, total: 60000, window: 0 })
+  assert.doesNotMatch(noWindow, /% of/)
+  const reply = delayText({ percent: 40, grown: 30000, next: 75000 })
+  assert.match(reply, /40%/)
+  assert.match(reply, /75,000 tokens grown/)
+  assert.match(reply, /30,000/)
 })
 
 test('a reminder is a checkpoint, never an ending', () => {

@@ -441,7 +441,7 @@ test('a context that cannot host a service keeps the plugin, minus the engine', 
   const mount_ = await mount({ events, meter: fakeMeter(events), llm: fakeLlm([]), options_noReflect: true })
   t.after(mount_.close)
   assert.equal(mount_.engine, undefined, 'the engine stays out when the service cannot be registered')
-  assert.deepEqual([...mount_.tools.keys()].sort(), ['budget', 'fold', 'recall', 'unfold'], 'the four tools load exactly as before')
+  assert.deepEqual([...mount_.tools.keys()].sort(), ['budget', 'delay', 'fold', 'recall', 'unfold'], 'the five tools load exactly as before')
 })
 test('_resolveSpec reports the budgets the engine acts on', async (t) => {
   const { session, events } = fakeSession()

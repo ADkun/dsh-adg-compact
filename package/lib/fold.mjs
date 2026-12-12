@@ -555,6 +555,30 @@ function fmt(value) {
 }
 
 /**
+ * The soft reminder: the one the model can answer.
+ *
+ * Same shape as the growth notice (real numbers, English scaffolding, never an
+ * ending), but it asks a question and names the lever - fold if the big stage is
+ * done, else `delay` with an estimate - so the fold lands at a stage boundary
+ * instead of wherever the growth happened to cross a threshold.
+ */
+export function renderSoftNotice({ n, grown, total, window }) {
+  const share = window > 0
+    ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
+    : ''
+  return 'Soft reminder ' + n + ': context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + '. ' +
+    'Is the current big stage finished? If yes, call fold now. If not, call delay with how much of this big stage is done (1-100%); ' +
+    'the next soft reminder will come at the projected end of the stage (a big stage is one unit of work like modify / test / docs / commit / release, not the whole task unless it is). ' +
+    'You may fold earlier if it completes sooner. Folding keeps everything retrievable - unfold and recall bring it back.'
+}
+
+/** What the model reads back after a successful `delay`: the confirmed schedule. */
+export function delayText({ percent, grown, next }) {
+  return 'Recorded ~' + percent + '% of the current big stage done. Next soft reminder at ~' + fmt(next) +
+    ' tokens grown (now ' + fmt(grown) + '). Fold now if the stage is actually finished.'
+}
+
+/**
  * Chinese when the span itself is mostly Chinese; a note in the wrong language is
  * a tax on every later step. The kernel takes the language by name, because it
  * puts the word into "Write in {language}".

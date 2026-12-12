@@ -1,5 +1,5 @@
 /**
- * dsh-adg-compact - four tools, two fold commands, and two hooks over a Rust kernel.
+ * dsh-adg-compact - five tools, two fold commands, and two hooks over a Rust kernel.
  *
  * fold      fold a settled span of the conversation into one note, archive the
  *           original, leave the cached prompt prefix alone.
@@ -11,9 +11,10 @@
  * /coldfold the same fold as a human command through the cold shape - rules as the
  *           system prompt, the span and nothing else, no cached prefix to reuse.
  *
- * Plus two automatic behaviours: a growth notice when the context has grown by a
- * configured step without a fold, and shape-aware slimming of oversized tool
- * results before they ever enter the context.
+ * Plus three automatic behaviours: a growth notice when the context has grown by a
+ * configured step without a fold, an interactive soft reminder the model steers with
+ * `delay`, and shape-aware slimming of oversized tool results before they ever enter
+ * the context.
  *
  * All the byte work - frames, compression, line offsets, search, the fold plan,
  * the summarising instruction - lives in the adgc binary. This file owns policy:
@@ -29,7 +30,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
-import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderGrowthNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { detectLanguage, delayText, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderGrowthNotice, renderSoftNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
@@ -42,15 +43,18 @@ export const name = 'dsh-adg-compact'
 export const inject = ['tools']
 
 const NS = 'dsh-adg-compact'
-const TOOLS = ['fold', 'unfold', 'recall', 'budget']
+const TOOLS = ['fold', 'unfold', 'recall', 'budget', 'delay']
 const SCHEMA_SPECIFIER = '@deepseek-ai/schemastery'
 
 const DEFAULTS = {
   enabled: true,
   protectMessages: 0,
-  growthRatio: 0.2,
-  growthCeiling: 180000,
+  growthRatio: 0.5,
+  growthCeiling: 500000,
   noticeStep: 0,
+  softEnabled: true,
+  softGrowthRatio: 0.1,
+  softGrowthCeiling: 100000,
   forceFoldAt: 0.8,
   thresholdRatio: 0.8,
   retainRatio: 0.16,
@@ -133,6 +137,9 @@ function loadSchema() {
         growthRatio: z.number().min(0.01).max(1).default(DEFAULTS.growthRatio).volatile(),
         growthCeiling: z.number().min(1000).default(DEFAULTS.growthCeiling).volatile(),
         noticeStep: z.number().min(0).default(DEFAULTS.noticeStep).volatile(),
+        softEnabled: z.boolean().default(DEFAULTS.softEnabled).volatile(),
+        softGrowthRatio: z.number().min(0.01).max(1).default(DEFAULTS.softGrowthRatio).volatile(),
+        softGrowthCeiling: z.number().min(1000).default(DEFAULTS.softGrowthCeiling).volatile(),
         forceFoldAt: z.number().min(0.01).max(1).default(DEFAULTS.forceFoldAt).volatile(),
         thresholdRatio: z.number().min(0.01).max(1).default(DEFAULTS.thresholdRatio).volatile(),
         retainRatio: z.number().min(0.01).max(1).default(DEFAULTS.retainRatio).volatile(),
@@ -204,6 +211,9 @@ function resolveConfig(raw) {
     growthRatio: live(() => ratio(pick('growthRatio'), DEFAULTS.growthRatio)),
     growthCeiling: live(() => count(pick('growthCeiling'), DEFAULTS.growthCeiling, 1000)),
     noticeStep: live(() => count(pick('noticeStep'), DEFAULTS.noticeStep, 0)),
+    softEnabled: live(() => (typeof pick('softEnabled') === 'boolean' ? pick('softEnabled') : DEFAULTS.softEnabled)),
+    softGrowthRatio: live(() => ratio(pick('softGrowthRatio'), DEFAULTS.softGrowthRatio)),
+    softGrowthCeiling: live(() => count(pick('softGrowthCeiling'), DEFAULTS.softGrowthCeiling, 1000)),
     forceFoldAt: live(() => ratio(pick('forceFoldAt'), DEFAULTS.forceFoldAt)),
     thresholdRatio: live(() => ratio(pick('thresholdRatio'), DEFAULTS.thresholdRatio)),
     retainRatio: live(() => ratio(pick('retainRatio'), DEFAULTS.retainRatio)),
@@ -441,6 +451,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerTool(ctx, unfoldTool({ kernel })), NS + ': register unfold')
   ctx.effect(() => registerTool(ctx, recallTool({ cfg, kernel })), NS + ': register recall')
   ctx.effect(() => registerTool(ctx, budgetTool({ cfg, kernel, meter })), NS + ': register budget')
+  ctx.effect(() => registerTool(ctx, delayTool(foldDeps)), NS + ': register delay')
   // The human-driven doors onto the same fold: `/hotfold` (warm prefix) and `/coldfold`
   // (cold request, no cache reuse), each optionally with a focus. They ride in only
   // where a command registry is composed, so a host without one still gets the four
@@ -470,9 +481,22 @@ export async function apply(ctx, config) {
     // Before the request that would carry a full window, not after it.
     if (!cooled) await forceFold(session, payload.signal)
     let notice
+    let soft = false
     try {
       await ensureGrowthState({ cfg, kernel, meter: meter(), baselines, log }, session)
+      // The two hard notices own the stage whenever they fire; only when neither
+      // does the interactive soft reminder get to speak.
       notice = growthText({ cfg, meter: meter(), baselines }, session)
+      if (notice) {
+        muteSoft(baselines, session)
+      } else {
+        notice = softText({ cfg, meter: meter(), baselines }, session)
+        soft = notice !== undefined
+        if (soft && process.env.ADGC_DEBUG) {
+          log('soft reminder fired')
+          try { console.error('[adgc] soft reminder fired') } catch { /* debug only */ }
+        }
+      }
     } catch (error) {
       log('growth notice skipped: ' + message(error))
       return decision
@@ -483,9 +507,12 @@ export async function apply(ctx, config) {
     } catch (error) {
       log('growth state write skipped: ' + message(error))
     }
+    const source = soft
+      ? { kind: NS, form: 'soft-notice', summary: notice.slice(0, 120) }
+      : { kind: NS, form: 'notice', summary: notice.slice(0, 120) }
     return {
       ...decision,
-      messages: [...decision.messages, userMessage({ text: notice, source: { kind: NS, form: 'notice', summary: notice.slice(0, 120) } })],
+      messages: [...decision.messages, userMessage({ text: notice, source })],
     }
   })
 
@@ -493,7 +520,7 @@ export async function apply(ctx, config) {
   // this same fold path behind ctx.compaction, so the host and external
   // harnesses can drive folding at the platform's own cadence. Where the seam
   // package cannot be resolved, or the context cannot host a service, the
-  // plugin stays exactly what it was: four tools, two hooks, no takeover.
+  // plugin stays exactly what it was: five tools, two hooks, no takeover.
   try {
     const seam = await loadCompactionSeam()
     if (!seam) {
@@ -1715,6 +1742,80 @@ function budgetTool({ cfg, kernel, meter }) {
   }
 }
 
+/**
+ * `delay` - the model's lever on the soft reminder.
+ *
+ * It reports how far the current big stage has gone; the plugin schedules the next
+ * soft reminder at the stage's projected end: grown tokens so far are p percent of
+ * the stage, so the whole stage is grown * 100 / p. The estimate rides with the
+ * growth baseline (persisted, cleared by any fold). p=0 cannot project (no divide by
+ * zero) and p=100 means done - both tell the model what to do instead of scheduling.
+ * While a hard notice is muting the soft one, delay can only send it to fold.
+ */
+function delayTool({ cfg, kernel, meter, baselines, log }) {
+  return {
+    name: 'delay',
+    description:
+      'Estimate how far the CURRENT big stage has progressed, so the next soft reminder can land ' +
+      'at its projected end. A big stage is one coherent unit of work a request breaks into - for ' +
+      'example, in a feature change, modify / test / docs / commit / release / wrap-up are each a ' +
+      'big stage. percent = completion of the current big stage, 1-100 (100 = done, call fold instead).',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        percent: { type: 'integer', minimum: 0, maximum: 100, description: 'Estimated completion of the current big stage, 0-100. 100 means done (fold instead).' },
+      },
+      required: ['percent'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          recorded: { type: 'boolean', description: 'Whether a new soft-reminder threshold was scheduled.' },
+          percent: { type: 'integer' },
+          next_threshold: { type: 'integer', description: 'Tokens grown since the last fold at which the next soft reminder fires.' },
+          detail: { type: 'string', description: 'One line for the model.' },
+        },
+        required: ['recorded', 'detail'],
+      },
+      render(_args, value) {
+        return [{ type: 'text', text: value.detail }]
+      },
+    },
+    isConcurrencySafe: () => false,
+    async execute(args, exec) {
+      const session = sessionOf(exec)
+      const raw = Number(args && args.percent)
+      if (!Number.isFinite(raw)) throw new Error('percent must be an integer from 0 to 100')
+      const p = Math.max(0, Math.min(100, Math.round(raw)))
+      if (!cfg.enabled) return { recorded: false, percent: p, detail: 'The plugin is disabled.' }
+      if (!cfg.softEnabled) return { recorded: false, percent: p, detail: 'Soft reminders are off - fold when the stage is finished.' }
+      await ensureGrowthState({ cfg, kernel, meter: meter(), baselines, log }, session)
+      const tokens = currentTokens(meter(), session)
+      const state = baselines.get(session)
+      if (!state) return { recorded: false, percent: p, detail: 'No growth baseline for this session yet.' }
+      const soft = softStateOf(state)
+      if (soft.muted) {
+        return { recorded: false, percent: p, detail: 'The hard reminder already fired for this cycle - fold now; a soft reminder will not return until after the next fold.' }
+      }
+      const grown = tokens - Number(state.tokens || 0)
+      if (p === 100) return { recorded: false, percent: 100, detail: '100% means the stage is done - call fold now.' }
+      if (p === 0) return { recorded: false, percent: 0, detail: '0% cannot project the stage length - give an estimate of 1-100, or fold if the stage is actually done.' }
+      if (grown <= 0) return { recorded: false, percent: p, detail: 'Nothing has accumulated since the last fold to project the stage - keep working.' }
+      const next = Math.round(grown * 100 / p)
+      soft.next = next
+      soft.lastGrown = grown
+      soft.p = p
+      soft.fired = false
+      soft.muted = false
+      await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
+      return { recorded: true, percent: p, next_threshold: next, detail: delayText({ percent: p, grown, next }) }
+    },
+  }
+}
+
 function bytesLabel(bytes) {
   const value = Number(bytes) || 0
   if (value < 1024) return value + ' B'
@@ -1735,18 +1836,18 @@ function pressureOf(meter, session) {
 
 /**
  * Two numbers that scale with the model instead of with our guess about it: how
- * much growth arms a notice, and how much arms the next one while the model has
- * not folded yet.
+ * much growth arms the half-forced notice, and how much arms the next (forced) one
+ * while the model has not folded yet.
  *
- * A fixed "180k" is just under a fifth of a 1M window and nine tenths of a 200k one, so
- * the threshold is a share of the window with an absolute ceiling. The reminder
- * step is smaller than the threshold by construction - a step that outran the
- * threshold would make the over-limit mode unreachable.
+ * The half-forced threshold is a share of the window (default 50%) with an absolute
+ * ceiling (default 500k). The re-remind step is smaller than the threshold by
+ * construction - a step that outran the threshold would make the over-limit mode
+ * unreachable; unfixed, it is a quarter of the threshold.
  */
 function noticeArming(cfg, window) {
   const share = window > 0 ? Math.round(window * cfg.growthRatio) : 0
   const threshold = share > 0 ? Math.min(cfg.growthCeiling, share) : cfg.growthCeiling
-  const step = cfg.noticeStep > 0 ? Math.min(cfg.noticeStep, threshold) : Math.max(1, Math.round(threshold / 3))
+  const step = cfg.noticeStep > 0 ? Math.min(cfg.noticeStep, threshold) : Math.max(1, Math.round(threshold / 4))
   return { threshold, step }
 }
 
@@ -1762,30 +1863,61 @@ function noticeArming(cfg, window) {
 // plugin no parent id for a fork (only subagent sessions carry
 // header.parentSession), so a forked session seeds from its own current token.
 
+function decodeSoft(raw) {
+  if (!raw || typeof raw !== 'object') return undefined
+  const next = raw.next === null || raw.next === undefined ? null : Math.max(0, Math.round(Number(raw.next)) || 0)
+  return {
+    count: Math.max(0, Math.floor(Number(raw.count)) || 0),
+    next,
+    lastGrown: Math.max(0, Math.round(Number(raw.lastGrown)) || 0),
+    p: Math.max(0, Math.min(100, Math.round(Number(raw.p)) || 0)),
+    fired: raw.fired === true,
+    muted: raw.muted === true,
+  }
+}
+
 function decodeGrowth(text) {
   try {
     const raw = JSON.parse(text)
     if (!raw || typeof raw !== 'object') return undefined
     const tokens = Math.round(Number(raw.tokens))
     if (!Number.isFinite(tokens) || tokens < 0) return undefined
-    return {
+    const state = {
       tokens,
       noticeTokens: Math.max(0, Math.round(Number(raw.noticeTokens)) || 0),
       notices: Math.max(0, Math.floor(Number(raw.notices)) || 0),
       window: Math.max(0, Math.round(Number(raw.window)) || 0),
     }
+    const soft = decodeSoft(raw.soft)
+    if (soft) state.soft = soft
+    return state
   } catch {
     return undefined
   }
 }
 
+function encodeSoft(soft) {
+  if (!soft || typeof soft !== 'object') return undefined
+  return {
+    count: Math.max(0, Math.floor(Number(soft.count)) || 0),
+    next: soft.next === null || soft.next === undefined ? null : Math.max(0, Math.round(Number(soft.next)) || 0),
+    lastGrown: Math.max(0, Math.round(Number(soft.lastGrown)) || 0),
+    p: Math.max(0, Math.min(100, Math.round(Number(soft.p)) || 0)),
+    fired: soft.fired === true,
+    muted: soft.muted === true,
+  }
+}
+
 function encodeGrowth(state) {
-  return JSON.stringify({
+  const out = {
     tokens: Math.max(0, Math.round(Number(state.tokens)) || 0),
     noticeTokens: Math.max(0, Math.round(Number(state.noticeTokens)) || 0),
     notices: Math.max(0, Math.floor(Number(state.notices)) || 0),
     window: Math.max(0, Math.round(Number(state.window)) || 0),
-  })
+  }
+  const soft = encodeSoft(state.soft)
+  if (soft) out.soft = soft
+  return JSON.stringify(out)
 }
 
 async function readGrowth(kernel, id, log) {
@@ -2033,6 +2165,67 @@ function growthText({ cfg, meter, baselines }, session) {
     threshold,
     notices: state.notices,
   })
+}
+
+// ------------------------------------------------------------ soft reminders
+//
+// The third voice, and the only one the model steers: a soft reminder asks whether
+// the current big stage is finished, and stays quiet once it has asked. When the
+// model answers with `delay`, the next one is scheduled at the stage's projected
+// end. It is independent of the two hard notices (which keep the stage whenever
+// they fire) and is cleared by any fold, along with the growth baseline.
+
+/** The first soft-reminder threshold: a share of the window, a ceiling, and a floor. */
+function softFirstThreshold(cfg, window) {
+  const share = window > 0 ? Math.round(window * cfg.softGrowthRatio) : 0
+  const cap = share > 0 ? Math.min(cfg.softGrowthCeiling, share) : cfg.softGrowthCeiling
+  return Math.max(cfg.minFoldTokens, cap)
+}
+
+function emptySoft() {
+  return { count: 0, next: null, lastGrown: 0, p: 0, fired: false, muted: false }
+}
+
+/** The soft-reminder sub-state, created on first touch. */
+function softStateOf(state) {
+  if (!state.soft || typeof state.soft !== 'object') state.soft = emptySoft()
+  return state.soft
+}
+
+/**
+ * The soft reminder, if it is due this step, or undefined.
+ *
+ * Fires from grown since the last fold when it reaches the armed threshold (the
+ * first threshold, or the one `delay` computed). One-shot per arming: after it
+ * fires it stays quiet until `delay` re-arms it or a fold resets it. Muted for the
+ * rest of the fold cycle once a hard notice has spoken.
+ */
+function softText({ cfg, meter, baselines }, session) {
+  if (!cfg.enabled || !cfg.softEnabled || !meter || !session) return undefined
+  const tokens = currentTokens(meter, session)
+  if (tokens <= 0) return undefined
+  const state = baselines.get(session)
+  if (!state) return undefined
+  const soft = softStateOf(state)
+  if (soft.muted || soft.fired) return undefined
+  const window = Number(pressureOf(meter, session).contextWindow) || 0
+  // At or above the forced-fold ceiling the hard mechanism owns the stage; a soft
+  // nudge that invites "not done, delay" is exactly wrong there (covers the case
+  // where a forced fold fires but cannot fold and the two growth notices stay quiet).
+  if (window > 0 && tokens / window >= cfg.forceFoldAt) return undefined
+  const grown = tokens - Number(state.tokens || 0)
+  const threshold = soft.next === null || soft.next === undefined ? softFirstThreshold(cfg, window) : Number(soft.next)
+  if (grown < threshold) return undefined
+  soft.fired = true
+  soft.count = (Number(soft.count) || 0) + 1
+  return renderSoftNotice({ n: soft.count, grown, total: tokens, window })
+}
+
+/** A hard notice owns the stage: keep the soft one quiet until the next fold. */
+function muteSoft(baselines, session) {
+  const state = baselines.get(session)
+  if (!state) return
+  softStateOf(state).muted = true
 }
 
 /**

@@ -127,6 +127,14 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-T12 | 增长状态 | 分叉与子代理都不继承父基线（平台不向插件暴露用户分叉的父 id），首步各以自身 token 起算 | I30 | `plugin.test`「a forked session starts from its own token, not its parent's」/「a subagent session does not inherit the baseline of its parent」 |
 | T-T13 | 增长状态 | 内核 `state.put` / `state.get` 往返，缺失报 `found:false` | I29 | `kernel.test`「persists and replaces a session growth baseline」 |
 
+### 软提醒与延迟（T-S）
+
+| ID | 对象 | 断言 | 不变量 | 载体 |
+| --- | --- | --- | --- | --- |
+| T-S01 | 软提醒 | 增长到软首阈值即发一条英文软提醒；同档一次性、不每步重复 | I51 | `plugin.test`「the soft reminder fires at its own threshold, once, then waits for delay」；`fold.test`「the soft reminder and the delay reply carry real numbers」 |
+| T-S02 | delay | 1–99% 把下一次软阈值重排为 grown×100/p 并按新阈值触发；100 回 fold、0 拒绝估值、非数字报错 | I53 | `plugin.test`「the soft reminder fires at its own threshold, once, then waits for delay」/「delay refuses the two ends and cannot schedule」 |
+| T-S03 | 半强制优先 | 硬提醒与软提醒同 step 都到阈值时只发硬提醒，软提醒被压制且 delay 不再排期，直到下次折叠 | I52 | `plugin.test`「a hard notice mutes the soft reminder for the rest of the fold cycle」 |
+
 ### 摘要请求
 
 | ID | 对象 | 断言 | 不变量 | 载体 |
@@ -260,6 +268,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | M-1 | 通过 | v0.15.0（只改折叠提示词措辞）：headless 真会话（magpie 模型）读两份文档产生 8 条消息；driver resume 同一会话经 `ctx.compaction.compactNow` 真折一次（热路复用会话前缀，5,169 → 449 token，块 `ba3aaee2914`）；四件套顺序落盘（start → summary → 带 `surfaceOp: replace` 的 checkpoint 笔记 → end），平台校验器 `assertReleasedV4Relationships` 接受；折后再 resume 一次正常打开（无更多可折内容），会话可续。v0.15.3：宿主重载到 0.15.2 后本真实会话 `fold` 复验投影修复——`status:folded`、只含声明键（`extraKeys=[]`、无事务泄漏）、块 46→47、137,609→46,003 token、续接正常；同场 `recall` 撞出既有缺陷：47 块·50 命中×5 行、约 164 KB 页塞爆 16 位头 → 内核退出、报 `EXITED`（`ping` 自动重生），修复后 `search` 头仅 24 B、164 KB 走载荷、内核存活；0.15.3 活会话终验（宿主重载到 0.15.3 后本真实会话）：`fold` 复折一次——`status:folded`、块 `bcad42702c7`、124 条消息 103,562 → 794 token、48 块、`extraKeys=[]`、续接正常；`recall` 窄查（`kernel`，limit 5）total 5，大页（`fold`，limit 50 / context 10）50 命中、首条 10,743 字符整页经载荷完整返回，事后 `budget` 仍正常（48 块＝内核存活），载荷解码路径通过 |
 | T-S22 真机（PTC 分块） | 通过（v0.16.0 之后 · 开发树新版模块，重启后本会话 · web profile 的自定义 PTC 预设 `adg-ptc`） | 本会话即 PTC（`run_code` 是唯一直接工具）。① 读 6 个真实大文件的 `run_code`：6 个 `console.log` 块（400,103 B ≈ 100k token）各自独立裁剪——依次 `… N lines elided …`（index.js 2035 行、client.js 1663 行、design.md 181 行、testing-guide.md 多段、slim.rs 817 行、plugin.test 359 行），各带自己的 `[use unfold <块号>]`（6 个互不相同：`bb62dc60dc0` / `b982d2fa1b7` / `b40f4dfa0d8` / `bce33bf75fa` / `ba527811ded` / `ba7cd61b211`；注：testing-guide.md 对应的 `bce33bf75fa` 与合计 400,103 B 均为写入本条之前的观测——本条落进 testing-guide.md 后该文件自身变大、块号随之改变，其余 5 块重跑可逐字复现），小程序头、`[TOTAL]` 行与返回 JSON 原样未动；`unfold bb62dc60dc0` 取回第 223–229 行原文与文件一致。② 返回值独立裁剪（旧模块漏此项）：小 log `only-a-tiny-log-line…` 原样，`return 'RET-START '+ `z`×30000+` RET-END`` 被字符级截成 `… 29658 chars elided (of 30018) …` 并给 `[use unfold bf0e64645d8]`；`unfold bf0e64645d8` 取回 30,018 字符（`RET-START`+30000×`z`+`RET-END`）逐字一致。③ 合计 400,103 B → 87,184 B（≈100k → ≈22k token），6 块各自落进 4096 token 门槛 |
 | M-1（提示词措辞 · 取回句 recall 先行） | 通过（v0.17.0 候选 · 本机 Windows · 本会话 web/自定义 PTC 预设 adg-ptc · 2026-12-12） | 本会话经 `fold` 工具真折一次：turns 22–28、144 条、199,183 → 678 token、块 `b28d87f4d3f`、归档 9,490 行。同一会话日志内新旧对照——重载前两次折叠取回句为旧措辞「要原话就读回原文，要一个细节就先检索它。」（块 `b2954a4e2f0` / `bbb3ade5628`），重载后本次为「折叠块通常很大，别直接整块 unfold——先用 recall 检索定位到相关行，再用 unfold … from_line/to_line 只取那一段」，合并句亦改为「先 recall 定位、再 unfold 按行分段取」；`package/lib/fold.mjs` 磁盘源码仅含新句、无旧句；dsh-context 面板的 checkpoint 即此 note.text 全框 |
+| M-19（软提醒 · delay） | 通过（真实会话 · v0.18.0 开发树 · 2026-12-12） | 本会话运行新插件时收到注入的真实软提醒「Soft reminder 1: context has grown by 100,601 tokens …, now 243,506 (23% of 1,048,576)」；模型判断大阶段未完成（约 90%）→ 调 `delay(90)`，插件回「recorded:true · next_threshold 116,726（now 105,053）」，即下一次软提醒被外推到 `grown×100/90≈116,726` 的阶段末尾（不提前 fold、不无视）。踩坑留档：overlay 把 `softGrowthRatio` 设为 `0.0002`（< schema 下限 `0.01`）会让**整个插件条目不激活**（平台 schema 校验，仅 warning「2 entries did not activate」）——真机调参必须用合法值（`softGrowthRatio ≥ 0.01`）。其余分支（半强制触发后软静默、fold 后 soft 清空）由 `plugin.test` / `fold-e2e` 覆盖 |
 
 ## 变更时要求
 

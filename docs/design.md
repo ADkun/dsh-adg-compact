@@ -14,15 +14,15 @@ last_reviewed: 2026-12-12
 负责：
 - 自己算"能折哪一段"，不把区间选择交给模型（模型只给 `focus`）。
 - 用一次模型请求写笔记，把原文写进本地归档：块号内容寻址，`unfold` 原样读回，`recall` 全文检索。
-- 三个自动动作：增长提醒、临界强制折叠、会话静默后醒来时的冷折叠；并在输入框上方报这一次折叠的状态（正在摘要带秒数、折成多大、命中多少、没折成的原因——只报真等过模型的那次，几秒后自己消失），在输入框下方报这本会话的账（折了几次、裁了几次工具输出、省了多少 token；按会话累计、落归档库、重载后仍在，一次都没发生过就整条不渲染）。
+- 四个自动动作：增长提醒（半强制与强制两档）、交互式软提醒（模型可用 `delay` 报进度、把下一次提醒推到阶段末尾）、临界强制折叠、会话静默后醒来时的冷折叠；并在输入框上方报这一次折叠的状态（正在摘要带秒数、折成多大、命中多少、没折成的原因——只报真等过模型的那次，几秒后自己消失），在输入框下方报这本会话的账（折了几次、裁了几次工具输出、省了多少 token；按会话累计、落归档库、重载后仍在，一次都没发生过就整条不渲染）。
 - 在 `tools/post-execute` 里削过大的工具结果，只改模型看到的文字；被切掉的原文可暂存到独立的 `tool_spill` 存储（与折叠归档分表、分 payload 根），`unfold` 按块号取回。
 - 在设置页提供更新卡，插件与内核各问各的：插件版本对着 Releases 比，内核版本对着插件版本比——内核过期可单独更新（下载与插件同一条发布线的内核，把运行中的内核换掉），插件自更新只替换安装副本的发布文件。
 - 一个只读视图 `budget`：占了多少、归档多少、这次能折多少。
-- 两个可选的用户命令 `/hotfold`、`/coldfold`：让人在输入框直接触发一次与 `fold` 工具相同的折叠，不带或带一句 `focus`；`hotfold` 走热路径（复用会话缓存前缀，与工具默认一致），`coldfold` 强制冷请求（规则作 system prompt、只带 span，不复用任何缓存——与自动冷折叠同一请求，只是由人触发而非闲置阈值）；只在宿主有 `commands` 服务时注册，缺席时四工具与自动行为照常。
+- 两个可选的用户命令 `/hotfold`、`/coldfold`：让人在输入框直接触发一次与 `fold` 工具相同的折叠，不带或带一句 `focus`；`hotfold` 走热路径（复用会话缓存前缀，与工具默认一致），`coldfold` 强制冷请求（规则作 system prompt、只带 span，不复用任何缓存——与自动冷折叠同一请求，只是由人触发而非闲置阈值）；只在宿主有 `commands` 服务时注册，缺席时五工具与自动行为照常。
 - 官方压缩接缝 `ctx.compaction`：薄适配层（`lib/compaction-engine.mjs`）把平台的 CompactionEngine 契约接到与 `fold` 工具同一条折叠路径上，宿主与外部评测台得以按平台节奏驱动折叠；`compaction-basic` 为它整体让位（见核心数据模型的 CompactionEngine 小节）。
 
 不负责：
-- 不做第二个折叠引擎：`ctx.compaction` 适配层只是契约翻译，折叠语义、日志事件类型、笔记格式一律沿用 `fold` 路径；接缝包（`@deepseek-ai/dsh-compaction`）解析不到时引擎不注册，四工具与自动行为照常，日志记一行。`tool-result-pruner` 直接 `disabled: true`——同一段结果只该被一只手削、且只削一次。
+- 不做第二个折叠引擎：`ctx.compaction` 适配层只是契约翻译，折叠语义、日志事件类型、笔记格式一律沿用 `fold` 路径；接缝包（`@deepseek-ai/dsh-compaction`）解析不到时引擎不注册，五工具与自动行为照常，日志记一行。`tool-result-pruner` 直接 `disabled: true`——同一段结果只该被一只手削、且只削一次。
 - 不做请求级成本账（`acp_cache`）与消息号寻址（`mNNNNN`），两条都属范围外，见 [roadmap](roadmap.md)。
 - 不改工具结果的规范值：`tools/post-execute` 只换 `content`，`value` 原样交给程序化调用方。
 - 不接管插件生命周期：自更新只替换安装副本的文件，不改 profile 依赖、不调用 pluginManager；何时重启 DSH 由人决定。内核更新是例外里的一小步——它换的是子进程，不碰宿主（I46）。
@@ -174,17 +174,9 @@ stateDiagram-v2
   - I44 内核版本以二进制自报（`adgc --version`）为准：文件在不在、文件名有没有哈希、插件 `package.json` 都不构成"内核是哪一版"的证据；读不出就报 `unknown`，绝不猜成"旧"或"新"。探测按"路径 + 大小 + mtime"记忆，改过的文件才重问一次；第一次问某条路径给足 10 秒（首次启动要等系统的镜像扫描），已答过一次沉默的路径只再等 2.5 秒、且一分钟内不重问——探测是宿主事件循环里的同步 spawn——问一次沉默可以接受（首次启动本来就要等扫描），被同一份沉默反复冻住不行；但绝不因为等不及而把一份好内核判成读不出。 I45 卡片与 spawn 路径共用同一个解析函数（`package/lib/binary.mjs` 的 `chooseKernel`）：下载的内核只有在**严格更新**时才顶替解析到的那份，相等、更旧、或任何一方读不出版本都保持原顺序——开发树的构建永不被同版本的下载悄悄顶掉；显式配置的 `binary` 路径排在最前且永不被顶替，此时卡片报 `stale` + `pinned` 而不给按钮（给了也是个不生效的按钮）。 I46 内核更新不需要重启 DSH：校验通过后先停当前内核进程（`Kernel.restart`，返回的 promise 等到子进程真的退出），再写 `binDir`，下一次调用按新文件 stage 并拉起；下载失败/校验不过则一次都不停——坏掉的下载不许换走一个能跑的内核；写文件时路径若被停内核那一刻别处重新拉起的子进程占住（EBUSY），就再停一次，最多三次，只有占用类错误（EPERM/EBUSY/EACCES）才重试，三次仍写不进则以 `reason:kernel-busy` 交出（文件属于别的进程，例如同一台机器上的第二个 DSH），其余写失败原样上抛——不去替一个磁盘满的写操作叫人关掉不存在的第二个 DSH；写盘之后服务再问一次解析器，写下的那份没成为会跑的那份就报 `takeover:false` 与真正在跑的那条路径，绝不把"下载成功"说成"内核已更新"。
   - I47 内核缺了或过期都不许静默：输入框上方那条提示条是用户能动手的唯一地方——只在 `state` 是 `missing` 或 `stale`、且 `fix === 'download'` 时出现（平台没有预编译内核、路径被配置钉死都不给按钮）；同一条位置只按状态换说法：没装＝红、动词「安装」，过期＝琥珀、动词「更新」并报出两份版本号——文案、动词、颜色全由 `kernelGap` 的返回值决定；**不自动下载**，唯一取数动作是用户点那个按钮，调的就是 `downloadCore`；安装中按钮禁用，成功后按状态自报「已安装」/「已更新」并在 6 秒后消失，`takeover:false` 时不消失、继续复查直到内核真的变新；失败按 `unsupported-platform` / `kernel-busy` / `no-release` / `no-network` / `rate-limited` / 其余说法给原因并把按钮按原动词还回来；叉掉即结束、不写存储；每 30 秒用 `status()` 复查，别处装好或换新的内核下一拍就撤掉——缺内核时不启进程，过期时探测按「路径 + 大小 + mtime」记忆一次（I44），两个状态里轮询都几乎免费；打开页面问一次 `status()` 的代价已知并认下。`unknown`（文件在、`--version` 答不出）不出现：宁可在设置页说明，也不在会话里喊「未安装」、更不猜它只是旧；PATH 上探测沉默按没有这份内核处理（沿用 I44/I45）。
 
-### GrowthState（值对象）
+### GrowthState、两档硬提醒与软提醒
 
-- 属性：一个会话的增长基线（从多少 token 起算"增长了"），只服务增长提醒、不参与折叠决策。`tokens`（基线，绝对 token 数）、`noticeTokens`（上一次提醒时的 token）、`notices`（已提醒次数）、`window`（记录时的窗口大小）
-- 存放：归档库的 `session_state` 表，`session_hash` 主键（与块用同一个 `session_key` 身份）、`growth_json`（上列字段的 JSON）、`updated_at`；在 `meta` / `sessions` / `blocks` 之外新增，同库。
-- 读写时机：`agent/pre-step` 里一个会话第一次出现时读一次（`WeakMap` 命中即跳过）；初值、每次发提醒、每种折叠（模型主动 / 强制 / 冷折）成功后各写一次。写失败只记日志，绝不阻断折叠或这一步。
-- 不变量：
-  - I29 增长量恒为"当前 token − 基线"，不得因进程重启或插件重载而归零：基线先查 `session_state`，查不到才以当前 token 初始化并落库；`WeakMap` 只是热缓存，不是真相源。
-  - I30 增长只沿同一会话跨重启延续，不跨分叉继承：本平台创建用户分支时不会向插件暴露父会话标识，分叉与子代理会话首步都以自身当前 token 起算，绝不假装继承了父增长（见下方平台备注）。当前 token 低于已存基线（如上下文被裁剪）、或窗口已变（换模型）时，一律以当前 token 重锚，绝不报负增长。
-  - I31 两条兜底判据不看增长基线：强制折叠看绝对占用 `tokens / window ≥ forceFoldAt`，冷折叠看日志静默时长；即便重启丢了内存缓存，二者也照常生效。
-
-  平台事实（决定 I30 这条边界）：用户「创建分支会话」（`dsh-api-session-controller` 的 fork）写入的 header 只有 `isSeeded: true` 与可选的 `cwd` / `agentPreset`，**不含** `parentSession`；只有子代理会话（`dsh-subagent`）会写 `parentSession` + `origin: 'subagent'`。因此无法据 `session.header` 实现分叉继承；是否用「父事件前缀指纹 / 最后一张 checkpoint 的 `compactionId` 反查」补上，见 [roadmap](roadmap.md) 的「分叉继承父会话的增长量」。
+增长基线（`GrowthState`）与三档提醒（半强制/强制增长提醒、交互式软提醒、`delay` 外推）的真相在不变量 I29–I31、I51–I53 与阈值公式里，见 [design-reminders](design-reminders.md)。软状态与增长基线同存 `session_state.growth_json`。
 
 ### FoldNews（生命周期型）
 
@@ -206,12 +198,12 @@ stateDiagram-v2
 
 ## 对外接口
 
-- 四个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）；`recall` 命中按所属块 `created_at` 升序（最新在最后）、每条前缀 `[YYYY-MM-DD HH:mm:ss]`（本地时间）；时间取自 `blocks.created_at`，无需新增存储——越新越靠后，旧信息一眼可辨，无需删块即可消除误导。
+- 五个工具的 schema 与描述以 `package/index.js` 为准：`fold`（可选 `focus`）、`unfold`（`block`，可选 `from_line` / `to_line`）、`recall`（`query`，可选 `limit` / `context_lines` / `cursor`）、`budget`（无参）、`delay`（`percent` 1–100，可选 `note`——报当前大阶段完成度，把下一次软提醒推到 `grown×100/percent`）；`recall` 命中按所属块 `created_at` 升序（最新在最后）、每条前缀 `[YYYY-MM-DD HH:mm:ss]`（本地时间）；时间取自 `blocks.created_at`，无需新增存储——越新越靠后，旧信息一眼可辨，无需删块即可消除误导。
 - 用户命令 `/hotfold` 与 `/coldfold`（可选，仅当宿主组合了 `commands` 服务才注册）：handler 复用与 `fold` 工具相同的 `runFold` / `foldSpan`，`rawInput` 去首尾空白即 `focus`（空则不带）；`hotfold` 不加额外选项（热路径，同工具），`coldfold` 传 `{ cold: true }` 走冷形状（不读闲置阈值，纯由人触发），两者共用一把「同会话只折一次」的锁。折成或拒绝都以 `success` 回报（拒绝附原因，等同 `/compact` 的空历史），抛错才是 `error`；不产生新事件类型，也不写折叠四件套之外的任何事件。它与平台 `/compact` 各自是一套独立压缩引擎，可同时注册、名字不冲突，但两者之间没有跨引擎互斥。
 - 内核协议以 `crates/adgc/src/server.rs` 为准：帧 = 4 字节总长 + 2 字节头长 + JSON 头 + 载荷；`proto` = 1。方法十五个——`hello` / `ping` / `plan` / `slim` / `archive.put` / `archive.get` / `archive.has` / `spill.put` / `search` / `prompt.fold` / `stats` / `cleanup` / `state.get` / `state.put` / `state.list`（`archive.get` 先查 `blocks`、未命中再查 `tool_spill`，两种块号都能取回；三个 `state.*` 接受可选 `slot`：缺省 `growth`，`stats` 指会话台账，其它值报 `bad_request`；`cleanup` 收 `days` 与 `orphans`，载荷为换行分隔的存活会话 id，删孤儿会话整卷与超龄 spill，回 `{orphanSessions, blocks, orphanSpills, agedSpills, freedBytes}`）；失败统一 `{ok:false, code, message}`。头只能装小结果：`search` 的结果页一旦超出 16 位头能容下的量（约 32 KB 起）就改走载荷，头回 `{hits_in_payload:true}` 标记，客户端从载荷还原成同一页——检索无论多大都不会撑爆帧；`serve` 另设兜底，单响应头若仍超过 65535 字节则回 `{ok:false, code:"response_too_large"}` 而非殉进程。
-- 配置 19 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。设置页另有「清理」面板（`CleanupCard`）：一个「清理 n 天前」输入、`?` 说明已删会话数据也会被删、按钮二次点击确认，经 `adgcCleanup.run(days)` 调内核 `cleanup`。
+- 配置 22 个键，schema 与默认值以 `package/index.js` 的 `DEFAULTS` / `Config` 为准；设置页在 `package/client.js`，四组加一个总开关，说明挂在标签后的 `?` 气泡里。其中 `slimSpillSkipTools` 是「免暂存工具列表」：命中它的工具只裁剪、不暂存原文，默认 `read, glob`（源头本地、可廉价重得），留空表示全部暂存；该键的 `?` 提示原样列出默认值，便于误删后加回。设置页另有「清理」面板（`CleanupCard`）：一个「清理 n 天前」输入、`?` 说明已删会话数据也会被删、按钮二次点击确认，经 `adgcCleanup.run(days)` 调内核 `cleanup`。
 - 工具输出减重（模型可见 `content`，规范 `value` 不动）：按行裁剪的切口标记、字符级截断、lossless/lossy 两段与到门槛的保留算法、PTC `run_code` 按 log 块与返回值分别裁、sandbox 提示原样保留与恢复提示，细则见 [design-slimming](design-slimming.md)。
-- 增长提醒（模型可见）恒为英文，与折叠规则 / 指令同一原则——面向模型的行为引导不随会话语言变，否则同一段流程会中英混排；随内容语言变的只有笔记正文与笔记头（I7）。
+- 增长提醒与软提醒（模型可见）恒为英文，与折叠规则 / 指令同一原则——面向模型的行为引导不随会话语言变，否则同一段流程会中英混排；随内容语言变的只有笔记正文与笔记头（I7）。
 - 折叠输出上限由 `summaryBudgetPercent`（默认 `50`，防后台折叠模型死循环无限输出）决定：`maxTokens = round(before × 百分比 / 100)`，只作防跑飞的上限，不设下限也不设上限；不给模型任何目标长度参数（无 target），模型写到真话写完为止。
 - 摘要用模型（`summaryModel`，`provider/model`，默认空＝跟随会话）只是冷请求的账单覆盖：唤醒折叠、热路走不通、以及 `/coldfold` 用它，热路照旧复用会话自己的路由。它换的是账单，不是折叠的身份。设置里留着一个服务商已经不再提供的模型（改过名、下过架）时，若拿它去发请求，会在传输层深处抛一个光秃秃的 `UNKNOWN_MODEL`、整次折叠失败；偏偏设置页还看着像在用别的模型——因为 React 受控 `<select>` 的 `value` 匹配不到任何选项时，`react-dom` 的 `updateOptions`（单选用分支）会选中第一个非禁用选项，失效的 id 就此冒充成目录第一项（「永不卡住」）。故冷请求前先用宿主 `llm.resolveModelInfo` 核实这个模型在不在：只有确认它已从目录消失（`UNKNOWN_MODEL`）才当作没设、改走会话自己的路由；凭据、适配器、配置这类真错照原样上抛，不被回退掩盖。回退也不藏着——记一行 debug 日志，折完后状态条悬停能看到这次实际用的模型；设置页再把失效模型显式列成带「（已不在模型列表）」标记的首选项，选一下即可修正。（这一回退只认模型级失效 `UNKNOWN_MODEL`；整个服务商路由被移除或改名是另一类，会以 `NO_ADAPTER` 如实上抛，不在此回退。）
 - 三个前端通道都以本仓库的 `lib/*-service.mjs` 为准：更新卡（`update-service.mjs`）见上文 UpdateService（四个零参方法、失败一律收成 `{ok:false, reason, message}`，资产、版本与内核规则在 `update.mjs` / `binary.mjs` / `version.mjs`）；折叠状态条（`news-service.mjs`）一个零参方法 `adgcNews.latest()` 返回 `{ sessions: { [sessionId]: FoldNews } }`（Remote 回答是 `{ok, value}` 信封，客户端取 `.value`，`ok:false` 当作没消息），客户端在会话运行中每秒取一次、结束后再取一次（当拍共两次），按 `id` 只播一次，刷新或换会话即清；输入框下方的会话台账（`stats-service.mjs`）同为零参 `adgcStats.latest()`，返回 `{sessions:{[id]:SessionStats}}`，与它共用一次 `$mount` 与同一种 `{ok,value}` 信封。输入框上方那条内核提示条（缺了或过期了）没有自己的服务：它读的就是 `adgcUpdate.status()`、调的就是 `downloadCore`，一个动作两条入口共用一个方法（I47）。
