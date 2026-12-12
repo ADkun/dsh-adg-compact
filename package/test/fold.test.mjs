@@ -137,6 +137,21 @@ test('a note is framed in its own language', () => {
   assert.match(zh, /【已折叠上下文 · 第 2–3 轮 · 4 条消息 → 1 条笔记】/)
 })
 
+test('a note tells the reader which tools bring the original back', () => {
+  // A folded span is almost always large, so the frame must lead with recall
+  // (locate) and only then unfold a line range - never a whole-block unfold.
+  const en = renderNote('body', { language: 'en', block: 'abc123', lines: 12000, messages: 4, fromTurn: 2, toTurn: 3 })
+  assert.match(en, /recall/)
+  assert.match(en, /unfold abc123/)
+  assert.match(en, /from_line\/to_line/)
+  assert.ok(en.indexOf('recall') < en.indexOf('unfold abc123'), 'recall must come before unfold')
+  const zh = renderNote('正文', { language: 'zh', block: 'abc123', lines: 12000, messages: 4, fromTurn: 2, toTurn: 3 })
+  assert.match(zh, /recall/)
+  assert.match(zh, /unfold abc123/)
+  assert.match(zh, /from_line\/to_line/)
+  assert.ok(zh.indexOf('recall') < zh.indexOf('unfold abc123'), 'recall must come before unfold')
+})
+
 test('a note carries its summary time when one is given', () => {
   const en = renderNote('body', { language: 'en', block: 'abc', lines: 3, messages: 2, fromTurn: 1, toTurn: 2, at: '2025-12-09 18:32:34' })
   assert.match(en, /summarised at 2025-12-09 18:32:34/)
@@ -495,7 +510,7 @@ test('a merged note names the child blocks it swallowed', () => {
   assert.match(text, /merged 2 earlier notes/)
   assert.match(text, /b1111111111/)
   assert.match(text, /b2222222222/)
-  assert.match(text, /unfold any of them/)
+  assert.match(text, /recall to locate, then unfold a line range/)
   // A plain note says nothing about merging.
   const plain = renderNote('x', { language: 'en', block: 'bmain', lines: 3, messages: 2, fromTurn: 1, toTurn: 1 })
   assert.doesNotMatch(plain, /merged/)

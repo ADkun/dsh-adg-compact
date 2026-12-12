@@ -462,13 +462,13 @@ export function renderNote(note, meta) {
     ? '【已折叠上下文 · 第 ' + meta.fromTurn + '–' + meta.toTurn + ' 轮 · ' + meta.messages + ' 条消息 → 1 条笔记' + stamp + '】'
     : '[context folded - turns ' + meta.fromTurn + '-' + meta.toTurn + ' - ' + meta.messages + ' messages became this note' + stamp + ']'
   let where = zh
-    ? '原文归档为区块 ' + meta.block + '（' + meta.lines + ' 行）：要原话就读回原文，要一个细节就先检索它。'
-    : 'The original is archived as block ' + meta.block + ' (' + meta.lines + ' lines): read it back when the exact wording matters, search it when you need one detail.'
+    ? '原文归档为区块 ' + meta.block + '（' + meta.lines + ' 行）：折叠块通常很大，别直接整块 unfold——先用 recall 检索定位到相关行，再用 unfold ' + meta.block + ' from_line/to_line 只取那一段。'
+    : 'The original is archived as block ' + meta.block + ' (' + meta.lines + ' lines): a folded span is usually large, so do not unfold it whole - first recall to find the lines you need, then unfold ' + meta.block + ' from_line/to_line for just that range.'
   const merged = Array.isArray(meta.merged) ? meta.merged.filter(Boolean) : []
   if (merged.length > 0) {
     where += zh
-      ? ' 本条还把 ' + merged.length + ' 条更早的笔记合并了进来，它们的原文分别在区块 ' + merged.join('、') + '：unfold 其中任一个仍能取回原始字节。'
-      : ' This note also merged ' + merged.length + ' earlier note' + (merged.length === 1 ? '' : 's') + '; their originals are in blocks ' + merged.join(', ') + ' - unfold any of them to reach the original text.'
+      ? ' 本条还把 ' + merged.length + ' 条更早的笔记合并了进来，它们的原文分别在区块 ' + merged.join('、') + '：同样先 recall 定位、再 unfold 按行分段取。'
+      : ' This note also merged ' + merged.length + ' earlier note' + (merged.length === 1 ? '' : 's') + '; their originals are in blocks ' + merged.join(', ') + ' - likewise recall to locate, then unfold a line range to read.'
   }
   const tail = zh ? '【折叠段结束】' : '[end of folded span]'
   return [head, where, '', note.trim(), '', tail].join('\n')

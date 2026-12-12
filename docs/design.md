@@ -93,7 +93,7 @@ last_reviewed: 2026-12-12
 
 折叠后留在会话里的那一条消息：既是给人看的摘要，也是给规划器的路标。
 
-- 属性：正文（模型写的）、头（轮区间、消息条数、块号、行数、摘要时间）、`source.kind = compact-checkpoint`
+- 属性：正文（模型写的）、头（轮区间、消息条数、块号、行数、摘要时间）、取回提示（`recall` 先行定位、再 `unfold <块号>` 按 from_line/to_line 分段取；折叠块通常很大，禁直接整块 unfold）、`source.kind = compact-checkpoint`
 - 不变量：
   - I5 笔记恒为 surface 上的一条 `user/message`，`source.kind` 恒为 `compact-checkpoint`；规划器据此识别已有笔记，默认永不跨过、永不重折——唯一例外是笔记区合并（见 FoldPlan 的 merge_notes）：此时新笔记头列出被吞每张笔记的块号，unfold 凭任一子块号仍能取回原始字节。
   - I6 笔记必须比被折区间小：估价 `after >= before` 就拒绝落地——为零收益付一次请求是纯亏。
