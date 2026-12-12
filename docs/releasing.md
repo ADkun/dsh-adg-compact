@@ -17,15 +17,18 @@ last_reviewed: 2026-12-09
 | --- | --- | --- |
 | `Cargo.toml` 的 `[workspace.package].version` | 人，唯一的真相源 | `scripts/check-version.mjs`，CI 第一道 |
 | `package/package.json` 的 `version` | `node scripts/check-version.mjs --sync` 生成，不手改 | 同一个脚本 |
-| git Tag `vX.Y.Z` | 人打 | CI 的 verify 阶段拿它和上面两处比对 |
+| `package/package-lock.json` 的根版本（顶层 `version` 与 `packages[""].version`） | 同一条 `--sync` 一并写，不手改 | 同一个脚本 |
+| git Tag `vX.Y.Z` | 人打 | CI 的 verify 阶段拿它和上面各处比对 |
 
 每个 `crates/*/Cargo.toml` 必须写 `version.workspace = true`——脚本会遍历 `crates/` 逐个检查，拒绝任何硬编码的 crate 版本。这样一次发布不可能发出两个版本号。
+
+插件**不发 npm 包**：没有 `npm publish` 这一步，`package/` 也不进 npm registry，只把 `dsh-adg-compact-<版本>.tgz` 挂在 Release 上给设置页自更新。但仓库里 `package/` 的版本仍随每次发版一起走——`package.json` 与 `package-lock.json` 的根版本都由 `--sync` 同时更新、由同一脚本校验；`package-lock.json` 自报的两个根版本（顶层 `version` 与 `packages[""].version`）会一起改，避免它悄悄停在旧版本。
 
 ## 一次发布
 
 1. **预检**：跑 [AGENTS](../AGENTS.md) Quality Gates 里可执行的那几行（插件用例、内核用例、`selftest`、版本一致性、`check-docs`）与人工项 M-1；[评] 类的「对抗评审」「冷启动三问」只在发布流程本身改过时补做。M-4 按 [testing-guide](testing-guide.md) 的人工 review 表执行。
 2. **改版本**：编辑 `Cargo.toml` 的版本，然后
-   `node scripts/check-version.mjs --sync`，提交 `release: vX.Y.Z`。
+   `node scripts/check-version.mjs --sync`（一并写 `package.json` 与 `package-lock.json` 的根版本），提交 `release: vX.Y.Z`。
 3. **打 Tag 并推**：
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
@@ -36,7 +39,7 @@ last_reviewed: 2026-12-09
 
 | 阶段 | 机器 | 做什么 | 失败通常意味着 |
 | --- | --- | --- | --- |
-| verify | ubuntu-latest | 版本三方一致；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix package`；`node --test "package/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
+| verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix package`；`node --test "package/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
 | publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；`npm pack ./package` 产出插件 tgz；全部算进 `SHA256SUMS.txt`，`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
 

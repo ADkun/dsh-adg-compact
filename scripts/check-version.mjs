@@ -56,21 +56,47 @@ for (const entry of readdirSync(cratesDir, { withFileTypes: true })) {
 const packagePath = join(root, 'package', 'package.json')
 const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
 
+// package-lock.json carries the same version twice (the root `version` and
+// `packages[""].version`). There is no npm publish, but the package version must
+// still track the release, so --sync writes it and the check covers it too.
+const packageLockPath = join(root, 'package', 'package-lock.json')
+let lock
+try {
+  lock = JSON.parse(readFileSync(packageLockPath, 'utf8'))
+} catch {
+  fail('package/package-lock.json is missing; cannot verify its version')
+}
+
 if (sync) {
-  if (pkg.version === cargoVersion) {
-    console.log('package.json already at ' + cargoVersion + '; nothing to write.')
-    process.exit(0)
+  const changed = []
+  if (pkg.version !== cargoVersion) {
+    const before = pkg.version
+    pkg.version = cargoVersion
+    writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + '\n')
+    changed.push('package.json: ' + before + ' -> ' + cargoVersion)
   }
-  const before = pkg.version
-  pkg.version = cargoVersion
-  writeFileSync(packagePath, JSON.stringify(pkg, null, 2) + '\n')
-  console.log('package.json: ' + before + ' -> ' + cargoVersion)
+  const lockRoot = lock.packages && lock.packages[''] ? lock.packages[''].version : undefined
+  if (lock.version !== cargoVersion || (lock.packages && lock.packages[''] && lockRoot !== cargoVersion)) {
+    const before = lock.version
+    lock.version = cargoVersion
+    if (lock.packages && lock.packages['']) lock.packages[''].version = cargoVersion
+    writeFileSync(packageLockPath, JSON.stringify(lock, null, 2) + '\n')
+    changed.push('package-lock.json: ' + before + ' -> ' + cargoVersion)
+  }
+  if (changed.length === 0) {
+    console.log('package.json and package-lock.json already at ' + cargoVersion + '; nothing to write.')
+  } else {
+    for (const line of changed) console.log(line)
+  }
   process.exit(0)
 }
 
+const lockRootVersion = lock.packages && lock.packages[''] ? lock.packages[''].version : '(missing packages[""])'
 const rows = [
   ['Cargo.toml [workspace.package]', cargoVersion],
   ['package/package.json', pkg.version],
+  ['package-lock.json version', lock.version],
+  ['package-lock packages[""]', lockRootVersion],
 ]
 if (tagArg) rows.push(['git tag', tagArg.replace(/^v/, '')])
 
