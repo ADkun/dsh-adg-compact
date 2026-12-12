@@ -2,7 +2,7 @@
 title: dsh-adg-compact 发布与维护
 owner: adg
 status: current
-last_reviewed: 2026-12-09
+last_reviewed: 2026-12-13
 ---
 
 # 发布与维护
@@ -102,6 +102,8 @@ last_reviewed: 2026-12-09
 - **v0.2.0 已发布**（2026-12-09）：四平台 zip、插件 `dsh-adg-compact-0.2.0.tgz` 与 `SHA256SUMS.txt` 齐全，校验和全对；Windows 资产 `selftest` 14/14，两个 macOS 产物经 Mach-O 头确认分别为 arm64 / x86_64，Linux 产物为 ELF。发布路径踩过两个坑：publish 先下载 artifacts 再 checkout 会被 `clean:true` 删掉，macOS arm runner 排队 15 分钟会被取消（改在 Intel runner 交叉编译并用 `lipo` 验架构）。
 - **v0.2.0 起**：Release 必须同时带插件 tgz，设置页才能自更新；`publish` 已加 `npm pack`，验收时把 tgz 也列入清单。
 - **v0.18.1 已发布**（2026-12-12）：五个内部重构（提醒模块 / 22 键配置单一描述源 / 折叠裁决 `plan.mjs` / slim 字节接缝 `slim-protocol.mjs` / 内核提示条 `kernelBannerView`）后首发；四平台 zip + 插件 `dsh-adg-compact-0.18.1.tgz` + `SHA256SUMS.txt` 齐全，Windows 资产校验和一致、`selftest` 14/14。踩坑：版本 bump 后忘更新 `Cargo.lock`，verify 因 `--locked` 失败（已补进「一次发布」第 2 步）。
+- **v0.19.0 已发布**（2026-12-12）：四平台 zip、插件 `dsh-adg-compact-0.19.0.tgz` 与 `SHA256SUMS.txt` 齐全；这一版带 302 例插件用例与 95 例内核用例。
+- **v0.20.0 已发布**（2026-12-13）：切口标记描述符化（内核只写「切了什么」，取回把手归 JS 渲染）、手动钉死半强制阈值、免减重工具列表 `slimSkipTools`、低频键收进高级组、还原默认两击填表；四平台 zip + 插件 `dsh-adg-compact-0.20.0.tgz` + `SHA256SUMS.txt` 齐全，五份校验和逐一比对一致，Windows 资产 `selftest` 14/14 且自报 `adgc 0.20.0`；Linux 产物为 ELF，两个 macOS 产物为 Mach-O（cputype `0x0100000C` / `0x01000007`），zip 内 unix 资产带 0755——用 PowerShell 的 `Expand-Archive` 解压会丢掉可执行位，那是解压工具的行为，不是资产的问题。插件 tgz 只装运行所需文件（`index.js` / `client.js` / `cordis.patch.yml` / `lib/` / `package.json`），版本 0.20.0。
 - M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
 
