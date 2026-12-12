@@ -8,7 +8,9 @@
 // (the host reads the file as a data URL), assets/icon-180.png -> the marketplace card (a raw
 // URL in the entry; the store takes bitmaps only), and client.js's MARK -> the settings page
 // header (filled, 28px) and the two 13px banners plus the settings nav glyph (stroked,
-// currentColor, 16px as the host passes it). Hand-kept copies drift; this table does not.
+// currentColor, 16px as the host passes it). The README's first line is a fourth consumer of
+// the same drawing, not a fourth product: it points at the SVG, so the mark stays sharp at any
+// device pixel ratio and nobody has to keep a copy. Hand-kept copies drift; this table does not.
 //
 // The bitmap is checked by provenance rather than by pixels: --png stamps the SVG's sha256
 // into a PNG tEXt chunk and --check demands that it match the table. Rendering is machine
@@ -19,11 +21,11 @@
 // The two drawings share the mark - a sheet, its turned corner, three rules that shorten -
 // and not every coordinate: on a 24 grid the sheet has to sit wider in its box or the
 // turned corner is gone at 13px. That is a drawing decision, not drift.
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { crc32 } from 'node:zlib'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -33,9 +35,10 @@ const clientPath = join(root, 'package', 'client.js')
 const BEGIN = '    // <icon:begin>'
 const END = '    // <icon:end>'
 
-// The filled mark: the plugin page, the marketplace card, the settings page header.
-// A dark tile, because both surfaces that show it are dark and a transparent mark
-// would need a second, light-background variant to stay legible.
+// The filled mark: the plugin page, the marketplace card, the README, the settings page header.
+// A dark tile, because the surfaces that show it are dark - and where one is not (GitHub's light
+// theme) an opaque tile still reads as an app icon, so a single variant covers both; a
+// transparent mark would have needed a second, light-background drawing.
 const FILLED = {
   viewBox: '0 0 180 180',
   tile: { width: 180, height: 180, rx: 40, fill: '#1B2534' },
@@ -253,6 +256,36 @@ else if (size.width !== FILLED.tile.width || size.height !== FILLED.tile.height)
   const stamp = pngStamp(pngPath)
   if (!stamp) problems.push('package/assets/icon-180.png carries no svg-sha256 stamp - re-render it: node scripts/gen-icon.mjs --png')
   else if (stamp !== sha256(svg)) problems.push('package/assets/icon-180.png was rendered from another table - re-render it: node scripts/gen-icon.mjs --png')
+}
+
+// 4. The README's first line is the one place the mark is shown by reference instead of by
+// generation: exactly one <img>, pointing at the SVG above - never at a copy someone pasted in.
+const readmePath = join(root, 'README.md')
+const readme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : ''
+const readmeImgs = [...readme.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0])
+const markSrc = './package/assets/icon.svg'
+if (!readme) problems.push('README.md is missing - it is where the mark is shown to visitors')
+else if (readmeImgs.length !== 1) problems.push(`README.md shows ${readmeImgs.length} images, its first line wants exactly one`)
+else if (!readmeImgs[0].includes(`src="${markSrc}"`)) {
+  problems.push(`README.md's image does not point at ${markSrc} - a copy would drift from the table`)
+}
+
+// 5. And no second copy of the mark anywhere in the tree: the table writes two files, full stop.
+const SKIP_DIRS = new Set(['.git', 'node_modules', 'target', '_tmp', '.dk'])
+const EXPECTED_FILES = ['package/assets/icon.svg', 'package/assets/icon-180.png']
+function markedFiles(dir, found = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) markedFiles(full, found)
+    } else if (/^icon[-.\w]*\.(png|svg|ico)$/i.test(entry.name)) {
+      found.push(relative(root, full).replace(/\\/g, '/'))
+    }
+  }
+  return found
+}
+for (const file of markedFiles(root)) {
+  if (!EXPECTED_FILES.includes(file)) problems.push(`${file} is a second copy of the mark - the table writes only ${EXPECTED_FILES.join(' and ')}`)
 }
 
 if (problems.length > 0) {
