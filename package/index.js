@@ -11,10 +11,9 @@
  * /coldfold the same fold as a human command through the cold shape - rules as the
  *           system prompt, the span and nothing else, no cached prefix to reuse.
  *
- * Plus three automatic behaviours: a growth notice when the context has grown by a
- * configured step without a fold, an interactive soft reminder the model steers with
- * `delay`, and shape-aware slimming of oversized tool results before they ever enter
- * the context.
+ * Plus the reminder ladder - a soft notice, then a half-forced one, then forced ones,
+ * the model steering the second with one `delay` - and shape-aware slimming of
+ * oversized tool results before they ever enter the context.
  *
  * All the byte work - frames, compression, line offsets, search, the fold plan,
  * the summarising instruction - lives in the adgc binary. This file owns policy:
@@ -1650,23 +1649,25 @@ function budgetTool({ cfg, kernel, meter }) {
 }
 
 /**
- * `delay` - the model's lever on the soft reminder.
+ * `delay` - the model's lever on the second reminder.
  *
- * It reports how far the current big stage has gone; the plugin schedules the next
- * soft reminder at the stage's projected end: grown tokens so far are p percent of
- * the stage, so the whole stage is grown * 100 / p. The estimate rides with the
- * growth baseline (persisted, cleared by any fold). p=0 cannot project (no divide by
- * zero) and p=100 means done - both tell the model what to do instead of scheduling.
- * While a hard notice is muting the soft one, delay can only send it to fold.
+ * It reports how far the current big stage has gone; the plugin re-times the second
+ * (half-forced) reminder to the stage's projected end: grown tokens so far are p
+ * percent of the stage, so the whole stage is grown * 100 / p. The estimate rides
+ * with the growth baseline (persisted, cleared by any fold). p=0 cannot project (no
+ * divide by zero) and p=100 means done - both tell the model what to do instead of
+ * scheduling. It works at most once per fold cycle: after the half-forced reminder
+ * fires, scheduling is closed and delay can only send the model to fold.
  */
 function delayTool({ reminder }) {
   return {
     name: 'delay',
     description:
-      'Estimate how far the CURRENT big stage has progressed, so the next soft reminder can land ' +
-      'at its projected end. A big stage is one coherent unit of work a request breaks into - for ' +
-      'example, in a feature change, modify / test / docs / commit / release / wrap-up are each a ' +
-      'big stage. percent = completion of the current big stage, 1-100 (100 = done, call fold instead).',
+      'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder ' +
+      'can land at its projected end - you may schedule this only once per fold cycle. A big stage is ' +
+      'one coherent unit of work a request breaks into - for example, in a feature change, modify / ' +
+      'test / docs / commit / release / wrap-up are each a big stage. percent = completion of the ' +
+      'current big stage, 1-100 (100 = done, call fold instead).',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1680,9 +1681,9 @@ function delayTool({ reminder }) {
         type: 'object',
         additionalProperties: false,
         properties: {
-          recorded: { type: 'boolean', description: 'Whether a new soft-reminder threshold was scheduled.' },
+          recorded: { type: 'boolean', description: 'Whether the next reminder threshold was re-timed.' },
           percent: { type: 'integer' },
-          next_threshold: { type: 'integer', description: 'Tokens grown since the last fold at which the next soft reminder fires.' },
+          next_threshold: { type: 'integer', description: 'Tokens grown since the last fold at which the next reminder fires.' },
           detail: { type: 'string', description: 'One line for the model.' },
         },
         required: ['recorded', 'detail'],

@@ -534,19 +534,31 @@ export function describeReason(reason, need, window, { advice = false } = {}) {
  * conversation runs in Chinese or English. Only a note's body and frame follow
  * the span's language; the surrounding instructions never do.
  */
-export function renderGrowthNotice({ grown, total, window, threshold, notices }) {
+export function renderHalfForcedNotice({ n, grown, total, window, threshold }) {
   const share = window > 0
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
   const over = Math.max(0, grown - threshold)
-  if (notices <= 1) {
-    return 'The context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share +
-      ', against a ' + fmt(threshold) + '-token reminder threshold. ' +
-      'Folding is a checkpoint, not the end of the task: finish the stage you are on - start nothing new until you have called fold - then call fold immediately and carry on with your work.'
-  }
-  return 'Reminder ' + notices + ': the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share +
-    ', over the threshold by ' + fmt(over) + '. ' +
-    'Folding is a checkpoint, not the end of the task. If the stage you are on is finished, call fold now; if it needs a few more steps, take those steps and call fold immediately - then start the next stage, not before. ' +
+  const mark = over > 0
+    ? ', ' + fmt(over) + ' past the ' + fmt(threshold) + '-token mark.'
+    : ', at the ' + fmt(threshold) + '-token mark.'
+  return 'Reminder ' + n + ' (half-forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
+    ' This is the second reminder, and scheduling is now closed - do not call delay. ' +
+    'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold, then call fold immediately and carry on with your work. ' +
+    'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
+}
+
+export function renderForcedNotice({ n, grown, total, window, threshold }) {
+  const share = window > 0
+    ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
+    : ''
+  const over = Math.max(0, grown - threshold)
+  const mark = over > 0
+    ? ', ' + fmt(over) + ' past the ' + fmt(threshold) + '-token mark.'
+    : ', at the ' + fmt(threshold) + '-token mark.'
+  return 'Reminder ' + n + ' (forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
+    ' You have been reminded ' + n + ' times without folding. ' +
+    'Folding is a checkpoint, not the end of the task: if the stage you are on is finished, call fold now; if it needs a few more steps, take those steps and call fold immediately - then start the next stage, not before. ' +
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
@@ -567,15 +579,15 @@ export function renderSoftNotice({ n, grown, total, window }) {
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
   return 'Soft reminder ' + n + ': context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + '. ' +
-    'Is the current big stage finished? If yes, call fold now. If not, call delay with how much of this big stage is done (1-100%); ' +
-    'the next soft reminder will come at the projected end of the stage (a big stage is one unit of work like modify / test / docs / commit / release, not the whole task unless it is). ' +
-    'You may fold earlier if it completes sooner. Folding keeps everything retrievable - unfold and recall bring it back.'
+    'This is a checkpoint you must answer now - call fold if the current big stage is finished, or call delay with how much of it is done (1-100%). ' +
+    'Do not continue without one of these two: if you ignore this reminder, the next one comes as a half-forced reminder and you will no longer be able to schedule it. ' +
+    'Folding is a checkpoint, not the end of the task - unfold and recall bring everything back.'
 }
 
 /** What the model reads back after a successful `delay`: the confirmed schedule. */
 export function delayText({ percent, grown, next }) {
-  return 'Recorded ~' + percent + '% of the current big stage done. Next soft reminder at ~' + fmt(next) +
-    ' tokens grown (now ' + fmt(grown) + '). Fold now if the stage is actually finished.'
+  return 'Recorded ~' + percent + '% of the current big stage done. The next reminder is now fixed at ~' + fmt(next) +
+    ' tokens grown (you are at ' + fmt(grown) + '); scheduling is closed for this cycle - fold now if the stage is actually finished.'
 }
 
 /**
@@ -585,8 +597,9 @@ export function delayText({ percent, grown, next }) {
 export function delayRefusal(kind) {
   switch (kind) {
     case 'disabled': return 'The plugin is disabled.'
-    case 'off': return 'Soft reminders are off - fold when the stage is finished.'
-    case 'muted': return 'The hard reminder already fired for this cycle - fold now; a soft reminder will not return until after the next fold.'
+    case 'too-early': return 'No reminder has fired yet this cycle - keep working; when the soft reminder comes, answer it with fold or delay.'
+    case 'escalated': return 'The half-forced reminder has already fired for this cycle - fold now; scheduling is no longer available until after the next fold.'
+    case 'once': return 'You have already scheduled this cycle - the next reminder is fixed; fold now if the stage is finished.'
     case 'done': return '100% means the stage is done - call fold now.'
     case 'zero': return '0% cannot project the stage length - give an estimate of 1-100, or fold if the stage is actually done.'
     case 'no-growth': return 'Nothing has accumulated since the last fold to project the stage - keep working.'

@@ -12,8 +12,6 @@
       config:
         enabled: true
         protectMessages: 0
-        growthRatio: 0.2
-        growthCeiling: 180000
         noticeStep: 0
         forceFoldAt: 0.8
         thresholdRatio: 0.8

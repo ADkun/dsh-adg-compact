@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { createReminder } from '../lib/reminder.mjs'
 
 const baseCfg = {
-  enabled: true, growthRatio: 0.5, growthCeiling: 500000, noticeStep: 0,
-  softEnabled: true, softGrowthRatio: 0.1, softGrowthCeiling: 100000,
+  enabled: true, noticeStep: 0,
+  softGrowthRatio: 0.1, softGrowthCeiling: 100000,
   forceFoldAt: 0.8, minFoldTokens: 8000,
 }
 
@@ -30,48 +30,56 @@ function mount(overrides = {}) {
   return { cfg, metrics, rows, reminder, session, set: (t) => { metrics.tokens = t } }
 }
 
-test('hard notice: arms at the scaled threshold, then repeats every step', async () => {
-  const m = mount({ growthRatio: 0.5, growthCeiling: 500000, softEnabled: false })
-  // window 300k -> threshold 150k, step 37.5k. Seed the baseline first.
-  m.set(100000)
-  assert.equal(await m.reminder.advance(m.session), undefined, 'first sight seeds the baseline, silent')
-  m.set(100000 + 149999)
-  assert.equal(await m.reminder.advance(m.session), undefined, 'just under the threshold stays silent')
-  m.set(100000 + 150000)
-  const first = await m.reminder.advance(m.session)
-  assert.equal(first && first.form, 'notice', 'the half-forced notice fires at the threshold')
-  // One step is a quarter of the threshold (37,500): before it, silent; at it, again.
-  m.set(100000 + 150000 + 37499)
-  assert.equal(await m.reminder.advance(m.session), undefined, 'a step short of the next rung stays silent')
-  m.set(100000 + 150000 + 37500)
-  const second = await m.reminder.advance(m.session)
-  assert.equal(second && second.form, 'notice', 'the forced rung fires one step later')
-  assert.match(second.text, /Reminder 2:/, 'the second notice names its number')
-})
-
-test('soft reminder: fires once at its own threshold, then waits for delay', async () => {
-  const m = mount({ growthRatio: 0.9, growthCeiling: 270000 })
-  // soft first threshold = max(8000, min(300000*0.1, 100000)) = 30000
+test('the ladder escalates soft, then half-forced, then forced on continued growth', async () => {
+  // window 300k -> T1 = 10% = 30,000; step = round(T1) = 30,000.
+  const m = mount()
   m.set(10000)
-  assert.equal(await m.reminder.advance(m.session), undefined)
+  assert.equal(await m.reminder.advance(m.session), undefined, 'first sight seeds the baseline, silent')
+  m.set(10000 + 29999)
+  assert.equal(await m.reminder.advance(m.session), undefined, 'under T1 stays silent')
   m.set(10000 + 30000)
   const soft = await m.reminder.advance(m.session)
-  assert.equal(soft && soft.form, 'soft-notice')
+  assert.equal(soft && soft.form, 'soft-notice', 'the soft rung fires at T1')
   assert.match(soft.text, /Soft reminder 1:/)
-  assert.match(soft.text, /call delay/)
-  m.set(10000 + 40000)
-  assert.equal(await m.reminder.advance(m.session), undefined, 'one-shot: silent until delay re-arms it')
+  m.set(10000 + 59999)
+  assert.equal(await m.reminder.advance(m.session), undefined, 'one step short of the second rung')
+  m.set(10000 + 60000)
+  const half = await m.reminder.advance(m.session)
+  assert.equal(half && half.form, 'notice', 'the half-forced rung fires at T1 + step')
+  assert.match(half.text, /Reminder 2 \(half-forced\):/)
+  m.set(10000 + 89999)
+  assert.equal(await m.reminder.advance(m.session), undefined)
+  m.set(10000 + 90000)
+  const forced = await m.reminder.advance(m.session)
+  assert.equal(forced && forced.form, 'notice', 'the forced rung fires one more step on')
+  assert.match(forced.text, /Reminder 3 \(forced\):/)
+})
+
+test('a delay re-times the second rung, and can only be used once per cycle', async () => {
+  const m = mount()
+  m.set(10000); await m.reminder.advance(m.session) // seed
+  m.set(10000 + 30000) // soft at T1
+  assert.equal((await m.reminder.advance(m.session)).form, 'soft-notice')
+  m.set(10000 + 35000) // grown 35,000; 50% -> next at 70,000
   const delayed = await m.reminder.delay(m.session, 50)
   assert.equal(delayed.recorded, true)
-  assert.equal(delayed.next_threshold, 80000) // grown 40000 * 100 / 50
-  m.set(10000 + 80000)
-  const again = await m.reminder.advance(m.session)
-  assert.equal(again && again.form, 'soft-notice')
-  assert.match(again.text, /Soft reminder 2:/)
+  assert.equal(delayed.next_threshold, 70000)
+  const again = await m.reminder.delay(m.session, 40)
+  assert.equal(again.recorded, false)
+  assert.match(again.detail, /already scheduled/)
+  m.set(10000 + 69999)
+  assert.equal(await m.reminder.advance(m.session), undefined)
+  m.set(10000 + 70000)
+  const half = await m.reminder.advance(m.session)
+  assert.equal(half && half.form, 'notice')
+  assert.match(half.text, /Reminder 2 \(half-forced\):/)
+  const after = await m.reminder.delay(m.session, 30)
+  assert.equal(after.recorded, false)
+  assert.match(after.detail, /half-forced reminder has already fired/)
 })
 
 test('delay refuses the two ends and reports why, without scheduling', async () => {
-  const m = mount({ growthRatio: 0.9, growthCeiling: 270000 })
+  const m = mount()
   m.set(10000); await m.reminder.advance(m.session)
   m.set(20000)
   assert.equal((await m.reminder.delay(m.session, 100)).recorded, false)
@@ -80,73 +88,49 @@ test('delay refuses the two ends and reports why, without scheduling', async () 
   assert.match((await m.reminder.delay(m.session, 0)).detail, /0% cannot project/)
 })
 
-test('a hard notice mutes the soft reminder for the rest of the fold cycle', async () => {
-  const m = mount({ growthRatio: 0.2, growthCeiling: 180000, noticeStep: 20000 })
-  // window 300k -> hard threshold 60k; soft first 30k; both crossed at one step.
-  m.set(10000); await m.reminder.advance(m.session)
-  m.set(10000 + 60000)
-  const hard = await m.reminder.advance(m.session)
-  assert.equal(hard && hard.form, 'notice', 'the hard notice owns the stage')
-  assert.equal(await m.reminder.advance(m.session), undefined, 'the soft one stays quiet this cycle')
-  const d = await m.reminder.delay(m.session, 40)
-  assert.equal(d.recorded, false)
-  assert.match(d.detail, /hard reminder already fired/)
-})
-
-test('at forceFoldAt the soft reminder stays silent even past its threshold', async () => {
-  const m = mount({ growthRatio: 0.9, growthCeiling: 900000, forceFoldAt: 0.8 })
+test('at forceFoldAt the ladder stays silent even past its threshold', async () => {
+  const m = mount({})
   m.metrics.window = 100000
-  // soft first = max(8000, min(10000, 100000)) = 10000
-  m.set(70000); await m.reminder.advance(m.session)
-  m.set(85000) // grown 15000 >= 10000, but 85% of the window >= forceFoldAt
-  assert.equal(await m.reminder.advance(m.session), undefined, 'the forced-fold ceiling silences the soft voice')
+  m.set(70000); await m.reminder.advance(m.session) // seed; T1 = 10,000 for this window
+  m.set(85000) // grown 15,000 >= T1, but 85% of the window >= forceFoldAt
+  assert.equal(await m.reminder.advance(m.session), undefined, 'the forced-fold ceiling silences the ladder')
 })
 
-test('reset re-anchors the baseline and clears the soft sub-state', async () => {
-  const m = mount({ growthRatio: 0.9, growthCeiling: 270000 })
+test('reset re-anchors the baseline and clears the ladder', async () => {
+  const m = mount()
   m.set(10000); await m.reminder.advance(m.session)
   m.set(40000)
-  const soft = await m.reminder.advance(m.session)
-  assert.equal(soft && soft.form, 'soft-notice')
-  // A fold settles at 12000: reset re-anchors, soft state cleared.
-  m.set(12000)
+  assert.equal((await m.reminder.advance(m.session)).form, 'soft-notice')
+  m.set(12000) // a fold settles at 12,000
   await m.reminder.reset(m.session)
   const saved = JSON.parse(m.rows.get('s1'))
   assert.equal(saved.tokens, 12000)
-  assert.equal(saved.soft, undefined, 'the soft sub-state is dropped with the baseline')
-  // Counting restarts from the new baseline: a fresh first reminder at +30000.
+  assert.equal(saved.notices, 0, 'the ladder resets with the baseline')
+  assert.equal(saved.next, null)
   m.set(12000 + 29999)
   assert.equal(await m.reminder.advance(m.session), undefined)
   m.set(12000 + 30000)
-  const fresh = await m.reminder.advance(m.session)
-  assert.equal(fresh && fresh.form, 'soft-notice')
-  assert.match(fresh.text, /Soft reminder 1:/, 'the count restarts after a fold')
+  assert.match((await m.reminder.advance(m.session)).text, /Soft reminder 1:/, 'the count restarts after a fold')
 })
 
-test('an old growth_json (with a soft sub-state) still decodes and round-trips', async () => {
-  const m = mount({ growthRatio: 0.9, growthCeiling: 270000 })
-  const legacy = { tokens: 1000, noticeTokens: 1000, notices: 3, window: 300000,
-    soft: { count: 2, next: null, lastGrown: 9000, p: 50, fired: true, muted: false } }
-  m.rows.set('s1', JSON.stringify(legacy))
-  m.set(1000)
-  assert.equal(await m.reminder.advance(m.session), undefined, 'a stored baseline is reused, not crashed on')
-  const saved = JSON.parse(m.rows.get('s1'))
-  assert.equal(saved.notices, 3)
-  assert.equal(saved.soft.count, 2)
-  assert.equal(saved.soft.fired, true)
-  assert.equal(saved.soft.p, 50)
-})
-
-test('soft reminders off: delay schedules nothing and says so', async () => {
-  const m = mount({ softEnabled: false })
-  m.set(20000); await m.reminder.advance(m.session)
-  const d = await m.reminder.delay(m.session, 40)
-  assert.equal(d.recorded, false)
-  assert.match(d.detail, /Soft reminders are off/)
+test('an unknown window falls back to the soft ceiling as the absolute anchor', async () => {
+  const m = mount({ softGrowthCeiling: 100000 })
+  m.metrics.window = 0 // the route does not publish a context window
+  m.set(1000); await m.reminder.advance(m.session)
+  m.set(1000 + 99999)
+  assert.equal(await m.reminder.advance(m.session), undefined, 'under the ceiling stays silent')
+  m.set(1000 + 100000)
+  const soft = await m.reminder.advance(m.session)
+  assert.equal(soft.form, 'soft-notice', 'T1 = softGrowthCeiling when the window is unknown')
+  assert.doesNotMatch(soft.text, /% of/, 'no percentage clause without a window')
+  m.set(1000 + 200000)
+  const half = await m.reminder.advance(m.session)
+  assert.equal(half.form, 'notice', 'step = T1, so the second rung is one ceiling later')
+  assert.match(half.text, /Reminder 2 \(half-forced\):/)
 })
 
 test('a missing measurement never wipes the stored baseline (I29)', async () => {
-  const rows = new Map([['s1', JSON.stringify({ tokens: 100000, noticeTokens: 100000, notices: 0, window: 300000 })]])
+  const rows = new Map([['s1', JSON.stringify({ tokens: 100000, window: 300000, notices: 0, threshold: 0, next: null, delayed: false })]])
   let saves = 0
   const reminder = createReminder({
     cfg: { ...baseCfg },
@@ -156,27 +140,26 @@ test('a missing measurement never wipes the stored baseline (I29)', async () => 
   })
   assert.equal(await reminder.advance({ id: 's1' }), undefined)
   assert.equal(saves, 0, 'no measurement -> no write at all')
-  assert.deepEqual(JSON.parse(rows.get('s1')), { tokens: 100000, noticeTokens: 100000, notices: 0, window: 300000 })
+  assert.equal(JSON.parse(rows.get('s1')).tokens, 100000)
 })
 
 test('a read failure keeps the in-memory baseline and never overwrites the archive (I29)', async () => {
   let saves = 0
   const reminder = createReminder({
-    cfg: { ...baseCfg, softEnabled: false },
+    cfg: { ...baseCfg },
     measure: () => ({ tokens: 50000, window: 300000 }),
     store: { load: async () => { throw new Error('transient') }, save: async () => { saves += 1; return true } },
     log: () => {},
   })
-  // First step: the read fails, the seed is kept pending, nothing is written.
   assert.equal(await reminder.advance({ id: 's1' }), undefined)
   assert.equal(saves, 0, 'a pending (unconfirmed) baseline is never persisted')
 })
 
 test('a count below the baseline re-anchors down instead of reporting negative growth (I30)', async () => {
-  const rows = new Map([['s1', JSON.stringify({ tokens: 100000, noticeTokens: 100000, notices: 0, window: 300000 })]])
+  const rows = new Map([['s1', JSON.stringify({ tokens: 100000, window: 300000, notices: 0, threshold: 0, next: null, delayed: false })]])
   const reminder = createReminder({
-    cfg: { ...baseCfg, softEnabled: false },
-    measure: () => ({ tokens: 40000, window: 300000 }), // shrank under the anchor
+    cfg: { ...baseCfg },
+    measure: () => ({ tokens: 40000, window: 300000 }),
     store: { load: async (id) => rows.get(id), save: async (id, t) => { rows.set(id, t); return true } },
     log: () => {},
   })
@@ -185,10 +168,10 @@ test('a count below the baseline re-anchors down instead of reporting negative g
 })
 
 test('a swapped window re-anchors the baseline to the current count (I30)', async () => {
-  const rows = new Map([['s1', JSON.stringify({ tokens: 100000, noticeTokens: 100000, notices: 0, window: 300000 })]])
+  const rows = new Map([['s1', JSON.stringify({ tokens: 100000, window: 300000, notices: 0, threshold: 0, next: null, delayed: false })]])
   const reminder = createReminder({
-    cfg: { ...baseCfg, softEnabled: false },
-    measure: () => ({ tokens: 120000, window: 200000 }), // a different model
+    cfg: { ...baseCfg },
+    measure: () => ({ tokens: 120000, window: 200000 }),
     store: { load: async (id) => rows.get(id), save: async (id, t) => { rows.set(id, t); return true } },
     log: () => {},
   })
@@ -199,9 +182,19 @@ test('a swapped window re-anchors the baseline to the current count (I30)', asyn
 })
 
 test('delay with nothing accumulated refuses and says so', async () => {
-  const m = mount({ growthRatio: 0.9, growthCeiling: 270000 })
-  m.set(30000); await m.reminder.advance(m.session) // seed baseline at 30000
+  const m = mount()
+  m.set(10000); await m.reminder.advance(m.session) // seed
+  m.set(10000 + 30000); await m.reminder.advance(m.session) // soft fires (notices = 1)
+  m.set(10000) // back to the anchor (grown 0, no re-anchor)
   const d = await m.reminder.delay(m.session, 50)
   assert.equal(d.recorded, false)
   assert.match(d.detail, /Nothing has accumulated/)
+})
+
+test('delay before the soft reminder has fired is refused', async () => {
+  const m = mount()
+  m.set(5000); await m.reminder.advance(m.session) // seed only, notices = 0
+  const d = await m.reminder.delay(m.session, 10)
+  assert.equal(d.recorded, false)
+  assert.match(d.detail, /No reminder has fired yet/)
 })

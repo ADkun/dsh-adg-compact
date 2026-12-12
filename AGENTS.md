@@ -30,7 +30,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Cargo / packag
 8. **R15 / R16 · 更新资产先过 sha256，自更新不碰开发树**：核心 zip 与插件 tgz 都必须按 asset `digest`（缺失时 `SHA256SUMS.txt`）校验；`link:` 安装与含 `.git` 的源码树一律拒绝。—— 载体 [机检] `update.test` 的校验与拒绝用例；[人] `docs/testing-guide.md` 的 M-8 / M-9。
 9. **R25 · 内核版本以二进制自报为准，更新的内核必须真的接管运行**：卡片报的版本来自 `adgc --version`（读不出就报读不出，绝不猜）；下载的内核只有严格更新才顶替解析到的那份，显式配置的路径永不被顶替；写盘前先停当前内核进程（下载失败一次都不停；只有占用类错误才再停一次，三次为止，仍不进则交 `kernel-busy`，其余写失败原样上抛），写盘后要能说清那份是否接管（`takeover:false` + 真正在跑的路径，绝不把"下载成功"说成"内核已更新"）。—— 载体 [机检] `update.test` 的内核状态/顶替/停内核/占住重试/未接管五条、`kernel.test` 的 `restart` 三条；[人] M-8。
 10. **R26 · 内核缺了或过期不许静默**：输入框上方必须有那条提示条与唯一的取数入口（只在 `missing`/`stale` + `fix=download` 时出现，平台没有预编译内核或路径被钉死时不出现）；两支按状态换说法，别的都不换——没装＝红条「安装」，过期＝琥珀条「更新」并报出两份版本号（`kernelGap` 一个值决定文案、动词、颜色）。点之前不取任何字节、绝不自动下载；安装中按钮禁用，成功自报「已安装」/「已更新」并在 6 秒后消失，失败按原因说清楚并把按钮按原动词还回来；叉掉即结束，该行每 30 秒复查一次，别处装好或换新的内核下一拍就撤掉它。—— 载体 [机检] `client.test` 的十二条内核提示条用例（另改七处槽位注册断言）；[人] `docs/testing-guide.md` 的 M-18。
-11. **R27 · 软提醒（第三档）只问「大阶段是否结束」，绝不说收工；`delay` 只在 1–99% 时把下一次提醒推到 `grown×100/p`（p=100 让它直接 fold、p=0 拒绝估值）；半强制/强制一旦触发即压制软提醒直到下次折叠，任何折叠都清空软状态**。—— 载体 [机检] `plugin.test` 的「the soft reminder fires at its own threshold, once, then waits for delay」/「delay refuses the two ends and cannot schedule」/「a hard notice mutes the soft reminder for the rest of the fold cycle」、`fold.test` 的「the soft reminder and the delay reply carry real numbers」。
+11. **R27 · 提醒是一条渐进升级阶梯：第 1 次软提醒（只问「大阶段是否结束」、绝不说收工）、第 2 次半强制、第 3 次及以后强制；`delay` 把第 2 次提醒推到 `grown×100/p`（p=100 让它直接 fold、p=0 拒绝估值），每折叠周期最多生效一次，半强制触发后不再排期；任何折叠都清空阶梯**。—— 载体 [机检] `plugin.test` 的「the soft reminder fires first, then a delay lands the half-forced second rung」/「delay refuses the two ends and cannot schedule」/「the half-forced rung closes scheduling for the rest of the cycle」、`fold.test` 的「the soft reminder and the delay reply carry real numbers」、`reminder.test` 的「an unknown window falls back to the soft ceiling as the absolute anchor」/「delay before the soft reminder has fired is refused」。
 
 ## 生效方式
 
@@ -48,7 +48,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Cargo / packag
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 302 通过、0 失败 |
+| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 301 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 95 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |

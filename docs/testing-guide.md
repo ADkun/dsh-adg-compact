@@ -119,9 +119,9 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-T01 | 唤醒折叠 | 静默够久就在这一步之前折；短静默、非首步、设 0 都不折；自定义缓存寿命移动触发点 | — | `plugin.test`「a session that wakes up after the cache expired folds before the step runs」/「a short silence, a later step and a zero setting all leave the cache alone」/「a custom cache lifetime moves the trigger」 |
 | T-T03 | 静默计量 | 静默从上一轮结束量到本轮开始；本轮自己认领的消息不遮蔽它；唤醒期的记账、装载时间戳、重启写入的空消息都不算活动 | — | `fold.test`「a silence is measured from the end of the last turn to the start of this one」/「what the turn claimed after its own start does not hide the silence」/「bookkeeping stamped at the wake-up does not count as activity」/「a load-time stamp inside an interrupted turn is not activity」/「the empty message a rewind writes is not work」 |
 | T-T05 | 静默计量 | 被打断的轮从最后一次真活动量起；审批、工具派发算活动；扫不到边界就答"不知道"，不猜 | — | `fold.test`「an interrupted turn is measured from its last activity, not its start」/「an approval asked inside an interrupted turn is work」/「a turn start further back than the scan reaches answers nothing」/「a log too short to hold a turn, or with no clock, answers nothing」 |
-| T-T07 | 提醒 | 阈值随窗口缩放并止于上限 | — | `plugin.test`「the reminder threshold scales with the window and stops at the ceiling」 |
-| T-T08 | 提醒 | 未理睬则逐步升级、语气更直白；第一档只谈检查点 | — | `plugin.test`「an unheeded notice repeats every step, plainer each time」；`fold.test`「a reminder is a checkpoint, never an ending」 |
-| T-T09 | 提醒 | 步长过宽被钳到阈值；无读数时不发 | — | `plugin.test`「a step wider than the threshold is clamped to it」/「the growth notice stays silent without a meter」 |
+| T-T07 | 提醒 | 软首阈值随窗口缩放并止于 softGrowthCeiling | — | `plugin.test`「the soft threshold scales with the window and stops at the ceiling」 |
+| T-T08 | 提醒 | 未理睬则逐档升级（软→半强制→强制），语气更直白；软提醒只谈检查点 | I51 | `plugin.test`「the unheeded ladder escalates soft, half-forced, then forced」；`fold.test`「a reminder is a checkpoint, never an ending」 |
+| T-T09 | 提醒 | 步长过宽被钳到软首阈值；无读数时不发 | — | `plugin.test`「a step wider than the first threshold is clamped to it」/「the growth notice stays silent without a meter」 |
 | T-T10 | 强制折叠 | 到点自己折；折不动只记日志，不拦这一步 | R14 | `plugin.test`「a forced fold that cannot run leaves the step alone」 |
 | T-T11 | 增长状态 | 重启（新进程、空缓存）后按归档基线续算，增长不归零 | I29 | `plugin.test`「a restart continues the growth of a session instead of starting from zero」；`fold-e2e`「a real fold persists the baseline, and a resumed session continues from it」 |
 | T-T12 | 增长状态 | 分叉与子代理都不继承父基线（平台不向插件暴露用户分叉的父 id），首步各以自身 token 起算 | I30 | `plugin.test`「a forked session starts from its own token, not its parent's」/「a subagent session does not inherit the baseline of its parent」 |
@@ -131,10 +131,11 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
-| T-S01 | 软提醒 | 增长到软首阈值即发一条英文软提醒；同档一次性、不每步重复 | I51 | `plugin.test`「the soft reminder fires at its own threshold, once, then waits for delay」；`fold.test`「the soft reminder and the delay reply carry real numbers」 |
-| T-S02 | delay | 1–99% 把下一次软阈值重排为 grown×100/p 并按新阈值触发；100 回 fold、0 拒绝估值、非数字报错 | I53 | `plugin.test`「the soft reminder fires at its own threshold, once, then waits for delay」/「delay refuses the two ends and cannot schedule」 |
-| T-S03 | 半强制优先 | 硬提醒与软提醒同 step 都到阈值时只发硬提醒，软提醒被压制且 delay 不再排期，直到下次折叠 | I52 | `plugin.test`「a hard notice mutes the soft reminder for the rest of the fold cycle」 |
-| T-S04 | 提醒模块（接口） | 跨 `reminder` 模块接口（假 measure + 内存 store）验证：硬提醒按阈值与步长升级、软提醒一次性与 delay 重排、硬压制软、forceFoldAt 静默、reset 重锚并清软、旧 growth_json 向后兼容 | I29 / I30 / I51–I53 | `reminder.test`（13 例） |
+| T-S01 | 软提醒（第 1 档） | 增长到软首阈值即发一条英文软提醒；软提醒只作第 1 次、同档一次性 | I51 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」；`fold.test`「the soft reminder and the delay reply carry real numbers」 |
+| T-S02 | delay | 1–99% 把第 2 次（半强制）提醒重排为 grown×100/p 并按新阈值触发；仅在软提醒之后、每周期最多一次；100 回 fold、0 拒绝估值、非数字报错 | I53 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」/「delay refuses the two ends and cannot schedule」 |
+| T-S03 | 升级与关闭排期 | 未 delay 则按 T1+step 升到半强制、再每 step 升强制；半强制后 delay 一律拒绝 | I51 / I52 | `plugin.test`「the unheeded ladder escalates soft, half-forced, then forced」/「the half-forced rung closes scheduling for the rest of the cycle」/「delay after the second rung reports scheduling is closed」 |
+| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I53 | `reminder.test`（12 例） |
+| T-S05 | 窗口未知 | measure 的 window=0 时 T1=softGrowthCeiling、step=T1、forceFoldAt 不生效、文案省百分比 | I31 | `reminder.test`「an unknown window falls back to the soft ceiling as the absolute anchor」 |
 
 ### 摘要请求
 
@@ -244,7 +245,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 
 ## 真机验证留档
 
-M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magpie 模型）逐项验证通过；过程脚本与原始日志不入库。复核判据如下；为在短会话里可观测 M-10 的阈值行为，验证在一次性测试 profile 上临时调低 `growthCeiling` / `minFoldTokens` 并置 `summaryEffort: low`（M-12 现在有笔记就并，无需阈值），被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立：
+M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magpie 模型）逐项验证通过；过程脚本与原始日志不入库。复核判据如下；为在短会话里可观测 M-10 的阈值行为，验证在一次性测试 profile 上临时调低 `softGrowthCeiling` / `minFoldTokens` 并置 `summaryEffort: low`（M-12 现在有笔记就并，无需阈值），被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立：
 
 | 项 | 结果（v0.3.1 · Windows） | 复核做法与判据 |
 | --- | --- | --- |

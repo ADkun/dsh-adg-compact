@@ -9,7 +9,8 @@ import {
   planNodes,
   planTail,
   readSurface,
-  renderGrowthNotice,
+  renderForcedNotice,
+  renderHalfForcedNotice,
   renderSoftNotice,
   delayText,
   renderNote,
@@ -182,11 +183,16 @@ test('refusals read like sentences', () => {
   assert.match(describeReason('weird_reason'), /weird reason/)
 })
 
-test('the growth notice carries real numbers', () => {
-  const text = renderGrowthNotice({ grown: 40000, total: 400000, window: 1000000 })
-  assert.match(text, /40,000 tokens/)
-  assert.match(text, /40% of 1,000,000/)
-  const noWindow = renderGrowthNotice({ grown: 40000, total: 400000, window: 0 })
+test('the escalation notices carry real numbers', () => {
+  const half = renderHalfForcedNotice({ n: 2, grown: 40000, total: 400000, window: 1000000, threshold: 40000 })
+  assert.match(half, /Reminder 2 \(half-forced\):/)
+  assert.match(half, /40,000 tokens/)
+  assert.match(half, /40% of 1,000,000/)
+  assert.match(half, /do not call delay/)
+  const forced = renderForcedNotice({ n: 3, grown: 80000, total: 400000, window: 1000000, threshold: 40000 })
+  assert.match(forced, /Reminder 3 \(forced\):/)
+  assert.match(forced, /40,000/)
+  const noWindow = renderForcedNotice({ n: 3, grown: 40000, total: 400000, window: 0, threshold: 40000 })
   assert.match(noWindow, /40,000 tokens/)
   assert.doesNotMatch(noWindow, /%/)
 })
@@ -196,7 +202,7 @@ test('the soft reminder and the delay reply carry real numbers', () => {
   assert.match(soft, /Soft reminder 2:/)
   assert.match(soft, /30,000 tokens/)
   assert.match(soft, /330,000/)
-  assert.match(soft, /big stage finished/)
+  assert.match(soft, /big stage is finished/)
   assert.match(soft, /1-100%/)
   const noWindow = renderSoftNotice({ n: 1, grown: 30000, total: 60000, window: 0 })
   assert.doesNotMatch(noWindow, /% of/)
@@ -208,47 +214,27 @@ test('the soft reminder and the delay reply carry real numbers', () => {
 
 test('a reminder is a checkpoint, never an ending', () => {
   // "Do not start anything new" without an end date is read as "the task is over",
-  // and a reminder that gets obeyed as an ending closes turns that should have gone
-  // on. Every voice has to leave the work open, say so out loud, and keep the one
-  // constraint that stops a model from opening new work before it folds.
+  // and a reminder obeyed as an ending closes turns that should have gone on. Every
+  // voice leaves the work open, says so, and keeps the one constraint that stops a
+  // model from opening new work before it folds.
   const banned = /open nothing new|do not start anything new|do not wait for the next reminder/
-  for (const notices of [1, 2, 5]) {
-    const where = 'reminded ' + notices + ' time(s)'
-    const text = renderGrowthNotice({ grown: 45000, total: 80000, window: 300000, threshold: 45000, notices })
+  const voices = [
+    ['soft', renderSoftNotice({ n: 1, grown: 30000, total: 40000, window: 300000 })],
+    ['half', renderHalfForcedNotice({ n: 2, grown: 45000, total: 80000, window: 300000, threshold: 45000 })],
+    ['forced', renderForcedNotice({ n: 5, grown: 90000, total: 120000, window: 300000, threshold: 45000 })],
+  ]
+  for (const [where, text] of voices) {
     assert.doesNotMatch(text, banned, where)
     assert.match(text, /checkpoint, not the end of the task/, where)
-
-    // Folding now, not eventually: the first ask is the cheapest one, so it is
-    // the last place to go soft.
-    const foldAt = text.indexOf('call fold immediately')
-    assert.ok(foldAt > 0, where + ' says to fold immediately')
-
-    if (notices <= 1) {
-      // One ask, one stage: finish it, open nothing new until the fold, then
-      // carry on. The order matters - a fold that comes before the finishing
-      // step splits the stage it was supposed to close.
-      const finish = 'finish the stage you are on'
-      const bound = 'start nothing new until you have called fold'
-      const carryOn = 'carry on with your work'
-      assert.ok(text.indexOf(finish) >= 0 && text.indexOf(finish) < foldAt, where + ' finishes before it folds')
-      assert.ok(text.indexOf(bound) > text.indexOf(finish) && text.indexOf(bound) < foldAt, where + ' bounds new work: ' + bound)
-      assert.ok(text.indexOf(carryOn) > foldAt, where + ' carries on after it folds')
-    } else {
-      // A repeat says the same thing with the count attached, and its bound is
-      // the same one moved to the other side of the fold.
-      const bound = 'then start the next stage, not before'
-      assert.ok(text.indexOf(bound) > foldAt, where + ' continues after it folds')
-    }
-
-    // The reassurance earns its words on the second ask: by then the model has
-    // already decided that folding would cost it something. The first ask is a
-    // step short of that and stays short.
-    if (notices > 1) {
-      assert.match(text, /retrievable with unfold and recall/, where)
-    } else {
-      assert.doesNotMatch(text, /unfold|retrievable/, where)
-    }
+    assert.match(text, /unfold and recall/, where)
   }
+  // Both escalation voices tell the model to fold now, not eventually.
+  for (const [where, text] of voices.slice(1)) {
+    assert.ok(text.indexOf('call fold immediately') > 0, where + ' says to fold immediately')
+  }
+  // The soft voice asks for a decision: fold, or delay with an estimate.
+  assert.match(voices[0][1], /call fold if the current big stage is finished/)
+  assert.match(voices[0][1], /call delay/)
 })
 
 test('language follows the text, in the kernel\'s own words', () => {

@@ -450,58 +450,62 @@ function fakeMeter(readings) {
 
 const settle = (handlers, agent) => handlers.get('agent/pre-step')({ agent, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
 
-test('the reminder threshold scales with the window and stops at the ceiling', async (t) => {
+test('the soft threshold scales with the window and stops at the ceiling', async (t) => {
   const readings = { tokens: 1000, window: 200000 }
-  const { handlers } = mount(t, { growthRatio: 0.2, growthCeiling: 180000, softEnabled: false }, { tokenMeter: fakeMeter(readings) })
+  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent) // first look only records the baseline
-  readings.tokens = 40999
+  readings.tokens = 1000 + 19999
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 41000 // 20% of a 200k window, over a 1,000 baseline
+  readings.tokens = 1000 + 20000 // 10% of a 200k window
   assert.equal((await settle(handlers, agent)).messages.length, 1)
 
   const wide = { tokens: 1000, window: 1000000 }
-  const other = mount(t, { growthRatio: 0.2, growthCeiling: 180000, softEnabled: false }, { tokenMeter: fakeMeter(wide) })
+  const other = mount(t, {}, { tokenMeter: fakeMeter(wide) })
   const session = { surface: { nodes: [] } }
   await settle(other.handlers, { session })
-  wide.tokens = 180999
+  wide.tokens = 1000 + 99999
   assert.deepEqual((await settle(other.handlers, { session })).messages, [])
-  wide.tokens = 181000 // the ceiling, not 20% of a million
+  wide.tokens = 1000 + 100000 // the ceiling, not 10% of a million
   assert.equal((await settle(other.handlers, { session })).messages.length, 1)
 })
 
-test('an unheeded notice repeats every step, plainer each time', async (t) => {
+test('the unheeded ladder escalates soft, half-forced, then forced', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
   // noteLanguage 'zh' would make the note Chinese; the reminder text itself stays English.
-  const { handlers } = mount(t, { noteLanguage: 'zh', growthRatio: 0.2, noticeStep: 20000, softEnabled: false }, { tokenMeter: fakeMeter(readings) })
+  // Default: soft at 30k, half-forced at 60k, forced at 90k.
+  const { handlers } = mount(t, { noteLanguage: 'zh' }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
-  readings.tokens = 61000 // 60k of growth: 20% of a 300k window
+  readings.tokens = 31000 // grown 30,000
   const first = (await settle(handlers, agent)).messages[0].content[0].text
+  assert.match(first, /Soft reminder 1:/)
   assert.match(first, /checkpoint, not the end of the task/)
-  assert.doesNotMatch(first, /Reminder \d+/)
   assert.doesNotMatch(first, /[\u4e00-\u9fff]/, 'the reminder carries no Chinese even under noteLanguage zh')
 
-  readings.tokens = 80999 // inside the 20k step
+  readings.tokens = 60999
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 81000
+  readings.tokens = 61000 // grown 60,000 -> half-forced
   const second = (await settle(handlers, agent)).messages[0].content[0].text
-  assert.match(second, /Reminder 2:/)
+  assert.match(second, /Reminder 2 \(half-forced\):/)
   assert.match(second, /call fold immediately/)
   assert.match(second, /retrievable/)
   assert.doesNotMatch(second, /[\u4e00-\u9fff]/, 'the repeat reminder carries no Chinese either')
+
+  readings.tokens = 91000 // grown 90,000 -> forced
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Reminder 3 \(forced\):/)
 })
 
-test('a step wider than the threshold is clamped to it', async (t) => {
+test('a step wider than the first threshold is clamped to it', async (t) => {
   const readings = { tokens: 1000, window: 200000 }
-  const { handlers } = mount(t, { noticeStep: 500000, growthRatio: 0.2, softEnabled: false }, { tokenMeter: fakeMeter(readings) })
+  const { handlers } = mount(t, { noticeStep: 500000 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
-  readings.tokens = 41000
+  readings.tokens = 1000 + 20000 // soft at 10% of 200k
   assert.equal((await settle(handlers, agent)).messages.length, 1)
-  readings.tokens = 80999 // one token short of the clamped 40k step
+  readings.tokens = 1000 + 39999 // one short of the clamped 20k step (T1 = 20k)
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 81000
+  readings.tokens = 1000 + 40000
   assert.equal((await settle(handlers, agent)).messages.length, 1)
 })
 
@@ -525,7 +529,7 @@ test('the growth notice stays silent without a meter', async (t) => {
 /** A session whose log ends on this turn's start, `idle` minutes after the last one. */
 test('a restart continues the growth of a session instead of starting from zero', async (t) => {
   const readings = { tokens: 61000, window: 300000 }
-  const { handlers } = mount(t, { growthRatio: 0.2, softEnabled: false }, { tokenMeter: fakeMeter(readings) })
+  const { handlers } = mount(t, { softGrowthRatio: 0.2 }, { tokenMeter: fakeMeter(readings) })
   await settle(handlers, { session: { id: 'restart-1' } }) // records and persists a 61k baseline
   // A restart is a new process: the WeakMap is empty and only the archive remembers.
   readings.tokens = 122000 // 61k of growth, exactly the 20% threshold of a 300k window
@@ -538,7 +542,7 @@ test("a forked session starts from its own token, not its parent's", async (t) =
   // sessions carry header.parentSession), so a branch cannot inherit. Even when a
   // plausible parent baseline exists, a seeded child seeds from its own tokens.
   const readings = { tokens: 61000, window: 300000 }
-  const { handlers } = mount(t, { growthRatio: 0.2, softEnabled: false }, { tokenMeter: fakeMeter(readings) })
+  const { handlers } = mount(t, { softGrowthRatio: 0.2 }, { tokenMeter: fakeMeter(readings) })
   await settle(handlers, { session: { id: 'branch-parent' } }) // a 61k parent baseline exists
   const child = { session: { id: 'branch-child', header: { isSeeded: true, parentSession: 'branch-parent' } } }
   readings.tokens = 152000
@@ -549,7 +553,7 @@ test("a forked session starts from its own token, not its parent's", async (t) =
 
 test('a subagent session does not inherit the baseline of its parent', async (t) => {
   const readings = { tokens: 61000, window: 300000 }
-  const { handlers } = mount(t, { growthRatio: 0.2, softEnabled: false }, { tokenMeter: fakeMeter(readings) })
+  const { handlers } = mount(t, { softGrowthRatio: 0.2 }, { tokenMeter: fakeMeter(readings) })
   await settle(handlers, { session: { id: 'sub-parent' } }) // parent baseline 61k persisted
   const agent = { session: { id: 'sub-child', header: { parentSession: 'sub-parent', origin: 'subagent' } } }
   readings.tokens = 152000
@@ -564,7 +568,7 @@ test('a baseline left high by a fold re-anchors down, so growth counts from the 
   // A warm session used to keep that inflated anchor forever; it must re-anchor down
   // so the reminder fires at 26,000 + threshold, not 83,000 + threshold.
   const readings = { tokens: 83000, window: 1048576 }
-  const { handlers } = mount(t, { growthRatio: 0.3, growthCeiling: 256000, softEnabled: false }, { tokenMeter: fakeMeter(readings) })
+  const { handlers } = mount(t, { softGrowthRatio: 0.3, softGrowthCeiling: 256000 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { id: 'fold-inflated-1', surface: { nodes: [] } } }
   await settle(handlers, agent) // seed: baseline recorded as 83,000
   readings.tokens = 26000 // the fold lands and the meter re-reads the real remainder
@@ -697,38 +701,42 @@ test('a reloaded plugin reads its counters back out of the archive', async (t) =
 // cleared by any fold with the baseline. delay answers with a completion percent;
 // the next reminder lands at grown * 100 / p.
 
-test('the soft reminder fires at its own threshold, once, then waits for delay', async (t) => {
+test('the soft reminder fires first, then a delay lands the half-forced second rung', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
-  // Keep the half-forced notice far away (90% of the window) so only the soft one speaks.
-  const { handlers, tools } = mount(t, { growthRatio: 0.9, growthCeiling: 270000 }, { tokenMeter: fakeMeter(readings) })
+  // Default: soft first = 10% of the window = 30,000; step = 30,000.
+  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
-  readings.tokens = 31000 // 30,000 = 10% of the window: the soft first threshold
+  readings.tokens = 31000 // grown 30,000 = the soft first threshold
   const first = (await settle(handlers, agent)).messages
   assert.equal(first.length, 1)
   const text = first[0].content[0].text
   assert.match(text, /Soft reminder 1:/)
-  assert.match(text, /big stage finished/)
+  assert.match(text, /big stage is finished/)
   assert.match(text, /call delay/)
   assert.doesNotMatch(text, /[\u4e00-\u9fff]/, 'the soft reminder is English scaffolding')
 
-  readings.tokens = 40000 // one-shot: stays quiet until delay or a fold
+  readings.tokens = 40000 // one-shot: silent until a delay or a fold (grown 39k < T1+step 60k)
   assert.deepEqual((await settle(handlers, agent)).messages, [])
 
   const delayed = await tools.get('delay').execute({ percent: 50 }, { agent })
   assert.equal(delayed.recorded, true)
-  assert.equal(delayed.next_threshold, 78000)
+  assert.equal(delayed.next_threshold, 78000) // grown 39,000 * 100 / 50
   assert.match(delayed.detail, /39,000/)
+
+  const twice = await tools.get('delay').execute({ percent: 40 }, { agent })
+  assert.equal(twice.recorded, false, 'a second delay in one cycle is refused')
+  assert.match(twice.detail, /already scheduled/)
 
   readings.tokens = 1000 + 77999
   assert.deepEqual((await settle(handlers, agent)).messages, [])
   readings.tokens = 1000 + 78000
-  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Soft reminder 2:/)
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Reminder 2 \(half-forced\):/)
 })
 
 test('delay refuses the two ends and cannot schedule', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
-  const { handlers, tools } = mount(t, { growthRatio: 0.9, growthCeiling: 270000 }, { tokenMeter: fakeMeter(readings) })
+  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000
@@ -739,80 +747,69 @@ test('delay refuses the two ends and cannot schedule', async (t) => {
   await assert.rejects(() => tools.get('delay').execute({ percent: 'lots' }, { agent }), /0 to 100/)
 })
 
-test('a hard notice mutes the soft reminder for the rest of the fold cycle', async (t) => {
+test('the half-forced rung closes scheduling for the rest of the cycle', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
-  // 20% half-forced and 10% soft are both crossed at this one step; the hard one wins.
-  const { handlers, tools } = mount(t, { growthRatio: 0.2, growthCeiling: 180000, noticeStep: 20000 }, { tokenMeter: fakeMeter(readings) })
+  // Default: soft at 30k, half-forced at 60k.
+  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
-  readings.tokens = 61000 // 60,000 of growth
+  readings.tokens = 31000
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Soft reminder 1:/)
+  readings.tokens = 61000 // grown 60,000 -> the half-forced rung
   const first = (await settle(handlers, agent)).messages[0].content[0].text
   assert.match(first, /checkpoint, not the end of the task/)
+  assert.match(first, /Reminder 2 \(half-forced\):/)
   assert.doesNotMatch(first, /Soft reminder/)
-  readings.tokens = 200000
-  assert.doesNotMatch((await settle(handlers, agent)).messages[0].content[0].text, /Soft reminder/)
   const blocked = await tools.get('delay').execute({ percent: 50 }, { agent })
   assert.equal(blocked.recorded, false)
-  assert.match(blocked.detail, /already fired/)
+  assert.match(blocked.detail, /half-forced reminder has already fired/)
 })
 
-test('the default reminder is half the window, capped at 500k, stepped by a quarter', async (t) => {
-  // Half-forced default: 50% of the window (soft off, so only the growth notice speaks).
+test('by default the soft rung is 10% of the window capped at 100k, and rungs step by one threshold', async (t) => {
   const narrow = { tokens: 1000, window: 200000 }
-  const a = mount(t, { softEnabled: false }, { tokenMeter: fakeMeter(narrow) })
+  const a = mount(t, {}, { tokenMeter: fakeMeter(narrow) })
   const sa = { session: { surface: { nodes: [] } } }
   await settle(a.handlers, sa)
-  narrow.tokens = 100999
+  narrow.tokens = 1000 + 19999
   assert.deepEqual((await settle(a.handlers, sa)).messages, [])
-  narrow.tokens = 101000 // 50% of 200k
-  assert.equal((await settle(a.handlers, sa)).messages.length, 1)
-  narrow.tokens = 125999 // a quarter of the 100k threshold is 25k
-  assert.deepEqual((await settle(a.handlers, sa)).messages, [])
-  narrow.tokens = 126000
-  assert.equal((await settle(a.handlers, sa)).messages.length, 1)
+  narrow.tokens = 1000 + 20000 // 10% of 200k
+  assert.match((await settle(a.handlers, sa)).messages[0].content[0].text, /Soft reminder 1:/)
+  narrow.tokens = 1000 + 39999
+  assert.deepEqual((await settle(a.handlers, sa)).messages, [], 'step = T1, so 40k is the next rung')
+  narrow.tokens = 1000 + 40000
+  assert.match((await settle(a.handlers, sa)).messages[0].content[0].text, /Reminder 2 \(half-forced\):/)
 
-  // Ceiling default 500k keeps 50% of a 1M window at 500k, not 500k+.
-  const wide = { tokens: 1000, window: 1000000 }
-  const b = mount(t, { softEnabled: false }, { tokenMeter: fakeMeter(wide) })
-  const sb = { session: { surface: { nodes: [] } } }
-  await settle(b.handlers, sb)
-  wide.tokens = 500999
-  assert.deepEqual((await settle(b.handlers, sb)).messages, [])
-  wide.tokens = 501000
-  assert.equal((await settle(b.handlers, sb)).messages.length, 1)
-
-  // Soft default: 10% of the window, capped at 100k. On a 1M window that is 100k,
-  // well below the 500k half-forced threshold, so the soft voice speaks first.
+  // On a 1M window the soft first threshold hits the 100k ceiling, not 10% (=100k) either.
   const big = { tokens: 1000, window: 1000000 }
   const c = mount(t, {}, { tokenMeter: fakeMeter(big) })
   const sc = { session: { surface: { nodes: [] } } }
   await settle(c.handlers, sc)
-  big.tokens = 100999
+  big.tokens = 1000 + 99999
   assert.deepEqual((await settle(c.handlers, sc)).messages, [])
-  big.tokens = 101000 // grown 100,000 = 10% of 1M, capped at 100k
+  big.tokens = 1000 + 100000 // capped at 100k
   assert.match((await settle(c.handlers, sc)).messages[0].content[0].text, /Soft reminder 1:/)
 })
 
-test('delay reports that soft reminders are off instead of scheduling', async (t) => {
+test('delay after the second rung reports scheduling is closed', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
-  const { handlers, tools } = mount(t, { softEnabled: false }, { tokenMeter: fakeMeter(readings) })
+  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000
+  await settle(handlers, agent) // soft rung
+  readings.tokens = 61000
+  await settle(handlers, agent) // half-forced rung -> notices = 2
   const res = await tools.get('delay').execute({ percent: 50 }, { agent })
   assert.equal(res.recorded, false)
-  assert.match(res.detail, /off/i)
+  assert.match(res.detail, /half-forced reminder has already fired/)
 })
 
-test('above the forced-fold ceiling the soft reminder stays quiet', async (t) => {
+test('above the forced-fold ceiling the ladder stays quiet', async (t) => {
   const readings = { tokens: 40000, window: 100000 }
-  // baseline 40,000; then 80,000 = 80% occupancy. grown (40k) is above the soft 10%
-  // threshold but below the half-forced 50% one, and a forced fold fires but cannot
-  // fold (empty surface) - the soft reminder must still stay silent at this ceiling.
-  const { handlers } = mount(t, { forceFoldAt: 0.8, growthRatio: 0.5 }, { tokenMeter: fakeMeter(readings) })
+  const { handlers } = mount(t, { forceFoldAt: 0.8 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
-  readings.tokens = 80000
+  readings.tokens = 80000 // 80% occupancy: a forced fold owns the stage
   assert.deepEqual((await settle(handlers, agent)).messages, [])
 })
 
