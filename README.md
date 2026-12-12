@@ -1,8 +1,10 @@
 <div align="center">
 
+<img src="./package/assets/icon-180.png" width="96" height="96" alt="dsh-adg-compact">
+
 # dsh-adg-compact
 
-一款缓存友好、任务友好的的DSH tok节省插件
+一款缓存友好、任务友好的 DSH tok 节省插件
 
 </div>
 
