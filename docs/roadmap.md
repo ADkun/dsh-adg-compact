@@ -12,9 +12,7 @@ last_reviewed: 2026-12-11
 
 ## 在办
 
-| 目标 | 验收判据 | 状态 | 关联 |
-| --- | --- | --- | --- |
-| 收录进 dsh-market，插件页直接点击安装 | 市场索引收录本插件，点条目里的 tgz 安装后正常启用（v0.21.0 起条目 `tarball` 指向 `releases/latest/download/dsh-adg-compact.tgz`）。已在全新 profile 里验过安装与挂载，只剩维护者合并 | in-progress | PR #22665、README 的安装表、docs/releasing.md |
+空。最近落地的一项——收录进 dsh-market（`awesome-dsh-plugin` 的 PR #22665，2026-12-13 合并为 `817e256`）——按本页规则已从这里移出：结论并入 [releasing](releasing.md) 与 [README](../README.md) 的安装表，验收方式并入 [testing-guide](testing-guide.md) 的 M-20。
 
 ## 已定待做
 

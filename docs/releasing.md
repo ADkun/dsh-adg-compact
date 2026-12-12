@@ -26,7 +26,7 @@ last_reviewed: 2026-12-13
 
 用户拿到它的入口有两个，同一份字节：**dsh-market 的条目**（它的 `tarball` 指向 `https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz`，一个不带版本号的稳定名，写一次就再不随版本改）与**设置页的自更新**（认版本名那份 tgz）。流水线因此每次多挂一份稳定名副本，但只把版本名那份算进 `SHA256SUMS.txt`。
 
-条目本身在 `awesome-dsh-plugin/awesome-dsh-plugin`：一个 YAML 就是一个插件（`data/plugins/<owner>__<repo>--<子目录>.yml`），dsh-market 读的就是这份目录——改条目＝去那个仓库提 PR，本仓库里只有这份条目的底稿（`_tmp/`，不进版本控制）。
+条目本身在 `awesome-dsh-plugin/awesome-dsh-plugin`：一个 YAML 就是一个插件（`data/plugins/<owner>__<repo>--<子目录>.yml`），dsh-market 读的就是这份目录——改条目＝去那个仓库提 PR，本仓库里只有这份条目的底稿（`_tmp/`，不进版本控制）。**这条已经合并**：PR #22665 于 2026-12-13 并入该仓库 `main`（合并提交 `817e256`，只加一个文件 `data/plugins/ADkun__dsh-adg-compact--package.yml`），合并后的 YAML 与本仓库底稿逐字节相同、`tarball` 仍是浮动别名；拿 dsh-market 的 `sources.js` + `release-updates.js` 对着线上这份文件复探，解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`、版本 `0.21.2`、升级目标 `releases/download/v0.21.2/dsh-adg-compact.tgz`。
 
 稳定名换来的是「市场条目写一次、此后不必每版再来提 PR」，代价只有一处：**目录里这一条的 `version` 字段是空的，卡片上不显示版本号**（列表构建只从 npm 或钉死 tag 的 tarball 里取版本；不发 npm 的条目一律如此，不是本条目特有的缺陷）。
 
