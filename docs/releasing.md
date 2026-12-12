@@ -28,7 +28,7 @@ last_reviewed: 2026-12-09
 
 1. **预检**：跑 [AGENTS](../AGENTS.md) Quality Gates 里可执行的那几行（插件用例、内核用例、`selftest`、版本一致性、`check-docs`）与人工项 M-1；[评] 类的「对抗评审」「冷启动三问」只在发布流程本身改过时补做。M-4 按 [testing-guide](testing-guide.md) 的人工 review 表执行。
 2. **改版本**：编辑 `Cargo.toml` 的版本，然后
-   `node scripts/check-version.mjs --sync`（一并写 `package.json` 与 `package-lock.json` 的根版本），提交 `release: vX.Y.Z`。
+   `node scripts/check-version.mjs --sync`（一并写 `package.json` 与 `package-lock.json` 的根版本）。`--sync` 只动 package 两处；`Cargo.lock` 里三个 path crate（`adgc` / `adgc-core` / `adgc-store`）的版本也要一起走——改完版本跑一次 `cargo build --release` 让 lock 跟上（随后 `cargo build --release --locked` 应直接通过），否则 verify 的 `cargo build --locked` 会报 `cannot update the lock file … because --locked was passed`（v0.18.1 首发即踩过）。提交 `release: vX.Y.Z`。
 3. **打 Tag 并推**：
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
@@ -101,6 +101,7 @@ last_reviewed: 2026-12-09
 - **v0.1.0 已发布**（2026-12-09）：四平台 zip 与 `SHA256SUMS.txt` 齐备，校验和全部对得上；Windows 资产解压后 `adgc selftest` 14/14 通过，Unix 资产保留 0755 可执行位。这次踩过的两个坑已写进 CI：Node 22 不认 `node --test <目录>`（改文件 glob）、表单用例缺 `@deepseek-ai/schemastery`（verify 先 `npm ci --prefix package`）。
 - **v0.2.0 已发布**（2026-12-09）：四平台 zip、插件 `dsh-adg-compact-0.2.0.tgz` 与 `SHA256SUMS.txt` 齐全，校验和全对；Windows 资产 `selftest` 14/14，两个 macOS 产物经 Mach-O 头确认分别为 arm64 / x86_64，Linux 产物为 ELF。发布路径踩过两个坑：publish 先下载 artifacts 再 checkout 会被 `clean:true` 删掉，macOS arm runner 排队 15 分钟会被取消（改在 Intel runner 交叉编译并用 `lipo` 验架构）。
 - **v0.2.0 起**：Release 必须同时带插件 tgz，设置页才能自更新；`publish` 已加 `npm pack`，验收时把 tgz 也列入清单。
+- **v0.18.1 已发布**（2026-12-12）：五个内部重构（提醒模块 / 22 键配置单一描述源 / 折叠裁决 `plan.mjs` / slim 字节接缝 `slim-protocol.mjs` / 内核提示条 `kernelBannerView`）后首发；四平台 zip + 插件 `dsh-adg-compact-0.18.1.tgz` + `SHA256SUMS.txt` 齐全，Windows 资产校验和一致、`selftest` 14/14。踩坑：版本 bump 后忘更新 `Cargo.lock`，verify 因 `--locked` 失败（已补进「一次发布」第 2 步）。
 - M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
 
