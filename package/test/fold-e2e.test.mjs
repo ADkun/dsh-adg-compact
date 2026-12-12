@@ -478,6 +478,12 @@ test('nothing is written when the span is too small', async (t) => {
   assert.equal(value.reason, 'too_small')
   assert.match(value.detail, /short of the minimum/)
   assert.equal(appends.length, 0)
+  // The read-only budget view reads the same plan and must say the same thing, with no
+  // phantom count and the refusal's own words.
+  const view = await mount_.tools.get('budget').execute({}, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(view.foldable_tokens, 0)
+  assert.equal(view.foldable_messages, 0)
+  assert.match(view.foldable_reason, /short of the minimum/)
   // A fold that did not land is not a fold: the ledger has nothing to show, so the
   // strip stays hidden rather than advertising a saving that never happened.
   assert.deepEqual((await mount_.provided.adgcStats.latest()).sessions, {})
@@ -752,6 +758,17 @@ test('budget reports the window and the archive', async (t) => {
 
   assert.equal(value.min_fold_tokens, 8000)
   assert.equal(value.blocks, 0)
+  // The foldable triple is projected from the same plan the fold itself reads, so its
+  // two states must stay coherent: a positive count means messages too and no reason;
+  // nothing foldable means a reason and no phantom count.
+  assert.equal(typeof value.foldable_tokens, 'number')
+  assert.equal(typeof value.foldable_messages, 'number')
+  if (value.foldable_tokens > 0) {
+    assert.ok(value.foldable_messages > 0)
+    assert.equal('foldable_reason' in value, false)
+  } else {
+    assert.equal(typeof value.foldable_reason, 'string')
+  }
 })
 test('a fold after every turn has ended names no turn, and the log still loads', async (t) => {
   // The reported corruption: a fold command typed when the last turn had already closed. The

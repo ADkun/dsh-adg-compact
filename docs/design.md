@@ -45,7 +45,7 @@ last_reviewed: 2026-12-12
 | `@deepseek-ai/dsh-tools@0.2.2-rc.5` | 工具注册与 `PostToolDecision` 瀑布 |
 | `@deepseek-ai/dsh-compaction@0.2.2-rc.5` | 官方压缩契约（`CompactionEngine` / `ManualCompactionError` / compact-checkpoint / 工具配对平衡检查）：动态加载，加载不到时引擎不注册、其余照常 |
 
-被依赖：无（叶子，宿主按 `package/package.json` 的 bundle 与 package 字段挂载）。跨模块改动路由：要改日志事件顺序，先读本文件的 FoldRun 状态机与 `@deepseek-ai/dsh-session@0.2.2-rc.5` 的 surface 校验；要改工具结果改写方式，先读它的 `assertToolResultRewrite`。两份平台的校验都只接受本插件现在这种写法，读它是为了知道墙在哪。内部，提醒策略（`GrowthState`、三档触发、`delay`）与措辞分居 `package/lib/reminder.mjs` 与 `package/lib/fold.mjs`，经注入的 measure 与 `state` 存储与内核解耦；详见 [design-reminders](design-reminders.md)。
+被依赖：无（叶子，宿主按 `package/package.json` 的 bundle 与 package 字段挂载）。跨模块改动路由：要改日志事件顺序，先读本文件的 FoldRun 状态机与 `@deepseek-ai/dsh-session@0.2.2-rc.5` 的 surface 校验；要改工具结果改写方式，先读它的 `assertToolResultRewrite`。两份平台的校验都只接受本插件现在这种写法，读它是为了知道墙在哪。内部，提醒策略（`GrowthState`、三档触发、`delay`）与措辞分居 `package/lib/reminder.mjs` 与 `package/lib/fold.mjs`，经注入的 measure 与 `state` 存储与内核解耦；详见 [design-reminders](design-reminders.md)。折叠裁决（内核 `plan` 结果的解释）收在 `package/lib/plan.mjs` 的 `foldVerdict`，`foldSpan` 与只读 `budget` 共用同一份数字与措辞，措辞仍归 `fold.mjs`；`advice` 只由调用方决定（fold 说下一步、budget 不说）。
 
 ### 折叠对平台上下文注入方的可见副作用
 

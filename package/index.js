@@ -31,6 +31,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
 import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { foldVerdict } from './lib/plan.mjs'
 import { createReminder } from './lib/reminder.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
@@ -740,20 +741,20 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
       (mergeNotes ? ', notes ' + noteZone + ' (merge)' : '') + ' -> ' +
       (plan.reason ? String(plan.reason) : 'fold ' + String(plan.lower) + '..' + String(plan.upper) + ' (' + String(plan.tokens) + ' tokens)'),
     )
-    if (plan.reason) {
-      const need = plan.reason === 'too_small' ? Math.max(0, cfg.minFoldTokens - (Number(plan.tokens) || 0)) : 0
+    const verdict = foldVerdict(plan, cfg, { advice: true })
+    if (!verdict.ok) {
       return {
         status: 'deferred',
-        reason: String(plan.reason),
+        reason: verdict.reason,
         // The two numbers behind the verdict, so an unattended fold can be explained
         // from the log afterwards instead of re-run.
-        foldable: Number(plan.tokens) || 0,
-        messages: Number(plan.upper) - Number(plan.lower) || 0,
-        detail: describeReason(plan.reason, need, window, { advice: true }),
+        foldable: verdict.foldable,
+        messages: verdict.messages,
+        detail: verdict.detail,
       }
     }
 
-    span = nodes.slice(plan.lower, plan.upper)
+    span = nodes.slice(verdict.lower, verdict.upper)
     if (span.length === 0) {
       return { status: 'deferred', reason: 'nothing_foldable', foldable: 0, messages: 0, detail: describeReason('nothing_foldable', 0, window, { advice: true }) }
     }
@@ -1630,7 +1631,7 @@ function budgetTool({ cfg, kernel, meter }) {
         ...planTail(session),
       }, planPayload(planNodes(nodes)), exec.signal)
       const plan = planned.body || {}
-      const foldable = Number(plan.tokens) || 0
+      const verdict = foldVerdict(plan, cfg)
       return {
         tokens,
         ...(window ? { window, percent: Math.round((tokens / window) * 100) } : {}),
@@ -1638,9 +1639,9 @@ function budgetTool({ cfg, kernel, meter }) {
         bytes: Number(stats.stored_bytes) || 0,
         protect_messages: cfg.protectMessages,
         min_fold_tokens: cfg.minFoldTokens,
-        foldable_tokens: plan.reason ? 0 : foldable,
-        foldable_messages: plan.reason ? 0 : Number(plan.upper) - Number(plan.lower) || 0,
-        ...(plan.reason ? { foldable_reason: describeReason(String(plan.reason), plan.reason === 'too_small' ? Math.max(0, cfg.minFoldTokens - foldable) : 0, { messages: cfg.protectMessages }) } : {}),
+        foldable_tokens: verdict.ok ? verdict.tokens : 0,
+        foldable_messages: verdict.ok ? verdict.messages : 0,
+        ...(verdict.ok ? {} : { foldable_reason: verdict.detail }),
         note: window && tokens / window > 0.5 ? 'over half full' : 'there is room',
       }
     },
