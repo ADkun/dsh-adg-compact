@@ -134,6 +134,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-S01 | 软提醒 | 增长到软首阈值即发一条英文软提醒；同档一次性、不每步重复 | I51 | `plugin.test`「the soft reminder fires at its own threshold, once, then waits for delay」；`fold.test`「the soft reminder and the delay reply carry real numbers」 |
 | T-S02 | delay | 1–99% 把下一次软阈值重排为 grown×100/p 并按新阈值触发；100 回 fold、0 拒绝估值、非数字报错 | I53 | `plugin.test`「the soft reminder fires at its own threshold, once, then waits for delay」/「delay refuses the two ends and cannot schedule」 |
 | T-S03 | 半强制优先 | 硬提醒与软提醒同 step 都到阈值时只发硬提醒，软提醒被压制且 delay 不再排期，直到下次折叠 | I52 | `plugin.test`「a hard notice mutes the soft reminder for the rest of the fold cycle」 |
+| T-S04 | 提醒模块（接口） | 跨 `reminder` 模块接口（假 measure + 内存 store）验证：硬提醒按阈值与步长升级、软提醒一次性与 delay 重排、硬压制软、forceFoldAt 静默、reset 重锚并清软、旧 growth_json 向后兼容 | I29 / I30 / I51–I53 | `reminder.test`（13 例） |
 
 ### 摘要请求
 

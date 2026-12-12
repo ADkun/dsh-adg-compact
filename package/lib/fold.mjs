@@ -579,6 +579,23 @@ export function delayText({ percent, grown, next }) {
 }
 
 /**
+ * What `delay` says when it cannot schedule the next soft reminder. One home for the
+ * wording, next to delayText: the reminder module decides when to refuse, this says how.
+ */
+export function delayRefusal(kind) {
+  switch (kind) {
+    case 'disabled': return 'The plugin is disabled.'
+    case 'off': return 'Soft reminders are off - fold when the stage is finished.'
+    case 'muted': return 'The hard reminder already fired for this cycle - fold now; a soft reminder will not return until after the next fold.'
+    case 'done': return '100% means the stage is done - call fold now.'
+    case 'zero': return '0% cannot project the stage length - give an estimate of 1-100, or fold if the stage is actually done.'
+    case 'no-growth': return 'Nothing has accumulated since the last fold to project the stage - keep working.'
+    case 'no-baseline': return 'No growth baseline for this session yet.'
+    default: return 'delay cannot schedule right now.'
+  }
+}
+
+/**
  * Chinese when the span itself is mostly Chinese; a note in the wrong language is
  * a tax on every later step. The kernel takes the language by name, because it
  * puts the word into "Write in {language}".

@@ -30,7 +30,8 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
-import { detectLanguage, delayText, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderGrowthNotice, renderSoftNotice, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { createReminder } from './lib/reminder.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
@@ -441,12 +442,37 @@ export async function apply(ctx, config) {
   const meter = () => ctx.get('tokenMeter')
   const llm = () => ctx.get('llm')
 
-  // The growth baseline is a hot cache here; the truth lives in the archive
-  // (`session_state`), so a restart or a plugin reload resumes the same baseline
-  // instead of starting from zero. See ensureGrowthState / saveGrowthState.
-  const baselines = new WeakMap()
+  // The reminder module owns the growth baseline (GrowthState) and its archive
+  // persistence, the two hard notices, the soft reminder, and the `delay` lever. It
+  // is handed a measure and a store so it never touches the kernel or the host
+  // directly - see lib/reminder.mjs.
+  const reminder = createReminder({
+    cfg,
+    measure: (session) => {
+      const service = meter()
+      if (!service) return null
+      return { tokens: currentTokens(service, session), window: Number(pressureOf(service, session).contextWindow) || 0 }
+    },
+    store: {
+      load: async (id) => {
+        const reply = await call(kernel, 'state.get', { session: id })
+        const body = reply && reply.body ? reply.body : {}
+        return body.found === true && typeof body.value === 'string' ? body.value : undefined
+      },
+      save: async (id, text) => {
+        try {
+          await call(kernel, 'state.put', { session: id }, Buffer.from(text, 'utf8'))
+          return true
+        } catch (error) {
+          log('growth state write skipped: ' + message(error))
+          return false
+        }
+      },
+    },
+    log,
+  })
 
-  const foldDeps = { cfg, kernel, meter, llm, log, baselines, news, stats }
+  const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats }
   ctx.effect(() => registerTool(ctx, foldTool(foldDeps)), NS + ': register fold')
   ctx.effect(() => registerTool(ctx, unfoldTool({ kernel })), NS + ': register unfold')
   ctx.effect(() => registerTool(ctx, recallTool({ cfg, kernel })), NS + ': register recall')
@@ -465,8 +491,8 @@ export async function apply(ctx, config) {
   const slimmer = createSlimmer({ cfg, kernel, log, stats, meter })
   ctx.on('tools/post-execute', (exec, result, next) => slimmer(exec, result, next))
 
-  const forceFold = createForcedFold({ cfg, kernel, meter, llm, baselines, log, news, stats })
-  const coldFold = createColdFolder({ cfg, kernel, meter, llm, baselines, log, news, stats })
+  const forceFold = createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats })
+  const coldFold = createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats })
 
   // A notice rides the step it was computed for: appending after the inner
   // listener lets every other context source settle first.
@@ -480,39 +506,17 @@ export async function apply(ctx, config) {
     const cooled = await coldFold(session, payload)
     // Before the request that would carry a full window, not after it.
     if (!cooled) await forceFold(session, payload.signal)
-    let notice
-    let soft = false
-    try {
-      await ensureGrowthState({ cfg, kernel, meter: meter(), baselines, log }, session)
-      // The two hard notices own the stage whenever they fire; only when neither
-      // does the interactive soft reminder get to speak.
-      notice = growthText({ cfg, meter: meter(), baselines }, session)
-      if (notice) {
-        muteSoft(baselines, session)
-      } else {
-        notice = softText({ cfg, meter: meter(), baselines }, session)
-        soft = notice !== undefined
-        if (soft && process.env.ADGC_DEBUG) {
-          log('soft reminder fired')
-          try { console.error('[adgc] soft reminder fired') } catch { /* debug only */ }
-        }
-      }
-    } catch (error) {
-      log('growth notice skipped: ' + message(error))
-      return decision
+    // One call decides whether this step speaks, in which voice, and says what.
+    const line = await reminder.advance(session)
+    if (!line) return decision
+    if (process.env.ADGC_DEBUG && line.form === 'soft-notice') {
+      log('soft reminder fired')
+      try { console.error('[adgc] soft reminder fired') } catch { /* debug only */ }
     }
-    if (!notice) return decision
-    try {
-      await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
-    } catch (error) {
-      log('growth state write skipped: ' + message(error))
-    }
-    const source = soft
-      ? { kind: NS, form: 'soft-notice', summary: notice.slice(0, 120) }
-      : { kind: NS, form: 'notice', summary: notice.slice(0, 120) }
+    const source = { kind: NS, form: line.form, summary: line.text.slice(0, 120) }
     return {
       ...decision,
-      messages: [...decision.messages, userMessage({ text: notice, source })],
+      messages: [...decision.messages, userMessage({ text: line.text, source })],
     }
   })
 
@@ -669,18 +673,16 @@ function registerTool(ctx, tool) {
  * thousands of tokens, survives the delta). Persisting that inflated number would
  * delay the next reminder by the same margin. We do not try to guess the true
  * remainder here - no fresh provider sample exists yet. The baseline is allowed to
- * read high for this one write, and ensureGrowthState re-anchors it down on the
+ * read high for this one write, and the reminder module re-anchors it down on the
  * first step whose measurement proves lower (see the downward re-anchor there). A
  * resume from the stale archive self-heals the same way.
  */
 async function runFold(deps, session, focus, signal, extra) {
-  const { cfg, kernel, meter, llm, log, baselines, news, stats } = deps
+  const { cfg, kernel, meter, llm, log, reminder, news, stats } = deps
   const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats, ...(extra || {}) })
-  if (result.status === 'folded') {
-    const settled = currentTokens(meter(), session)
-    baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
-    await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
-  }
+  // Any fold re-anchors the growth baseline and clears the soft-reminder state: the
+  // reminder module's one reset path.
+  if (result.status === 'folded') await reminder.reset(session)
   return result
 }
 
@@ -1752,7 +1754,7 @@ function budgetTool({ cfg, kernel, meter }) {
  * zero) and p=100 means done - both tell the model what to do instead of scheduling.
  * While a hard notice is muting the soft one, delay can only send it to fold.
  */
-function delayTool({ cfg, kernel, meter, baselines, log }) {
+function delayTool({ reminder }) {
   return {
     name: 'delay',
     description:
@@ -1786,32 +1788,12 @@ function delayTool({ cfg, kernel, meter, baselines, log }) {
     },
     isConcurrencySafe: () => false,
     async execute(args, exec) {
-      const session = sessionOf(exec)
       const raw = Number(args && args.percent)
       if (!Number.isFinite(raw)) throw new Error('percent must be an integer from 0 to 100')
       const p = Math.max(0, Math.min(100, Math.round(raw)))
-      if (!cfg.enabled) return { recorded: false, percent: p, detail: 'The plugin is disabled.' }
-      if (!cfg.softEnabled) return { recorded: false, percent: p, detail: 'Soft reminders are off - fold when the stage is finished.' }
-      await ensureGrowthState({ cfg, kernel, meter: meter(), baselines, log }, session)
-      const tokens = currentTokens(meter(), session)
-      const state = baselines.get(session)
-      if (!state) return { recorded: false, percent: p, detail: 'No growth baseline for this session yet.' }
-      const soft = softStateOf(state)
-      if (soft.muted) {
-        return { recorded: false, percent: p, detail: 'The hard reminder already fired for this cycle - fold now; a soft reminder will not return until after the next fold.' }
-      }
-      const grown = tokens - Number(state.tokens || 0)
-      if (p === 100) return { recorded: false, percent: 100, detail: '100% means the stage is done - call fold now.' }
-      if (p === 0) return { recorded: false, percent: 0, detail: '0% cannot project the stage length - give an estimate of 1-100, or fold if the stage is actually done.' }
-      if (grown <= 0) return { recorded: false, percent: p, detail: 'Nothing has accumulated since the last fold to project the stage - keep working.' }
-      const next = Math.round(grown * 100 / p)
-      soft.next = next
-      soft.lastGrown = grown
-      soft.p = p
-      soft.fired = false
-      soft.muted = false
-      await saveGrowthState({ kernel, meter: meter(), baselines, log }, session)
-      return { recorded: true, percent: p, next_threshold: next, detail: delayText({ percent: p, grown, next }) }
+      // Range and type are the tool's own contract; every scheduling decision and its
+      // wording belongs to the reminder module.
+      return reminder.delay(sessionOf(exec), p)
     },
   }
 }
@@ -1832,202 +1814,9 @@ function pressureOf(meter, session) {
   }
 }
 
-// ------------------------------------------------------------ growth notices
-
-/**
- * Two numbers that scale with the model instead of with our guess about it: how
- * much growth arms the half-forced notice, and how much arms the next (forced) one
- * while the model has not folded yet.
- *
- * The half-forced threshold is a share of the window (default 50%) with an absolute
- * ceiling (default 500k). The re-remind step is smaller than the threshold by
- * construction - a step that outran the threshold would make the over-limit mode
- * unreachable; unfixed, it is a quarter of the threshold.
- */
-function noticeArming(cfg, window) {
-  const share = window > 0 ? Math.round(window * cfg.growthRatio) : 0
-  const threshold = share > 0 ? Math.min(cfg.growthCeiling, share) : cfg.growthCeiling
-  const step = cfg.noticeStep > 0 ? Math.min(cfg.noticeStep, threshold) : Math.max(1, Math.round(threshold / 4))
-  return { threshold, step }
-}
-
-// --------------------------------------------------- growth state (persisted)
-//
-// Growth is measured from an absolute baseline: the token count a session counts
-// from. It used to live only in the in-memory `baselines` WeakMap, so a restart
-// or a plugin reload forgot it and growth silently restarted from zero. It is now
-// also kept in the archive, keyed by the session's opaque id; the WeakMap is only
-// a hot cache in front of it.
-//
-// A user branch does not inherit its parent's baseline: the platform hands a
-// plugin no parent id for a fork (only subagent sessions carry
-// header.parentSession), so a forked session seeds from its own current token.
-
-function decodeSoft(raw) {
-  if (!raw || typeof raw !== 'object') return undefined
-  const next = raw.next === null || raw.next === undefined ? null : Math.max(0, Math.round(Number(raw.next)) || 0)
-  return {
-    count: Math.max(0, Math.floor(Number(raw.count)) || 0),
-    next,
-    lastGrown: Math.max(0, Math.round(Number(raw.lastGrown)) || 0),
-    p: Math.max(0, Math.min(100, Math.round(Number(raw.p)) || 0)),
-    fired: raw.fired === true,
-    muted: raw.muted === true,
-  }
-}
-
-function decodeGrowth(text) {
-  try {
-    const raw = JSON.parse(text)
-    if (!raw || typeof raw !== 'object') return undefined
-    const tokens = Math.round(Number(raw.tokens))
-    if (!Number.isFinite(tokens) || tokens < 0) return undefined
-    const state = {
-      tokens,
-      noticeTokens: Math.max(0, Math.round(Number(raw.noticeTokens)) || 0),
-      notices: Math.max(0, Math.floor(Number(raw.notices)) || 0),
-      window: Math.max(0, Math.round(Number(raw.window)) || 0),
-    }
-    const soft = decodeSoft(raw.soft)
-    if (soft) state.soft = soft
-    return state
-  } catch {
-    return undefined
-  }
-}
-
-function encodeSoft(soft) {
-  if (!soft || typeof soft !== 'object') return undefined
-  return {
-    count: Math.max(0, Math.floor(Number(soft.count)) || 0),
-    next: soft.next === null || soft.next === undefined ? null : Math.max(0, Math.round(Number(soft.next)) || 0),
-    lastGrown: Math.max(0, Math.round(Number(soft.lastGrown)) || 0),
-    p: Math.max(0, Math.min(100, Math.round(Number(soft.p)) || 0)),
-    fired: soft.fired === true,
-    muted: soft.muted === true,
-  }
-}
-
-function encodeGrowth(state) {
-  const out = {
-    tokens: Math.max(0, Math.round(Number(state.tokens)) || 0),
-    noticeTokens: Math.max(0, Math.round(Number(state.noticeTokens)) || 0),
-    notices: Math.max(0, Math.floor(Number(state.notices)) || 0),
-    window: Math.max(0, Math.round(Number(state.window)) || 0),
-  }
-  const soft = encodeSoft(state.soft)
-  if (soft) out.soft = soft
-  return JSON.stringify(out)
-}
-
-async function readGrowth(kernel, id, log) {
-  try {
-    const reply = await call(kernel, 'state.get', { session: id })
-    const body = reply && reply.body ? reply.body : {}
-    if (body.found !== true || typeof body.value !== 'string') return { ok: true, state: undefined }
-    // A stored value we cannot decode is treated as absent, not as a crash.
-    return { ok: true, state: decodeGrowth(body.value) }
-  } catch (error) {
-    // A transient read failure must not be mistaken for "no state": the caller
-    // keeps an in-memory baseline and never overwrites the archive with it.
-    log('growth state read skipped: ' + message(error))
-    return { ok: false }
-  }
-}
-
-async function writeGrowth(kernel, id, state, log) {
-  try {
-    await call(kernel, 'state.put', { session: id }, Buffer.from(encodeGrowth(state), 'utf8'))
-    return true
-  } catch (error) {
-    log('growth state write skipped: ' + message(error))
-    return false
-  }
-}
-
+// --------------------------------------------------------------- shared ids
 function sessionIdOf(session) {
   return session && session.id !== undefined && session.id !== null ? String(session.id) : undefined
-}
-
-/**
- * A stored baseline that no longer describes this surface: the window moved under it
- * (a model swap), or the freshly measured count fell below the anchor (the surface
- * shrank under a baseline that overstates it - see runFold). Either way `grown`
- * would be meaningless, so the baseline is re-anchored to the current count.
- */
-function baselineStale(state, tokens, window) {
-  return (window > 0 && state.window > 0 && state.window !== window) || state.tokens > tokens
-}
-
-/** A baseline that counts growth from this measurement, silently (no notice yet). */
-function freshBaseline(tokens, window) {
-  return { tokens, noticeTokens: tokens, notices: 0, window }
-}
-
-/**
- * Load or seed this session's baseline, then cache it. Called once per session
- * per process, before the notice is computed; the cache answers after.
- */
-async function ensureGrowthState({ cfg, kernel, meter, baselines, log }, session) {
-  if (!cfg.enabled || !session || !meter) return
-  const id = sessionIdOf(session)
-  const cached = baselines.get(session)
-  const window = Number(pressureOf(meter, session).contextWindow) || 0
-  if (cached && !cached.pending) {
-    // Already settled; never re-read the archive, so a transient write failure cannot
-    // reset a baseline this process already holds. But the surface can shrink below
-    // the baseline mid-process: a fold (runFold / forced / cold) settles from a
-    // provider-anchored total that overstates the small post-fold remainder, so the
-    // stored anchor can sit tens of thousands of tokens above the truth. Left alone,
-    // growth would count from that inflated anchor and the reminder would fire far too
-    // late, or never. The first measurement that proves lower re-anchors it down.
-    const now = currentTokens(meter, session)
-    if (now > 0 && baselineStale(cached, now, window)) {
-      const fresh = freshBaseline(now, window || cached.window)
-      baselines.set(session, fresh)
-      if (id && !(await writeGrowth(kernel, id, fresh, log))) fresh.dirty = true
-      return
-    }
-    if (cached.dirty && id && (await writeGrowth(kernel, id, cached, log))) delete cached.dirty
-    return
-  }
-  const tokens = currentTokens(meter, session)
-  let state
-  let pending = false
-  if (id) {
-    const read = await readGrowth(kernel, id, log)
-    if (read.ok) state = read.state
-    else { state = cached || { tokens, noticeTokens: tokens, notices: 0, window }; pending = true }
-  }
-  if (state === undefined) {
-    // No persisted baseline (a new session, or a fork we cannot trace): seed from
-    // the current token. A user branch does not inherit its parent's growth -- the
-    // platform hands a plugin no parent id for a fork (only subagent sessions carry
-    // header.parentSession), so growth simply resumes from here.
-    state = { tokens, noticeTokens: tokens, notices: 0, window }
-  }
-  // A swapped model (window changed), or a stored baseline above the current count,
-  // makes the number meaningless; re-anchor instead of reporting a negative growth.
-  if (baselineStale(state, tokens, window)) state = freshBaseline(tokens, window)
-  state.window = window || state.window
-  if (pending) state.pending = true
-  else delete state.pending
-  delete state.dirty
-  baselines.set(session, state)
-  if (id && !pending && !(await writeGrowth(kernel, id, state, log))) state.dirty = true
-}
-
-/** Persist the cached baseline after a notice or a fold. Best effort, never throws. */
-async function saveGrowthState({ kernel, meter, baselines, log }, session) {
-  const id = sessionIdOf(session)
-  const state = baselines.get(session)
-  // Never persist a baseline we could not confirm (a pending read failure): that
-  // would overwrite a good archived baseline with a guess.
-  if (!id || !state || state.pending) return
-  const window = meter ? Number(pressureOf(meter, session).contextWindow) || 0 : 0
-  if (window > 0) state.window = window
-  if (await writeGrowth(kernel, id, state, log)) delete state.dirty
-  else state.dirty = true
 }
 
 // --------------------------------------------------- session stats (persisted)
@@ -2134,101 +1923,6 @@ function quietSessionOf(exec) {
 }
 
 /**
- * What to say, or nothing.
- *
- * Growth is measured from the last fold, and it keeps growing: once it passes the
- * threshold every further `step` tokens earns another notice, plainer than the one
- * before. Silence comes back only when a fold resets the baseline - the notice is
- * deliberately not satisfied by being read.
- */
-function growthText({ cfg, meter, baselines }, session) {
-  // "enabled: false" means the plugin does nothing on its own - including this.
-  if (!cfg.enabled || !meter || !session) return undefined
-  const tokens = currentTokens(meter, session)
-  if (tokens <= 0) return undefined
-  const state = baselines.get(session)
-  if (state === undefined) {
-    baselines.set(session, { tokens, noticeTokens: tokens, notices: 0, window: Number(pressureOf(meter, session).contextWindow) || 0 })
-    return undefined
-  }
-  const { threshold, step } = noticeArming(cfg, Number(pressureOf(meter, session).contextWindow) || 0)
-  const grown = tokens - state.tokens
-  if (grown < threshold) return undefined
-  const since = tokens - (Number(state.noticeTokens) || 0)
-  if (since < step) return undefined
-  state.noticeTokens = tokens
-  state.notices = (Number(state.notices) || 0) + 1
-  return renderGrowthNotice({
-    grown,
-    total: tokens,
-    window: Number(pressureOf(meter, session).contextWindow) || 0,
-    threshold,
-    notices: state.notices,
-  })
-}
-
-// ------------------------------------------------------------ soft reminders
-//
-// The third voice, and the only one the model steers: a soft reminder asks whether
-// the current big stage is finished, and stays quiet once it has asked. When the
-// model answers with `delay`, the next one is scheduled at the stage's projected
-// end. It is independent of the two hard notices (which keep the stage whenever
-// they fire) and is cleared by any fold, along with the growth baseline.
-
-/** The first soft-reminder threshold: a share of the window, a ceiling, and a floor. */
-function softFirstThreshold(cfg, window) {
-  const share = window > 0 ? Math.round(window * cfg.softGrowthRatio) : 0
-  const cap = share > 0 ? Math.min(cfg.softGrowthCeiling, share) : cfg.softGrowthCeiling
-  return Math.max(cfg.minFoldTokens, cap)
-}
-
-function emptySoft() {
-  return { count: 0, next: null, lastGrown: 0, p: 0, fired: false, muted: false }
-}
-
-/** The soft-reminder sub-state, created on first touch. */
-function softStateOf(state) {
-  if (!state.soft || typeof state.soft !== 'object') state.soft = emptySoft()
-  return state.soft
-}
-
-/**
- * The soft reminder, if it is due this step, or undefined.
- *
- * Fires from grown since the last fold when it reaches the armed threshold (the
- * first threshold, or the one `delay` computed). One-shot per arming: after it
- * fires it stays quiet until `delay` re-arms it or a fold resets it. Muted for the
- * rest of the fold cycle once a hard notice has spoken.
- */
-function softText({ cfg, meter, baselines }, session) {
-  if (!cfg.enabled || !cfg.softEnabled || !meter || !session) return undefined
-  const tokens = currentTokens(meter, session)
-  if (tokens <= 0) return undefined
-  const state = baselines.get(session)
-  if (!state) return undefined
-  const soft = softStateOf(state)
-  if (soft.muted || soft.fired) return undefined
-  const window = Number(pressureOf(meter, session).contextWindow) || 0
-  // At or above the forced-fold ceiling the hard mechanism owns the stage; a soft
-  // nudge that invites "not done, delay" is exactly wrong there (covers the case
-  // where a forced fold fires but cannot fold and the two growth notices stay quiet).
-  if (window > 0 && tokens / window >= cfg.forceFoldAt) return undefined
-  const grown = tokens - Number(state.tokens || 0)
-  const threshold = soft.next === null || soft.next === undefined ? softFirstThreshold(cfg, window) : Number(soft.next)
-  if (grown < threshold) return undefined
-  soft.fired = true
-  soft.count = (Number(soft.count) || 0) + 1
-  return renderSoftNotice({ n: soft.count, grown, total: tokens, window })
-}
-
-/** A hard notice owns the stage: keep the soft one quiet until the next fold. */
-function muteSoft(baselines, session) {
-  const state = baselines.get(session)
-  if (!state) return
-  softStateOf(state).muted = true
-}
-
-/**
  * Fold without asking, once the window is this full.
  *
  * The two shipped guards are gone: the archive is written before anything is
@@ -2236,7 +1930,7 @@ function muteSoft(baselines, session) {
  * fails leaves the conversation untouched and lets the step proceed - an
  * exception here would turn a full window into a stopped session.
  */
-function createForcedFold({ cfg, kernel, meter, llm, baselines, log, news, stats }) {
+function createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats }) {
   const running = new WeakSet()
   return async function forceFold(session, signal) {
     if (!cfg.enabled || !session) return undefined
@@ -2252,11 +1946,7 @@ function createForcedFold({ cfg, kernel, meter, llm, baselines, log, news, stats
       // A forced fold drops the soft window: at the ceiling the choice is folding
       // or overflowing, and the newest user message is still protected.
       const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, relax: true, signal, log, news, stats })
-      if (result.status === 'folded') {
-        const settled = currentTokens(service, session)
-        baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
-        await saveGrowthState({ kernel, meter: service, baselines, log }, session)
-      }
+      if (result.status === 'folded') await reminder.reset(session)
       log('forced fold at ' + Math.round(share * 100) + '% of the window: ' + describeFold(result))
       return result
     } catch (error) {
@@ -2282,7 +1972,7 @@ function createForcedFold({ cfg, kernel, meter, llm, baselines, log, news, stats
  * It fires at the first step of a turn and nowhere else: mid-turn the cache is
  * warm by definition, and the ordinary forced fold owns that decision.
  */
-function createColdFolder({ cfg, kernel, meter, llm, baselines, log, news, stats }) {
+function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats }) {
   const running = new WeakSet()
   return async function coldFold(session, payload) {
     if (!cfg.enabled || !session || !payload) return false
@@ -2300,11 +1990,7 @@ function createColdFolder({ cfg, kernel, meter, llm, baselines, log, news, stats
     try {
       const service = meter()
       const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, cold: true, signal: payload.signal, log, news, stats })
-      if (result.status === 'folded') {
-        const settled = currentTokens(service, session)
-        baselines.set(session, { tokens: settled, noticeTokens: settled, notices: 0 })
-        await saveGrowthState({ kernel, meter: service, baselines, log }, session)
-      }
+      if (result.status === 'folded') await reminder.reset(session)
       log('cold fold after ' + quiet + ' min idle: ' + describeFold(result))
       // Only a real fold settles the question; nothing foldable leaves the
       // pressure guard to decide what happens next.

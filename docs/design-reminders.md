@@ -7,7 +7,15 @@ last_reviewed: 2026-12-12
 
 # 增长提醒、软提醒与 delay
 
-三档提醒共用同一份增长基线（`GrowthState`）：两档硬提醒（半强制、强制）沿用原机制、只按新默认值缩放；交互式软提醒是独立新增的第三档，模型可用 `delay` 报进度、把下一次提醒推到当前大阶段的末尾。所有闸门都留在 JS 插件的 `agent/pre-step`，字节与存储仍走 `adgc`。父文档见 [design](design.md)，用例见 [testing-guide](testing-guide.md) 的「触发时机」与「软提醒与延迟」。
+三档提醒共用同一份增长基线（`GrowthState`）：两档硬提醒（半强制、强制）沿用原机制、只按新默认值缩放；交互式软提醒是独立新增的第三档，模型可用 `delay` 报进度、把下一次提醒推到当前大阶段的末尾。所有闸门经一个 reminder 模块在 JS 插件的 `agent/pre-step` 里裁决，字节与存储仍走 `adgc`。父文档见 [design](design.md)，用例见 [testing-guide](testing-guide.md) 的「触发时机」与「软提醒与延迟」。
+
+## 模块边界与接口
+提醒的触发、优先级、延迟与 GrowthState 的读写收在一个 module：`package/lib/reminder.mjs`。它对外只暴露三个意图，不暴露内部叶函数：
+- `advance(session) → { text, form } | undefined`：这一步该注入的**唯一**一句（或没有）。`form` ∈ `notice`（硬提醒）｜`soft-notice`（软提醒），直接就是注入消息的 `source.form`。
+- `delay(session, percent) → { recorded, percent, next_threshold?, detail }`：1–99% 重排下一次软提醒；100 回"直接 fold"、0 拒绝估值；其余不可排期情形各回一句（I51–I53）。
+- `reset(session)`：任意折叠成功后重锚基线、清空软状态——`runFold` / 强制 / 冷折叠三条成功路径都只调它，这是 I51 的唯一收口。
+
+依赖经注入解耦，模块不碰内核与宿主：`measure(session) → { tokens, window }`、`store`（`load(id)` / `save(id, text)`，之上才是内核 `state` 表）、实时 `cfg`、`log`。模型可见措辞仍只在 `package/lib/fold.mjs`（`renderGrowthNotice` / `renderSoftNotice` / `delayText` / `delayRefusal`）：本模块决定**何时说、用哪一档**，fold.mjs 决定**说什么**。`advance` 永不抛错——读/写失败只记日志，能算就发、算不了返 `undefined`。
 
 ## GrowthState（值对象）
 - 属性：一个会话的增长基线（从多少 token 起算"增长了"），只服务提醒、不参与折叠决策。`tokens`（基线，绝对 token 数）、`noticeTokens`（上一次硬提醒时的 token）、`notices`（已硬提醒次数）、`window`（记录时的窗口大小）；软提醒子状态 `soft = { count, next, lastGrown, p, fired, muted }`（已软提醒次数、下一次软阈值＝绝对 grown（空则用首阈值）、上次 delay 时的 grown、上次 delay 的百分比、当前档是否已发过、是否已被硬提醒压制）。
