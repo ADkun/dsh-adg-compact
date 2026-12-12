@@ -43,6 +43,10 @@ jobs:
           else
             node scripts/check-version.mjs
           fi
+      # The icon lives in three files and one table; this is the only place that
+      # notices when someone edits a copy instead of the table.
+      - name: The icon's three copies still match the table
+        run: node scripts/gen-icon.mjs --check
       - name: Install what the form tests need
         run: npm ci --prefix package --no-audit --no-fund
       - uses: dtolnay/rust-toolchain@stable
@@ -146,6 +150,16 @@ jobs:
           done
           (cd dist && sha256sum *.zip *.tgz > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
+      - name: Give the plugin tarball the name the marketplace points at
+        run: |
+          set -euo pipefail
+          # One address for every version: <repo>/releases/latest/download/dsh-adg-compact.tgz.
+          # The marketplace entry stores that address once, so no release has to edit it -
+          # and the bytes are the versioned tarball's, not a second pack.
+          # It stays out of SHA256SUMS.txt on purpose: that file lists releases, not copies,
+          # and the versioned name in it covers exactly these bytes.
+          cp dist/dsh-adg-compact-*.tgz dist/dsh-adg-compact.tgz
+          ls -l dist
       - name: Publish the Release for this tag
         env:
           GH_TOKEN: ${{ github.token }}

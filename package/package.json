@@ -1,7 +1,8 @@
 {
   "name": "dsh-adg-compact",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Fold settled conversation into notes, keep the originals searchable, and cut oversized tool results - with a Rust byte engine.",
+  "icon": "assets/icon.svg",
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -13,12 +14,27 @@
     "index.js",
     "client.js",
     "lib",
-    "cordis.patch.yml",
-    "README.md"
+    "assets",
+    "cordis.patch.yml"
   ],
   "engines": {
     "node": ">=18"
   },
+  "license": "MIT",
+  "author": "ADkun (https://github.com/ADkun)",
+  "homepage": "https://github.com/ADkun/dsh-adg-compact#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ADkun/dsh-adg-compact.git",
+    "directory": "package"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "context-window",
+    "compaction",
+    "conversation-summary"
+  ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"

@@ -7,7 +7,7 @@ last_reviewed: 2026-12-13
 
 # 发布与维护
 
-一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上。人只做三件事：改版本号、打 Tag、验收产出的四份内核 zip 与一份插件 tgz。
+一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上。人只做三件事：改版本号、打 Tag、验收产出的四份内核 zip 与插件 tgz（版本名一份，市场指的那个稳定名一份，同一份字节）。
 
 适用范围：发版、坏版本处置、依赖与平台维护。日常改动怎么验，见 [testing-guide](testing-guide.md)；插件是什么、怎么装，见 [README](../README.md)。
 
@@ -24,6 +24,8 @@ last_reviewed: 2026-12-13
 
 插件**不发 npm 包**：没有 `npm publish` 这一步，`package/` 也不进 npm registry，只把 `dsh-adg-compact-<版本>.tgz` 挂在 Release 上给设置页自更新。但仓库里 `package/` 的版本仍随每次发版一起走——`package.json` 与 `package-lock.json` 的根版本都由 `--sync` 同时更新、由同一脚本校验；`package-lock.json` 自报的两个根版本（顶层 `version` 与 `packages[""].version`）会一起改，避免它悄悄停在旧版本。
 
+用户拿到它的入口有两个，同一份字节：**dsh-market 的条目**（它的 `tarball` 指向 `https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz`，一个不带版本号的稳定名，写一次就再不随版本改）与**设置页的自更新**（认版本名那份 tgz）。流水线因此每次多挂一份稳定名副本，但只把版本名那份算进 `SHA256SUMS.txt`。
+
 ## 一次发布
 
 1. **预检**：跑 [AGENTS](../AGENTS.md) Quality Gates 里可执行的那几行（插件用例、内核用例、`selftest`、版本一致性、`check-docs`）与人工项 M-1；[评] 类的「对抗评审」「冷启动三问」只在发布流程本身改过时补做。M-4 按 [testing-guide](testing-guide.md) 的人工 review 表执行。
@@ -32,7 +34,7 @@ last_reviewed: 2026-12-13
 3. **打 Tag 并推**：
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
-5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz` 与 `SHA256SUMS.txt` 齐全；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
+5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
 6. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `package/bin/`），起一个 headless 会话折一次。
 
 ## CI 的三个阶段
@@ -41,7 +43,7 @@ last_reviewed: 2026-12-13
 | --- | --- | --- | --- |
 | verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix package`；`node --test "package/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；`npm pack ./package` 产出插件 tgz；全部算进 `SHA256SUMS.txt`，`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；`npm pack ./package` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和），`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
 
 插件用例只在 verify 跑一次（Linux）；Windows、Linux、macOS x86_64 各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。macOS arm64 在 Intel runner 上交叉编译，无法本机执行，改用 `lipo -archs` 确认产物真是 arm64。
 
@@ -60,8 +62,9 @@ last_reviewed: 2026-12-13
 | macOS Intel | `adgc-<version>-x86_64-apple-darwin.zip` | `adgc` |
 | macOS Apple Silicon | `adgc-<version>-aarch64-apple-darwin.zip` | `adgc` |
 | 任意平台（插件本体） | `dsh-adg-compact-<version>.tgz` | 设置页「更新」按钮安装的 npm pack 包 |
+| 任意平台（插件本体） | `dsh-adg-compact.tgz` | dsh-market 条目指向的稳定名，地址 `releases/latest/download/dsh-adg-compact.tgz` 不随版本变；与上一行同一份字节 |
 
-另有 `SHA256SUMS.txt`：下载后先校验再解压——Linux 用 `sha256sum -c SHA256SUMS.txt`，macOS 自带的是 `shasum -a 256 -c SHA256SUMS.txt`。
+另有 `SHA256SUMS.txt`：只列版本名的那份 tgz（稳定名副本是同一份字节，不重复计入）。下载后先校验再解压——Linux 用 `sha256sum -c SHA256SUMS.txt`，macOS 自带的是 `shasum -a 256 -c SHA256SUMS.txt`。
 
 ## 安装一份发布二进制
 
@@ -92,6 +95,7 @@ last_reviewed: 2026-12-13
 | 依赖升级 | `cargo update`，必要时调 `workspace.dependencies` | Quality Gates 全绿；发版流程照常 |
 | 升 Rust 底线 | 改 `Cargo.toml` 的 `rust-version` 与 [README](../README.md) 的构建说明 | 四个平台都能编译 |
 | 加平台 | `release` 工作流的 matrix 加一行；[testing-guide](testing-guide.md) 的 M-4 补该平台留档 | 该平台资产出现在 Release |
+| 改图标 | 改 `scripts/gen-icon.mjs` 的表 → `--png` 重出位图 → 插件页与设置页各看一眼 | `node scripts/gen-icon.mjs --check` exit 0 |
 | 动归档格式 | 先读设计里的 Block 不变量：块 id 不可复用、只增不减；改变旧归档可读性属破坏性改动 | 旧归档仍能 `unfold` / `recall` |
 | 改文档 | 同步 design / roadmap / testing-guide / 本文与 [AGENTS](../AGENTS.md) | `check-docs` 退出码 0 |
 | 改更新 / 下载逻辑 | 保证 Release 仍带 tgz；跑 `update.test` 与真机 M-8 / M-9 | 设置页三个动作都在真机上走通 |
