@@ -377,6 +377,7 @@ window.__ModuleLoader__.load({
     // they are the contract, not a menu that changes with the model.
     const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
+    // <config-fields:begin>
     const GROUPS = [
       {
         label: "folding",
@@ -421,6 +422,7 @@ window.__ModuleLoader__.load({
       },
     ];
     const FIELDS = GROUPS.reduce((all, group) => all.concat(group.fields), [{ key: "enabled", kind: "bool" }]);
+    // <config-fields:end>
 
     function norm(value, kind) {
       if (kind === "bool") return value === true || value === "true";

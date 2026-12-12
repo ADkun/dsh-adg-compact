@@ -156,6 +156,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C02 | 配置 | 中英词条齐全；表单拒绝的与 schema 拒绝的一致 | — | `client.test`「it offers both languages for every label it renders」/「the form refuses exactly what the schema refuses」 |
 | T-C03 | 配置 | 会话中途改值下一次调用即生效 | — | `plugin.test`「a setting saved mid-session is already in force on the next call」 |
 | T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
+| T-C20 | 配置 | 22 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（7 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
 | T-C05 | 界面 | 六个槽位都注册（输入框上方折叠状态条 id `adgc-fold`、order 10；输入框下方统计条 id `adgc-stats`、order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in all six places the UI can show it」/「the client names the same plugin the server does」 |
 | T-C06 | 工具 | 四个工具的 schema 与输出契约完整 | — | `plugin.test`「registers four tools with complete output contracts」/「the fold tool says why it needs a session」 |
 | T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
@@ -213,7 +214,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | `shadowedTokenCount` 的口径 | `dsh-token-meter` 的影子计价 | T-R03 |
 | 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | [testing-guide-slimming](testing-guide-slimming.md) 的 T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
-| 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04 |
+| 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04、T-C20 |
 | 三个服务的方法与返回形状 | 设置页更新卡、折叠状态条与会话台账（`client.js` 的 `REMOTE_CONTRIBUTION`，三个命名空间共用一次 `$mount`） | T-D07、T-C12、T-C14、`client.test` |
 | 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
 

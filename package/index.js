@@ -32,6 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Kernel, KernelError } from './lib/kernel.mjs'
 import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderNote, spanText, turnState } from './lib/fold.mjs'
 import { createReminder } from './lib/reminder.mjs'
+import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
 import { registerUpdateService } from './lib/update-service.mjs'
@@ -47,30 +48,7 @@ const NS = 'dsh-adg-compact'
 const TOOLS = ['fold', 'unfold', 'recall', 'budget', 'delay']
 const SCHEMA_SPECIFIER = '@deepseek-ai/schemastery'
 
-const DEFAULTS = {
-  enabled: true,
-  protectMessages: 0,
-  growthRatio: 0.5,
-  growthCeiling: 500000,
-  noticeStep: 0,
-  softEnabled: true,
-  softGrowthRatio: 0.1,
-  softGrowthCeiling: 100000,
-  forceFoldAt: 0.8,
-  thresholdRatio: 0.8,
-  retainRatio: 0.16,
-  coldCompactAfterMinutes: 0,
-  minFoldTokens: 8000,
-  slimThresholdTokens: 4096,
-  slimSpillSkipTools: 'read, glob',
-  contextLines: 5,
-  summaryModel: '',
-  summaryEffort: '',
-  summaryBudgetPercent: 50,
-  noteLanguage: '',
-  binary: '',
-  archive: '',
-}
+// DEFAULTS is derived from the single config descriptor in lib/config.mjs.
 
 /**
  * Thinking effort, least to greatest. The names are ours and fixed: a model
@@ -132,30 +110,7 @@ function loadSchema() {
       const require = createRequire(base)
       const z = require(SCHEMA_SPECIFIER)
       if (typeof z?.object !== 'function') continue
-      return z.object({
-        enabled: z.boolean().default(DEFAULTS.enabled).volatile(),
-        protectMessages: z.number().min(0).default(DEFAULTS.protectMessages).volatile(),
-        growthRatio: z.number().min(0.01).max(1).default(DEFAULTS.growthRatio).volatile(),
-        growthCeiling: z.number().min(1000).default(DEFAULTS.growthCeiling).volatile(),
-        noticeStep: z.number().min(0).default(DEFAULTS.noticeStep).volatile(),
-        softEnabled: z.boolean().default(DEFAULTS.softEnabled).volatile(),
-        softGrowthRatio: z.number().min(0.01).max(1).default(DEFAULTS.softGrowthRatio).volatile(),
-        softGrowthCeiling: z.number().min(1000).default(DEFAULTS.softGrowthCeiling).volatile(),
-        forceFoldAt: z.number().min(0.01).max(1).default(DEFAULTS.forceFoldAt).volatile(),
-        thresholdRatio: z.number().min(0.01).max(1).default(DEFAULTS.thresholdRatio).volatile(),
-        retainRatio: z.number().min(0.01).max(1).default(DEFAULTS.retainRatio).volatile(),
-        coldCompactAfterMinutes: z.number().min(0).default(DEFAULTS.coldCompactAfterMinutes).volatile(),
-        minFoldTokens: z.number().min(100).default(DEFAULTS.minFoldTokens).volatile(),
-        slimThresholdTokens: z.number().min(200).default(DEFAULTS.slimThresholdTokens).volatile(),
-        slimSpillSkipTools: z.string().default(DEFAULTS.slimSpillSkipTools).volatile(),
-        contextLines: z.number().min(0).default(DEFAULTS.contextLines).volatile(),
-        summaryModel: z.string().default(DEFAULTS.summaryModel).volatile(),
-        summaryEffort: z.string().default(DEFAULTS.summaryEffort).volatile(),
-        summaryBudgetPercent: z.number().min(1).default(DEFAULTS.summaryBudgetPercent).volatile(),
-        noteLanguage: z.string().default(DEFAULTS.noteLanguage).volatile(),
-        binary: z.string().default(DEFAULTS.binary).volatile(),
-        archive: z.string().default(DEFAULTS.archive).volatile(),
-      })
+      return buildSchema(z)
     } catch {
       // try the next base
     }
@@ -164,24 +119,6 @@ function loadSchema() {
 }
 
 export const Config = loadSchema()
-
-/**
- * One config value, however the host hands it over.
- *
- * A schema marked `.volatile()` is live: the host passes a reactive accessor
- * (dsh-bash-local reads `config.timeoutMs.get()` the same way) rather than a
- * plain value, and a plain object reaches this code only from tests.
- */
-function valueOf(entry) {
-  if (entry && typeof entry.get === 'function') {
-    try {
-      return entry.get()
-    } catch {
-      return undefined
-    }
-  }
-  return entry
-}
 
 /**
  * A live view of the config, not a snapshot.
@@ -193,43 +130,9 @@ function valueOf(entry) {
  * `archive` are read once when the kernel process starts.
  */
 function resolveConfig(raw) {
-  const source = raw && typeof raw === 'object' ? raw : {}
-  const pick = (name) => valueOf(source[name])
-  const text = (value, fallback) => (typeof value === 'string' && value.trim() ? value.trim() : fallback)
-  const count = (value, fallback, min) => {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) && parsed >= min ? Math.floor(parsed) : fallback
-  }
-  // A share of the window: strictly between nothing and everything.
-  const ratio = (value, fallback) => {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) && parsed > 0 && parsed <= 1 ? parsed : fallback
-  }
-  const live = (read) => ({ enumerable: true, get: read })
-  return Object.defineProperties({}, {
-    enabled: live(() => (typeof pick('enabled') === 'boolean' ? pick('enabled') : DEFAULTS.enabled)),
-    protectMessages: live(() => count(pick('protectMessages'), DEFAULTS.protectMessages, 0)),
-    growthRatio: live(() => ratio(pick('growthRatio'), DEFAULTS.growthRatio)),
-    growthCeiling: live(() => count(pick('growthCeiling'), DEFAULTS.growthCeiling, 1000)),
-    noticeStep: live(() => count(pick('noticeStep'), DEFAULTS.noticeStep, 0)),
-    softEnabled: live(() => (typeof pick('softEnabled') === 'boolean' ? pick('softEnabled') : DEFAULTS.softEnabled)),
-    softGrowthRatio: live(() => ratio(pick('softGrowthRatio'), DEFAULTS.softGrowthRatio)),
-    softGrowthCeiling: live(() => count(pick('softGrowthCeiling'), DEFAULTS.softGrowthCeiling, 1000)),
-    forceFoldAt: live(() => ratio(pick('forceFoldAt'), DEFAULTS.forceFoldAt)),
-    thresholdRatio: live(() => ratio(pick('thresholdRatio'), DEFAULTS.thresholdRatio)),
-    retainRatio: live(() => ratio(pick('retainRatio'), DEFAULTS.retainRatio)),
-    coldCompactAfterMinutes: live(() => count(pick('coldCompactAfterMinutes'), DEFAULTS.coldCompactAfterMinutes, 0)),
-    minFoldTokens: live(() => count(pick('minFoldTokens'), DEFAULTS.minFoldTokens, 100)),
-    slimThresholdTokens: live(() => count(pick('slimThresholdTokens'), DEFAULTS.slimThresholdTokens, 200)),
-    slimSpillSkipTools: live(() => (typeof pick('slimSpillSkipTools') === 'string' ? pick('slimSpillSkipTools') : DEFAULTS.slimSpillSkipTools)),
-    contextLines: live(() => count(pick('contextLines'), DEFAULTS.contextLines, 0)),
-    summaryModel: live(() => text(pick('summaryModel'), '')),
-    summaryEffort: live(() => text(pick('summaryEffort'), '').toLowerCase()),
-    summaryBudgetPercent: live(() => count(pick('summaryBudgetPercent'), DEFAULTS.summaryBudgetPercent, 1)),
-    noteLanguage: live(() => text(pick('noteLanguage'), '')),
-    binary: live(() => text(pick('binary'), '')),
-    archive: live(() => text(pick('archive'), '')),
-  })
+  // The live, typed view is built from the same descriptor the schema and the
+  // settings form come from - one place to add or change a key. See lib/config.mjs.
+  return buildConfig(raw)
 }
 
 /** How long one summarising request may take before the fold gives up. */
