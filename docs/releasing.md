@@ -30,6 +30,8 @@ last_reviewed: 2026-12-13
 
 稳定名换来的是「市场条目写一次、此后不必每版再来提 PR」，代价是市场读不到这一条的版本号：它只给指向 `releases/download/vX.Y.Z/…` 的固定地址解出版本，`releases/latest/…` 一律算未知。要让卡片显示版本，就得把条目改成钉死某一版并在每次发版时改一行——二选一，现在选前一种。
 
+**同一个稳定名地址会被 pnpm 钉死在 lock 里**，这条是 v0.21.1 实测出来的，别再凭直觉写升级指引：`add` 同一个 URL、`update <包名>`、`add --force <URL>` 三种都不会重新解析（输出是「Lockfile is up to date, resolution step is skipped」），装着的仍是旧版本；只有 `remove` 之后重 `add` 才取到新的（0.21.0 → 0.21.1 ✓）。所以市场装法的老用户升级靠设置页那个「更新到 vX.Y.Z」——它直接替换安装副本里的文件，实测把 0.21.0 换成 0.21.1，之后普通 `dsh plugin install` 报 already up to date、不会把它拉回去（pnpm 不校验已装文件的内容）；命令行走 `remove` + `add` 两步。
+
 ## 一次发布
 
 1. **预检**：跑 [AGENTS](../AGENTS.md) Quality Gates 里可执行的那几行（插件用例、内核用例、`selftest`、版本一致性、`check-docs`）与人工项 M-1；[评] 类的「对抗评审」「冷启动三问」只在发布流程本身改过时补做。M-4 按 [testing-guide](testing-guide.md) 的人工 review 表执行。
@@ -115,6 +117,10 @@ last_reviewed: 2026-12-13
 - **v0.19.0 已发布**（2026-12-12）：四平台 zip、插件 `dsh-adg-compact-0.19.0.tgz` 与 `SHA256SUMS.txt` 齐全；这一版带 302 例插件用例与 95 例内核用例。
 - **v0.20.0 已发布**（2026-12-13）：切口标记描述符化（内核只写「切了什么」，取回把手归 JS 渲染）、手动钉死半强制阈值、免减重工具列表 `slimSkipTools`、低频键收进高级组、还原默认两击填表；四平台 zip + 插件 `dsh-adg-compact-0.20.0.tgz` + `SHA256SUMS.txt` 齐全，五份校验和逐一比对一致，Windows 资产 `selftest` 14/14 且自报 `adgc 0.20.0`；Linux 产物为 ELF，两个 macOS 产物为 Mach-O（cputype `0x0100000C` / `0x01000007`），zip 内 unix 资产带 0755——用 PowerShell 的 `Expand-Archive` 解压会丢掉可执行位，那是解压工具的行为，不是资产的问题。插件 tgz 只装运行所需文件（`index.js` / `client.js` / `cordis.patch.yml` / `lib/` / `package.json`），版本 0.20.0。
 - **v0.21.0 已发布**（2026-12-13）：图标收敛成一枚几何三处产物——`scripts/gen-icon.mjs` 的一张表同时产出 `package/assets/icon.svg`、`icon-180.png` 与 `client.js` 的 `MARK` 块，`--check` 逐字比对（CI 的 verify 里跑），`--png` 用无头 Chrome 出位图；插件页读 `package.json` 的 `icon`，设置页正文是 28px 填充版，导航槽（宿主给的 size 是 16）与横幅 13px 用 `currentColor` 描边版。`package/package.json` 补 `icon` / `license` / `author` / `homepage` / `repository`（`directory: "package"`）/ `keywords`，`files` 收进 `assets`；Release 除版本名那份外多挂一份不带版本号的稳定名 `dsh-adg-compact.tgz` 给市场。四平台 zip + 插件 tgz + `SHA256SUMS.txt` 齐全，稳定名与版本名 `cmp` 字节相同，五份校验和与 GitHub 报的 asset `digest` 逐一相同；verify 里 310 例插件用例、95 例内核用例、`selftest` 14 项全过。市场条目（PR #22665）落地后另在一个全新 profile 里安装验了一遍：`dsh plugin --profile marketcheck add <稳定名 URL>` 2.3 秒装到 0.21.0、无需 `allowBuilds` 授权，`--dump-config` 里 `dsh-adg-compact` 已挂载且 `compaction-basic` 让位。
+- **v0.21.1 已发布**（2026-12-13）：评审回来那批修正。只有一处动了运行时——导航槽图标按宿主实际传的 size 16 写；其余是「产物与守门」：
+  位图不再是没人看的那份产物，`--png` 把 SVG 的 sha256 写进 PNG 的 `tEXt` 块，`--check` 要求它等于当前表（三种坏法都验过会红：改表不重出、位图没戳、戳来自别的表；渲染是本机行为，所以比来源哈希不比像素）；
+  tgz 补上 `LICENSE`（publish 打包前从仓库根复制，MIT 要求随副本走），`files` 不再带 `icon-180.png`（市场读仓库 raw URL），包从 122.3 KB 降到 118.9 KB；补 `engines.dsh`。
+  四平台 zip + 插件 tgz + `SHA256SUMS.txt` 齐全，稳定名与版本名 `cmp` 一致、118,863 字节，五份校验和与 GitHub 报的 asset `digest` 逐一相同。
 - M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
 
