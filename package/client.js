@@ -73,7 +73,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: "上下文折叠",
       title: "上下文折叠",
-      desc: "把一段已结束的对话折成一条笔记、原文留在本地归档；工具吐出太长的结果就地掐短。四个工具：fold / unfold / recall / budget。",
+      desc: "把一段已结束的对话折成一条笔记、原文留在本地归档；工具吐出太长的结果就地掐短。五个工具：fold / unfold / recall / budget / delay。",
       folding: "折叠",
       slimming: "工具结果减重",
       cold: "唤醒时折叠",
@@ -230,7 +230,7 @@ window.__ModuleLoader__.load({
     const en = {
       nav: "Context folding",
       title: "Context folding",
-      desc: "Fold a finished stretch of conversation into one note while the originals stay searchable, and cut oversized tool results in place. Four tools: fold / unfold / recall / budget.",
+      desc: "Fold a finished stretch of conversation into one note while the originals stay searchable, and cut oversized tool results in place. Five tools: fold / unfold / recall / budget / delay.",
       folding: "Folding",
       slimming: "Tool results",
       cold: "On waking",

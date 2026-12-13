@@ -188,7 +188,7 @@ test('every tool hands the model only the keys its output contract declares', as
   // Drive each tool once against a real fold: the archive block the fold writes is what
   // unfold and recall read back, and budget prices the same surface. If any tool hands out
   // a key its output.schema does not declare, the host would reject the call - this asserts
-  // none does, for all four tools, through the one boundary.
+  // none does, for the four tools this test drives, through the one boundary.
   const folded = await mount_.tools.get('fold').execute({}, exec)
   const values = [
     ['fold', folded],

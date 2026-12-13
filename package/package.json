@@ -61,6 +61,6 @@
   },
   "meta": {
     "title": "Context folding (adgc)",
-    "description": "Four tools (fold / unfold / recall / budget), growth notices, and shape-aware tool-result slimming. The byte work runs in a local Rust binary."
+    "description": "Five tools (fold / unfold / recall / budget / delay), growth notices, and shape-aware tool-result slimming. The byte work runs in a local Rust binary."
   }
 }

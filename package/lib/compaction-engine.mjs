@@ -11,7 +11,7 @@
  * fold here to keep in sync.
  *
  * The seam package is optional: where it cannot be resolved, or the context
- * cannot host a service, the plugin stays exactly what it was - four tools,
+ * cannot host a service, the plugin stays exactly what it was - five tools,
  * two hooks, no takeover - and `apply` logs one line saying so.
  */
 

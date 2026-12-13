@@ -80,7 +80,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
-| T-U01 | `/hotfold`、`/coldfold` 命令 | 有 `commands` 服务时两条都注册、无则缺省不报错，四工具照旧 | — | `plugin.test`「the /hotfold and /coldfold commands ride in only when a command registry is present」/「no command registry, no fold commands - and the tools still load」 |
+| T-U01 | `/hotfold`、`/coldfold` 命令 | 有 `commands` 服务时两条都注册、无则缺省不报错，五工具照旧 | — | `plugin.test`「the /hotfold and /coldfold commands ride in only when a command registry is present」/「no command registry, no fold commands - and the tools still load」 |
 | T-U02 | `/hotfold`、`/coldfold` 命令 | 命令走与工具相同的 `runFold`：四事件齐全、回报文案一致；`coldfold` 走冷形状而 `hotfold` 走热形状（请求首条 system 不同），两者共用一把在飞锁（同时触发只付一次） | I13 | `command.test`「the registered /hotfold command runs and reports the same way the tool does」/「the /coldfold command folds through the cold shape, unlike /hotfold」/「hot and cold folds share one in-flight guard across both commands」 |
 | T-U03 | `/hotfold` 命令 | 命令后的文字逐字作为 `focus` 进摘要请求；空输入不带 focus | — | `command.test`「the registered /hotfold command runs and reports the same way the tool does」/「an empty /hotfold still folds, and sends no focus line」 |
 | T-U04 | `/hotfold` 命令 | 无可折以 `success` 带原因回报（同 `/compact` 空历史）；无会话为 `error` | — | `command.test`「a /hotfold with nothing to fold is a success carrying the reason」/「a /hotfold without a live session is an error, not a throw」 |
@@ -88,7 +88,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | T-E02 | CompactionEngine | 超阈值即折：四件套顺序、事务身份与 seq 对得上、启发式计价、带身份的 checkpoint 笔记；平台读取器可重开（M-1 判据） | I13 / I17 / CompactionEngine·I48 | `compaction-engine`「pressure above the threshold folds through the one fold path, in platform order」 |
 | T-E03 | CompactionEngine | context-overflow 低于阈值也强制折一次；compactNow 的 sourceCommandId 贯通三件事件与笔记 source、settled 会话 turn 为 null、可重开 | I13 | `compaction-engine`「context-overflow folds even below the pressure threshold」/「compactNow returns the full transaction identity, carries the command id, and reopens」 |
 | T-E04 | CompactionEngine | 失败分类诚实：忙→busy 零写入；start 前摘要失败→summary 零事件；start 后替换被拒→补带 error 的 end 并报 commit；悬挂 start 入场即拒（busy） | I15 / CompactionEngine·I49 / ·I50 | `compaction-engine`「a busy agent fails as busy and writes nothing」/「a failed summary writes no event and is named "summary" (I15, before start)」/「a replacement refused after the start leaves an end carrying the error (I15)」/「a dangling compaction/start locks the session: busy, and nothing is written」 |
-| T-E05 | CompactionEngine | `_resolveSpec` 报配置比例 × 路由窗口的预算口径；宿主承载不了服务时引擎不注册、四工具照常、apply 不抛 | — | `compaction-engine`「_resolveSpec reports the budgets the engine acts on」/「a context that cannot host a service keeps the plugin, minus the engine」 |
+| T-E05 | CompactionEngine | `_resolveSpec` 报配置比例 × 路由窗口的预算口径；宿主承载不了服务时引擎不注册、五工具照常、apply 不抛 | — | `compaction-engine`「_resolveSpec reports the budgets the engine acts on」/「a context that cannot host a service keeps the plugin, minus the engine」 |
 | T-E06 | CompactionEngine | compactRegion 折显式区间；位置反向或缺失被拒；数字序倒置但表面序合法的区间照折（替换落盘后的真实形状） | — | `compaction-engine`「compactRegion folds the named span; a reversed or missing range is refused」/「compactRegion folds a positionally valid range whose seqs are not monotonic」 |
 
 ### 内核与二进制
@@ -161,7 +161,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C20 | 配置 | 22 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（7 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
 | T-C21 | 折叠裁决 | `fold` 与只读 `budget` 共用 `package/lib/plan.mjs` 的 `foldVerdict`：内核 `plan` 的 reason / tokens / 区间 / too_small 差额翻成同一套数字与该说的话；budget 走 `advice:false`、fold 走 `advice:true`，数字一致、只差收尾句 | — | `plan.test`（8 例：ok 映射、差额、nothing_foldable、tool_pairing、未知理由兜底、advice 开合） |
 | T-C05 | 界面 | 六个槽位都注册（输入框上方折叠状态条 id `adgc-fold`、order 10；输入框下方统计条 id `adgc-stats`、order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in all six places the UI can show it」/「the client names the same plugin the server does」 |
-| T-C06 | 工具 | 四个工具的 schema 与输出契约完整 | — | `plugin.test`「registers four tools with complete output contracts」/「the fold tool says why it needs a session」 |
+| T-C06 | 工具 | 五个工具的 schema 与输出契约完整 | — | `plugin.test`「registers five tools with complete output contracts」/「the fold tool says why it needs a session」 |
 | T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
 | T-C08 | 总开关 | 关掉之后不碰任何东西 | — | `plugin.test`「a disabled plugin touches nothing」 |
 | T-C09 | 界面 | 折叠状态条只有三态：折叠中（带已等秒数）、已折叠（Xk → Yk + 命中率 chip）、没折成（原因 + 对话未改动）；缺 `after` / `usage` 时降级，绝不印 undefined | FoldNews·I33 | `client.test`「the banner says one of exactly three states, and never prints undefined」/「a fold that reported too little still renders」 |
