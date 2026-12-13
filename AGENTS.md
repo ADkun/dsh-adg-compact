@@ -58,7 +58,7 @@ node scripts/check-readme-pair.mjs                  # README 中英两版：标�
 | 设置页更新/下载、内核提示条 | [人] `docs/testing-guide.md` 的 M-8 / M-9 / M-18 | 插件版本与内核版本各读各的；检查更新、下载内核、更新内核、更新插件（非 link 安装）都走通；输入框上方那条提示条两支都走通——没有内核时能装上，内核比插件旧时能换上并真的接管 |
 | 文档机检 | [机检] `check-docs.mjs .` | exit 0 |
 | 版本一致性 | [机检] `node scripts/check-version.mjs vX.Y.Z`（Cargo / package.json / package-lock / Tag 逐位比对） | exit 0 |
-| 图标一致性 | [机检] `node scripts/gen-icon.mjs --check` | exit 0（SVG 与 `client.js` 的 `MARK` 与表逐字一致，位图带 `svg-sha256` 戳且与表相符；README 有且仅有那一张图且指向该 SVG，树里除表里两个文件外没有第二份；图变了要 `--png` 重出位图） |
+| 图标一致性 | [机检] `node scripts/gen-icon.mjs --check` | exit 0（SVG 与 `client.js` 的 `MARK` 与表逐字一致，位图带 `svg-sha256` 戳且与表相符；README 的头一张图必须指向该 SVG（其后的图只许是 shields.io 徽章），树里除表里两个文件外没有第二份；图变了要 `--png` 重出位图） |
 | README 双语一致 | [机检] `node scripts/check-readme-pair.mjs` | exit 0（`README.en.md` 与 `README.md` 的标题层级、各节条目与表格行、相对链接、行内命令逐项对上；英文版除语言切换外没有中文；两版引同一枚矢量） |
 | 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + 插件 tgz + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
 | 变更后对抗评审 | [评] 零上下文子代理，按 `docs/testing-guide.md` 的判据逐条挑错 | 无阻断、无严重，一般/建议逐条处置或说明不改的理由 |

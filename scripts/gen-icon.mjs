@@ -259,15 +259,21 @@ else if (size.width !== FILLED.tile.width || size.height !== FILLED.tile.height)
 }
 
 // 4. The README's first line is the one place the mark is shown by reference instead of by
-// generation: exactly one <img>, pointing at the SVG above - never at a copy someone pasted in.
+// generation: the first <img> points at the SVG above - never at a copy someone pasted in.
+// What follows are badges served by shields.io; a second local image would be that copy.
 const readmePath = join(root, 'README.md')
 const readme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : ''
-const readmeImgs = [...readme.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0])
+const readmeImgs = [...readme.matchAll(/<img\b[^>]*>/gi)].map((m) => /src="([^"]+)"/.exec(m[0])?.[1] ?? '')
 const markSrc = './package/assets/icon.svg'
+const BADGE = 'https://img.shields.io/'
 if (!readme) problems.push('README.md is missing - it is where the mark is shown to visitors')
-else if (readmeImgs.length !== 1) problems.push(`README.md shows ${readmeImgs.length} images, its first line wants exactly one`)
-else if (!readmeImgs[0].includes(`src="${markSrc}"`)) {
-  problems.push(`README.md's image does not point at ${markSrc} - a copy would drift from the table`)
+else if (readmeImgs.length === 0) problems.push('README.md shows no image - the mark belongs at its top')
+else if (readmeImgs[0] !== markSrc) {
+  problems.push(`README.md's first image is ${readmeImgs[0]}, not ${markSrc} - a copy would drift from the table`)
+} else {
+  for (const src of readmeImgs.slice(1)) {
+    if (!src.startsWith(BADGE)) problems.push(`README.md shows ${src}; only the mark is a local image, the rest must come from ${BADGE}`)
+  }
 }
 
 // 5. And no second copy of the mark anywhere in the tree: the table writes two files, full stop.

@@ -4,7 +4,20 @@
 
 # dsh-adg-compact
 
-A cache-friendly, task-aware token-saving plugin for DSH
+**A cache-friendly, task-aware token-saving plugin for DSH**
+
+<p>
+<a href="https://github.com/ADkun/dsh-adg-compact/releases"><img src="https://img.shields.io/github/v/release/ADkun/dsh-adg-compact?label=release&amp;color=2ea44f" alt="release"></a>
+<a href="https://github.com/ADkun/dsh-adg-compact/stargazers"><img src="https://img.shields.io/github/stars/ADkun/dsh-adg-compact?label=stars&amp;color=6e7681" alt="stars"></a>
+<a href="./LICENSE"><img src="https://img.shields.io/github/license/ADkun/dsh-adg-compact?label=license&amp;color=0969da" alt="license"></a>
+</p>
+
+<p>
+<img src="https://img.shields.io/badge/Windows-X64-0078D6?logo=windows&amp;logoColor=white" alt="Windows x64">
+<img src="https://img.shields.io/badge/Linux-X64-FCC624?logo=linux&amp;logoColor=333333" alt="Linux x64">
+<img src="https://img.shields.io/badge/macOS-X64-333333?logo=apple&amp;logoColor=white" alt="macOS x64">
+<img src="https://img.shields.io/badge/macOS-arm64-333333?logo=apple&amp;logoColor=white" alt="macOS arm64">
+</p>
 
 [简体中文](./README.md) · English
 

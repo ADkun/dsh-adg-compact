@@ -12,8 +12,9 @@
 // is a command an English reader cannot run. Chinese left in the English file outside its
 // language switcher is a half-finished section, and is reported as such. It compares counts
 // and structure, never emphasis: dropping every ** passes, and so does rewording a heading.
-// The one image is the mark scripts/gen-icon.mjs writes: both files point at the same
-// vector, and nobody pastes a copy beside it.
+// The images are the mark scripts/gen-icon.mjs writes and the shields.io badges under it:
+// both files carry the same vector and the same badges, and no local image other than the
+// mark may appear - a second copy of it would drift from the table.
 import { readFileSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -40,13 +41,25 @@ if (problems.length) {
 const zh = readFileSync(PATH_ZH, 'utf8')
 const en = readFileSync(PATH_EN, 'utf8')
 
-// The mark: one image each, the same one, and the one the table writes.
+// The mark first, the same one in both files, the one the table writes; after it the badges,
+// which must come from shields.io and read the same way in both languages.
 function images(text) {
   return [...text.matchAll(/<img\b[^>]*>/gi)].map((m) => /src="([^"]+)"/.exec(m[0])?.[1] ?? '')
 }
-for (const [name, list] of [['README.md', images(zh)], ['README.en.md', images(en)]]) {
-  if (list.length !== 1) problems.push(name + ' shows ' + list.length + ' images; exactly one mark belongs there')
-  else if (list[0] !== MARK) problems.push(name + ' points its image at ' + list[0] + ', not at ' + MARK)
+const BADGE = 'https://img.shields.io/'
+const imgsZh = images(zh)
+const imgsEn = images(en)
+for (const [name, list] of [['README.md', imgsZh], ['README.en.md', imgsEn]]) {
+  if (list.length === 0) problems.push(name + ' shows no image; the mark belongs at its top')
+  else if (list[0] !== MARK) problems.push(name + ' points its first image at ' + list[0] + ', not at ' + MARK)
+  for (const src of list.slice(1)) {
+    if (!src.startsWith(BADGE)) problems.push(name + ' shows ' + src + '; only the mark is a local image, the rest are badges')
+  }
+}
+if (imgsZh.length !== imgsEn.length) {
+  problems.push('badges: ' + (imgsZh.length - 1) + ' in README.md, ' + (imgsEn.length - 1) + ' in README.en.md')
+} else if (imgsZh.slice(1).join(' ') !== imgsEn.slice(1).join(' ')) {
+  problems.push('the badges differ: README.md ' + imgsZh.slice(1).join(' ') + ' | README.en.md ' + imgsEn.slice(1).join(' '))
 }
 
 // The title is a name, not prose: both files carry the same one.
@@ -133,8 +146,8 @@ en.split(/\r?\n/).forEach((line, i) => {
 })
 
 const counts = (s) => s.reduce((n, x) => n + x.bullets, 0) + '/' + s.reduce((n, x) => n + x.subBullets, 0) + ' bullets, ' + s.reduce((n, x) => n + x.tableRows, 0) + ' table rows'
-console.log('README.md:     ' + zhSections.length + ' sections, ' + counts(zhSections) + ', ' + zhCode.size + ' inline commands, ' + zhLinks.size + ' links')
-console.log('README.en.md:  ' + enSections.length + ' sections, ' + counts(enSections) + ', ' + enCode.size + ' inline commands, ' + enLinks.size + ' links')
+console.log('README.md:     ' + zhSections.length + ' sections, ' + counts(zhSections) + ', ' + zhCode.size + ' inline commands, ' + zhLinks.size + ' links, ' + (imgsZh.length - 1) + ' badges')
+console.log('README.en.md:  ' + enSections.length + ' sections, ' + counts(enSections) + ', ' + enCode.size + ' inline commands, ' + enLinks.size + ' links, ' + (imgsEn.length - 1) + ' badges')
 for (const note of notes) console.log('note ' + note)
 if (problems.length) {
   for (const problem of problems) console.error('FAIL ' + problem)
