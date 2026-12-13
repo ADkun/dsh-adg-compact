@@ -15,6 +15,7 @@ target/release/adgc.exe selftest                    # 内核自检
 node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（技能装在哪里就换哪里）
 node scripts/check-version.mjs vX.Y.Z               # 发布前：Cargo / package.json / package-lock / Tag 版本一致
 node scripts/gen-icon.mjs --check                   # 图标：SVG / client.js 与表逐字一致，位图带 svg-sha256 戳，README 顶部那张必须是这份
+node scripts/check-readme-pair.mjs                  # README 中英两版：标题层级、各节条目与表格行、链接、行内命令一致
 ```
 
 ## 关键红线
@@ -58,6 +59,7 @@ node scripts/gen-icon.mjs --check                   # 图标：SVG / client.js �
 | 文档机检 | [机检] `check-docs.mjs .` | exit 0 |
 | 版本一致性 | [机检] `node scripts/check-version.mjs vX.Y.Z`（Cargo / package.json / package-lock / Tag 逐位比对） | exit 0 |
 | 图标一致性 | [机检] `node scripts/gen-icon.mjs --check` | exit 0（SVG 与 `client.js` 的 `MARK` 与表逐字一致，位图带 `svg-sha256` 戳且与表相符；README 有且仅有那一张图且指向该 SVG，树里除表里两个文件外没有第二份；图变了要 `--png` 重出位图） |
+| README 双语一致 | [机检] `node scripts/check-readme-pair.mjs` | exit 0（`README.en.md` 与 `README.md` 的标题层级、各节条目与表格行、相对链接、行内命令逐项对上；英文版除语言切换外没有中文；两版引同一枚矢量） |
 | 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + 插件 tgz + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
 | 变更后对抗评审 | [评] 零上下文子代理，按 `docs/testing-guide.md` 的判据逐条挑错 | 无阻断、无严重，一般/建议逐条处置或说明不改的理由 |
 | 冷启动三问 | [评] 只读本文件 60 秒：做什么 / 改 X 读哪份 / 怎么算没改坏 | 三问都答得出 |

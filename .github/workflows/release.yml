@@ -47,6 +47,10 @@ jobs:
       # notices when someone edits a copy instead of the table.
       - name: The icon's three copies still match the table
         run: node scripts/gen-icon.mjs --check
+      # The Chinese README is the default and the English one its translation; this is
+      # what notices when only one of them learned about a new section, link or command.
+      - name: The two READMEs still match
+        run: node scripts/check-readme-pair.mjs
       - name: Install what the form tests need
         run: npm ci --prefix package --no-audit --no-fund
       - uses: dtolnay/rust-toolchain@stable

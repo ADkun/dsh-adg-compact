@@ -1,0 +1,72 @@
+<div align="center">
+
+<img src="./package/assets/icon.svg" width="96" height="96" alt="">
+
+# dsh-adg-compact
+
+A cache-friendly, task-aware token-saving plugin for DSH
+
+[简体中文](./README.md) · English
+
+</div>
+
+## Five tools
+
+- **fold** — folds the current context into one note that keeps only the facts still in force; the originals go to the local archive, and **the model can name what must be kept**.
+- **unfold** — reads an archived span back, whole or line by line.
+- **recall** — full-text search across the archive, with the lines around each hit.
+- **budget** — reports current usage, what the archive holds, and what a fold would leave alone.
+- **delay** — reports how far the current "big stage" has come (1–100), so the half-forced reminder lands at the stage's end.
+
+## Automatic behaviour
+
+- **An escalating reminder**: each step of context growth nudges the model to fold — the first a soft reminder (it only asks whether the big stage has ended), the second half-forced, the third and later forced. The rungs only get firmer, and the soft and half-forced ones appear once each.
+- **Soft reminder and `delay`**: the soft reminder asks whether the big stage has ended; the model may answer with `delay`, which pushes the second reminder to the stage's end. `delay` lands once per cycle.
+- **Forced fold**: at the threshold (80% of the window by default) the plugin stops asking and folds once itself.
+- **Fold on waking**: a session idle longer than the cache lifetime folds once, cold, before the first step of its next turn (off by default; see the settings page).
+- **Tool-result slimming**: oversized tool output is cut to a budget (4096 tokens by default), keeping as much as the budget allows; the original is archived and can be read back.
+- **Official compaction**: DSH's `/compact` command drives folding at the platform's pace (the pressure interface is left to external hosts and test benches), with the same effect as `fold`; the host's own compaction-basic steps aside for it.
+- **Status row and session totals**: above the composer, fold progress; below it, the session's running totals:
+  - fold: how many times the context was folded
+  - trim: how many tool outputs were cut
+  - saved: how many context tokens were saved
+
+## The thinking
+
+- A whole task is cut into "big stages"; the working model estimates how far the current stage has come, and the plugin uses that estimate to place the fold.
+- Folding keeps the facts that still hold and the history that matters, and drops the laborious back-and-forth and the stale detail.
+- Tool output is cut before it enters the context, so an unexpectedly long result never reaches a context whose cache will miss. The cut keeps within the budget and holds on to as much useful information as it can.
+- A cold fold runs only where you can be sure the cache has expired, using a cheaper model so the cold input costs less. Off by default; turn it on only if you know its limits — the settings page spells them out.
+
+## Install
+
+The plugin entry is the `package/` directory (where `cordis.patch.yml` lives) — whichever way you install, point there. The `#path:package` at the end of the remote address is what points at that subdirectory.
+
+| Way | What to do |
+| --- | --- |
+| Marketplace · one click | On dsh-market's plugin page, click Install — the entry points at the stable release asset `dsh-adg-compact.tgz`, the same package as the rows below |
+| Settings · remote | Plugins → Add plugin, then enter `https://github.com/ADkun/dsh-adg-compact#path:package` |
+| Settings · local | Plugins → Add plugin, then enter the absolute path of the `package` directory |
+| CLI · remote | `dsh plugin add --profile <profile> 'github:ADkun/dsh-adg-compact#path:package'` |
+| CLI · local | `dsh plugin add --profile <profile> link:<absolute path of the package directory>` |
+
+The plugin also needs a kernel. This npm/git package does not carry `adgc`. With no kernel, a red strip appears above the composer — click Install to fetch it once (about 3 MB, verified, then copied to `~/.dsh/state/dsh-adg-compact/bin`); the next tool call uses it, no DSH restart. Settings → Updates and kernel → Download kernel does the same. It never downloads on its own.
+
+## Use
+
+- Let the model decide when to fold.
+- Or tell it to fold, in the conversation.
+- In the composer, type `/hotfold [what to keep]` (hot fold: the session's cached prefix is replayed) or `/coldfold [what to keep]` (cold fold: a forced cold request, no cache reuse) to fold right away. (Not recommended: the model knows better what must be kept.)
+
+## Docs
+
+The documents below are written in Chinese. This page translates [README.md](./README.md); if the two disagree, the Chinese version is right.
+
+- What is true now (design): [docs/design.md](./docs/design.md)
+- What comes next (roadmap): [docs/roadmap.md](./docs/roadmap.md)
+- How to know nothing broke (tests and acceptance): [docs/testing-guide.md](./docs/testing-guide.md)
+- Releasing and maintenance: [docs/releasing.md](./docs/releasing.md)
+
+## License
+
+MIT, see [LICENSE](LICENSE).
