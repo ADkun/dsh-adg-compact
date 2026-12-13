@@ -194,12 +194,10 @@ const TOOL_CONTRACTS = {
         },
         from_line: {
           type: 'integer',
-          minimum: 1,
           description: 'First line to read, 1-based. Optional.'
         },
         to_line: {
           type: 'integer',
-          minimum: 1,
           description: 'Last line to read, inclusive. Optional.'
         }
       },
@@ -254,15 +252,11 @@ const TOOL_CONTRACTS = {
         },
         limit: {
           type: 'integer',
-          minimum: 1,
-          maximum: 50,
-          description: 'Maximum hits. Defaults to 10.'
+          description: 'Maximum hits to return (1-50). Defaults to 10.'
         },
         context_lines: {
           type: 'integer',
-          minimum: 0,
-          maximum: 10,
-          description: 'Lines shown around each hit.'
+          description: 'Lines shown around each hit (0-10).'
         },
         cursor: {
           type: 'string',
@@ -409,8 +403,6 @@ const TOOL_CONTRACTS = {
       properties: {
         percent: {
           type: 'integer',
-          minimum: 0,
-          maximum: 100,
           description: 'Estimated completion of the current big stage, 0-100. 100 means done (fold instead).'
         }
       },

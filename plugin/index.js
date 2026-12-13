@@ -1411,8 +1411,8 @@ function unfoldTool({ kernel }) {
       additionalProperties: false,
       properties: {
         block: { type: 'string', description: 'Block id from fold or recall, or the handle of a trimmed tool output.' },
-        from_line: { type: 'integer', minimum: 1, description: 'First line to read, 1-based. Optional.' },
-        to_line: { type: 'integer', minimum: 1, description: 'Last line to read, inclusive. Optional.' },
+        from_line: { type: 'integer', description: 'First line to read, 1-based. Optional.' },
+        to_line: { type: 'integer', description: 'Last line to read, inclusive. Optional.' },
       },
       required: ['block'],
     },
@@ -1481,8 +1481,8 @@ function recallTool({ cfg, kernel }) {
       additionalProperties: false,
       properties: {
         query: { type: 'string', description: 'Words to find; plain text, case-insensitive.' },
-        limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum hits. Defaults to 10.' },
-        context_lines: { type: 'integer', minimum: 0, maximum: 10, description: 'Lines shown around each hit.' },
+        limit: { type: 'integer', description: 'Maximum hits to return (1-50). Defaults to 10.' },
+        context_lines: { type: 'integer', description: 'Lines shown around each hit (0-10).' },
         cursor: { type: 'string', description: 'Where the previous page stopped, to read the next one.' },
       },
       required: ['query'],
@@ -1673,7 +1673,7 @@ function delayTool({ reminder }) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        percent: { type: 'integer', minimum: 0, maximum: 100, description: 'Estimated completion of the current big stage, 0-100. 100 means done (fold instead).' },
+        percent: { type: 'integer', description: 'Estimated completion of the current big stage, 0-100. 100 means done (fold instead).' },
       },
       required: ['percent'],
     },
