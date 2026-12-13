@@ -1668,7 +1668,7 @@ function delayTool({ reminder }) {
       'can land at its projected end - you may schedule this only once per fold cycle. A big stage is ' +
       'one coherent unit of work a request breaks into - for example, in a feature change, modify / ' +
       'test / docs / commit / release / wrap-up are each a big stage. percent = completion of the ' +
-      'current big stage, 1-100 (100 = done, call fold instead).',
+      'current big stage, 0-100 (100 = done, call fold instead).',
     parameters: {
       type: 'object',
       additionalProperties: false,

@@ -396,7 +396,7 @@ const TOOL_CONTRACTS = {
     }
   },
   delay: {
-    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work a request breaks into - for example, in a feature change, modify / test / docs / commit / release / wrap-up are each a big stage. percent = completion of the current big stage, 1-100 (100 = done, call fold instead).',
+    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work a request breaks into - for example, in a feature change, modify / test / docs / commit / release / wrap-up are each a big stage. percent = completion of the current big stage, 0-100 (100 = done, call fold instead).',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -460,6 +460,43 @@ test('registers five tools with complete output contracts', (t) => {
       expected,
       name + ': the tool contract the model sees changed',
     )
+  }
+})
+
+// Guard: every tool's `parameters` and `output.schema` must stay inside the JSON-Schema
+// subset the host's PTC type generator accepts. dsh-tools' jsonSchemaToTs first runs
+// assertSupportedJsonSchema and, on any keyword outside that subset, silently degrades the
+// whole node to `unknown` (the keyword sets live in dsh-tools' json-schema module:
+// CONSTRAINT_KEYWORDS / ANNOTATION_KEYWORDS). This plugin registers tools through bare
+// ctx.tools.register, which validates output.schema only - parameters are never checked -
+// so without this a stray minimum / maximum could creep back in and quietly break the PTC
+// signature again, exactly the way it did before.
+const PTC_SCHEMA_KEYWORDS = new Set([
+  'type', 'oneOf', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const',
+  'description', 'title', 'default', 'examples',
+])
+function schemaKeywordsOutsidePtc(node, path, out) {
+  if (Array.isArray(node)) {
+    node.forEach((item, index) => schemaKeywordsOutsidePtc(item, path + '[' + index + ']', out))
+    return out
+  }
+  if (!node || typeof node !== 'object') return out
+  for (const key of Object.keys(node)) {
+    if (!PTC_SCHEMA_KEYWORDS.has(key)) out.push(path + '.' + key)
+  }
+  if (node.properties && typeof node.properties === 'object') {
+    for (const [key, value] of Object.entries(node.properties)) schemaKeywordsOutsidePtc(value, path + '.properties.' + key, out)
+  }
+  if (node.items) schemaKeywordsOutsidePtc(node.items, path + '.items', out)
+  if (Array.isArray(node.oneOf)) node.oneOf.forEach((item, index) => schemaKeywordsOutsidePtc(item, path + '.oneOf[' + index + ']', out))
+  return out
+}
+
+test('the five tools keep their schemas inside the PTC type-generator subset', (t) => {
+  const { tools } = mount(t)
+  for (const [name, tool] of tools) {
+    assert.deepEqual(schemaKeywordsOutsidePtc(tool.parameters, name + '.parameters', []), [], name + ': a parameter schema keyword outside the PTC subset would degrade the whole parameter node to unknown')
+    assert.deepEqual(schemaKeywordsOutsidePtc(tool.output.schema, name + '.output', []), [], name + ': an output schema keyword outside the PTC subset would degrade the returned type to unknown')
   }
 })
 
