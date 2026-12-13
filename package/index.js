@@ -3,7 +3,7 @@
  *
  * fold      fold a settled span of the conversation into one note, archive the
  *           original, leave the cached prompt prefix alone.
- * unfold    read an archived span back, whole or by line range.
+ * unfold    read back what fold archived or a tool spilled, whole or by line range.
  * recall    full-text search across every archived span, with context lines.
  * budget    how full the context is, what the archive holds, what fold protects.
  * /hotfold  the same fold as a human command, reusing the warm session prefix:
@@ -594,8 +594,9 @@ function foldTool(deps) {
   return {
     name: 'fold',
     description:
-      'Fold a settled span of this conversation into one note, keeping the original in the local archive. ' +
-      'The range is chosen for you: the stretch before the newest user message, or - when that is too small - ' +
+      'Fold a settled span of this conversation into one note, keeping the original in the ' +
+      'local archive, retrievable with unfold. The range is chosen for you: the stretch before the ' +
+      'newest user message, or - when that is too small - ' +
       'the settled work after it, never across a tool call and its result, never over a note, never over the ' +
       'newest user message. Nothing outside the span changes. Refuses with a reason when nothing is ' +
       'safely foldable, and the reason says what is in the way. The newest messages are ' +
@@ -1402,14 +1403,14 @@ function unfoldTool({ kernel }) {
   return {
     name: 'unfold',
     description:
-      'Read an archived span back verbatim. Use it when a note is too vague on one detail: the original ' +
-      'messages are stored locally (recall lists hits oldest-first, newest last). Ask for one line range on a long block ' +
-      'rather than the whole thing.',
+      'Read back verbatim what fold archived or what a tool spilled. Use it when you think what you ' +
+      'need has been folded or trimmed away. Ask for one line range on a long block rather than the ' +
+      'whole thing.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        block: { type: 'string', description: 'Block id, as printed by fold or recall.' },
+        block: { type: 'string', description: 'Block id from fold or recall, or the handle of a trimmed tool output.' },
         from_line: { type: 'integer', minimum: 1, description: 'First line to read, 1-based. Optional.' },
         to_line: { type: 'integer', minimum: 1, description: 'Last line to read, inclusive. Optional.' },
       },
@@ -1472,9 +1473,9 @@ function recallTool({ cfg, kernel }) {
   return {
     name: 'recall',
     description:
-      'Full-text search across every archived span in this profile. Use it to find one fact that was folded ' +
+      'Full-text search across every span fold has archived in this profile. Use it to find one fact that was folded ' +
       'away without paying for the whole block: hits come back with the surrounding lines, and the block id ' +
-      'plus line number you need if you want more.',
+      'plus line number to pass to unfold if you want more.',
     parameters: {
       type: 'object',
       additionalProperties: false,

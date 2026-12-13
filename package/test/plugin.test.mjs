@@ -119,6 +119,334 @@ test('a config key the schema dropped is reported, not silently defaulted', asyn
   assert.doesNotMatch(warned[0], /protectMessages/)
 })
 
+// BEGIN TOOL_CONTRACTS
+/**
+ * 五工具下发给模型的原文与契约：description（路由文案）、parameters、output.schema。
+ * 逐字钉住是故意的——改一个字就是一次要人看的改动，不该混在重构里悄悄发生。
+ * 由 node scripts/gen-tool-contracts.mjs --write 重出，不要手改。
+ */
+const TOOL_CONTRACTS = {
+  fold: {
+    description: 'Fold a settled span of this conversation into one note, keeping the original in the local archive, retrievable with unfold. The range is chosen for you: the stretch before the newest user message, or - when that is too small - the settled work after it, never across a tool call and its result, never over a note, never over the newest user message. Nothing outside the span changes. Refuses with a reason when nothing is safely foldable, and the reason says what is in the way. The newest messages are off-limits and the window slides forward as work continues, so a refusal now is not a promise about later - but do not retry, do more work and fold again. Pass focus to name something that must survive; call recall instead when you only need one detail.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        focus: {
+          type: 'string',
+          description: 'What the note must not lose, in your own words. Optional.'
+        }
+      }
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        status: {
+          type: 'string',
+          description: 'folded or deferred'
+        },
+        block: {
+          type: 'string',
+          description: 'Archive block holding the original span.'
+        },
+        from_turn: {
+          type: 'integer'
+        },
+        to_turn: {
+          type: 'integer'
+        },
+        messages: {
+          type: 'integer',
+          description: 'How many surface messages the note replaced.'
+        },
+        before: {
+          type: 'integer',
+          description: 'Tokens the span held.'
+        },
+        after: {
+          type: 'integer',
+          description: 'Tokens the note costs.'
+        },
+        reason: {
+          type: 'string',
+          description: 'Why nothing was folded.'
+        },
+        detail: {
+          type: 'string',
+          description: 'One sentence explaining the refusal.'
+        }
+      },
+      required: [
+        'status'
+      ]
+    }
+  },
+  unfold: {
+    description: 'Read back verbatim what fold archived or what a tool spilled. Use it when you think what you need has been folded or trimmed away. Ask for one line range on a long block rather than the whole thing.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        block: {
+          type: 'string',
+          description: 'Block id from fold or recall, or the handle of a trimmed tool output.'
+        },
+        from_line: {
+          type: 'integer',
+          minimum: 1,
+          description: 'First line to read, 1-based. Optional.'
+        },
+        to_line: {
+          type: 'integer',
+          minimum: 1,
+          description: 'Last line to read, inclusive. Optional.'
+        }
+      },
+      required: [
+        'block'
+      ]
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        block: {
+          type: 'string'
+        },
+        found: {
+          type: 'boolean'
+        },
+        text: {
+          type: 'string'
+        },
+        lines: {
+          type: 'integer',
+          description: 'Lines returned.'
+        },
+        total_lines: {
+          type: 'integer',
+          description: 'Lines the block holds.'
+        },
+        from_line: {
+          type: 'integer'
+        },
+        to_line: {
+          type: 'integer'
+        }
+      },
+      required: [
+        'block',
+        'found',
+        'text'
+      ]
+    }
+  },
+  recall: {
+    description: 'Full-text search across every span fold has archived in this profile. Use it to find one fact that was folded away without paying for the whole block: hits come back with the surrounding lines, and the block id plus line number to pass to unfold if you want more.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Words to find; plain text, case-insensitive.'
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 50,
+          description: 'Maximum hits. Defaults to 10.'
+        },
+        context_lines: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 10,
+          description: 'Lines shown around each hit.'
+        },
+        cursor: {
+          type: 'string',
+          description: 'Where the previous page stopped, to read the next one.'
+        }
+      },
+      required: [
+        'query'
+      ]
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        query: {
+          type: 'string'
+        },
+        total: {
+          type: 'integer',
+          description: 'Hits returned on this page (has_more says if another page follows).'
+        },
+        hits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              block: {
+                type: 'string'
+              },
+              line: {
+                type: 'integer'
+              },
+              text: {
+                type: 'string'
+              },
+              at: {
+                type: 'string',
+                description: 'When this block was archived, local time.'
+              },
+              before: {
+                type: 'array',
+                items: {
+                  type: 'string'
+                }
+              },
+              after: {
+                type: 'array',
+                items: {
+                  type: 'string'
+                }
+              }
+            },
+            required: [
+              'block',
+              'line',
+              'text'
+            ]
+          }
+        },
+        has_more: {
+          type: 'boolean',
+          description: 'More hits remain on the next page.'
+        },
+        cursor: {
+          type: 'string',
+          description: 'Pass this back to read the next page.'
+        },
+        scanned_blocks: {
+          type: 'integer',
+          description: 'Blocks the search walked.'
+        }
+      },
+      required: [
+        'query',
+        'total',
+        'hits'
+      ]
+    }
+  },
+  budget: {
+    description: 'How much context this conversation is using, how much of the archive it is sitting on, and what fold would leave alone. Read-only.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {}
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        tokens: {
+          type: 'integer',
+          description: 'Tokens the next request will carry.'
+        },
+        window: {
+          type: 'integer',
+          description: 'The routed model context window, when known.'
+        },
+        percent: {
+          type: 'integer',
+          description: 'Share of the window in use.'
+        },
+        blocks: {
+          type: 'integer',
+          description: 'Archived spans held for this profile.'
+        },
+        bytes: {
+          type: 'integer',
+          description: 'Archive size on disk.'
+        },
+        protect_messages: {
+          type: 'integer',
+          description: 'How many newest messages stay out of the next fold.'
+        },
+        min_fold_tokens: {
+          type: 'integer'
+        },
+        foldable_tokens: {
+          type: 'integer',
+          description: 'Tokens a fold would take out right now; 0 when nothing is foldable.'
+        },
+        foldable_messages: {
+          type: 'integer'
+        },
+        foldable_reason: {
+          type: 'string',
+          description: 'Why a fold would take nothing, when it would take nothing.'
+        },
+        note: {
+          type: 'string'
+        }
+      },
+      required: [
+        'tokens'
+      ]
+    }
+  },
+  delay: {
+    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work a request breaks into - for example, in a feature change, modify / test / docs / commit / release / wrap-up are each a big stage. percent = completion of the current big stage, 1-100 (100 = done, call fold instead).',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        percent: {
+          type: 'integer',
+          minimum: 0,
+          maximum: 100,
+          description: 'Estimated completion of the current big stage, 0-100. 100 means done (fold instead).'
+        }
+      },
+      required: [
+        'percent'
+      ]
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        recorded: {
+          type: 'boolean',
+          description: 'Whether the next reminder threshold was re-timed.'
+        },
+        percent: {
+          type: 'integer'
+        },
+        next_threshold: {
+          type: 'integer',
+          description: 'Tokens grown since the last fold at which the next reminder fires.'
+        },
+        detail: {
+          type: 'string',
+          description: 'One line for the model.'
+        }
+      },
+      required: [
+        'recorded',
+        'detail'
+      ]
+    }
+  }
+}
+// END TOOL_CONTRACTS
+
 test('registers five tools with complete output contracts', (t) => {
   const { tools } = mount(t)
   assert.deepEqual([...tools.keys()].sort(), ['budget', 'delay', 'fold', 'recall', 'unfold'])
@@ -131,6 +459,16 @@ test('registers five tools with complete output contracts', (t) => {
   }
   assert.equal(tools.get('fold').isConcurrencySafe(), false)
   assert.equal(tools.get('recall').isConcurrencySafe(), true)
+  // The literal contract is the routing text the model reads: a diff here is a review event,
+  // not a refactor - that is the whole point of pinning it.
+  for (const [name, expected] of Object.entries(TOOL_CONTRACTS)) {
+    const tool = tools.get(name)
+    assert.deepEqual(
+      { description: tool.description, parameters: tool.parameters, schema: tool.output.schema },
+      expected,
+      name + ': the tool contract the model sees changed',
+    )
+  }
 })
 
 test('the tool boundary keeps only the keys a tool declares', () => {
