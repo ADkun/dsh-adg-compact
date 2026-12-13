@@ -28,6 +28,8 @@ last_reviewed: 2026-12-13
 
 条目本身在 `awesome-dsh-plugin/awesome-dsh-plugin`：一个 YAML 就是一个插件（`data/plugins/<owner>__<repo>--<子目录>.yml`），dsh-market 读的就是这份目录——改条目＝去那个仓库提 PR，本仓库里只有这份条目的底稿（`_tmp/`，不进版本控制）。**这条已经合并**：PR #22665 于 2026-12-13 并入该仓库 `main`（合并提交 `817e256`，只加一个文件 `data/plugins/ADkun__dsh-adg-compact--package.yml`），合并后的 YAML 与本仓库底稿逐字节相同、`tarball` 仍是浮动别名；拿 dsh-market 的 `sources.js` + `release-updates.js` 对着线上这份文件复探，解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`、版本 `0.21.2`、升级目标 `releases/download/v0.21.2/dsh-adg-compact.tgz`。
 
+**条目随子目录改指（PR #22748，待合入）**：插件包目录由 `package/` 改名 `plugin/`，这条目录也随之从 `data/plugins/ADkun__dsh-adg-compact--package.yml` 改名为 `…--plugin.yml`，`url`、`name`、`icon` 的末段一并由 `package` 换成 `plugin`。为什么子目录叫 `plugin` 不叫 `package`：dsh-market 的 `pluginName()` 从条目的 `#子目录` 取市场卡片标题——只有子目录名是 `dsh`、`plugin` 这类容器名时才回退成仓库名；`package` 不在这个集合里，目录名就被当成标题、在卡面上显示成 "package"。改叫 `plugin` 后标题就落回仓库名。
+
 稳定名换来的是「市场条目写一次、此后不必每版再来提 PR」，代价只有一处：**目录里这一条的 `version` 字段是空的，卡片上不显示版本号**（列表构建只从 npm 或钉死 tag 的 tarball 里取版本；不发 npm 的条目一律如此，不是本条目特有的缺陷）。
 
 更新能力不受影响，但走的是另一条路：dsh-market 对「按 URL 装」的插件单独有一套判定（v1.88 的 `lib/release-updates.js`）——条目的 tarball 只要是 `releases/latest/download/<asset>.tgz` 这个**浮动**形状，它就 HEAD `github.com/<repo>/releases/latest`，从 302 的 Location 里取出 tag（要求形如 `v1.2.3`），读该 tag 下的 `plugin/package.json` 校验 `name` 对得上、`version` 与 tag 一致，再把升级目标换成 `releases/download/<tag>/<asset>` 与已装版本比较。v0.21.1 对着真实 Release 实测：别名条目解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`，版本判为 `0.21.1`。
