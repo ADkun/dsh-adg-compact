@@ -873,6 +873,16 @@ function fakeMeter(readings) {
   }
 }
 
+/** A meter that prices the envelope too: totalTokens includes the tool schemas, surfaceTokens
+ * is the bare surface. Proves the REAL wiring seeds the baseline only once tools are priced. */
+function surfaceMeter(readings) {
+  return {
+    measure: () => ({ totalTokens: readings.tokens, surfaceTokens: readings.surface }),
+    contextPressure: () => (readings.window ? { contextWindow: readings.window } : {}),
+    estimateMessage: () => 5,
+  }
+}
+
 const settle = (handlers, agent) => handlers.get('agent/pre-step')({ agent, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
 
 test('the soft threshold scales with the window and stops at the ceiling', async (t) => {
@@ -1002,6 +1012,25 @@ test('a baseline left high by a fold re-anchors down, so growth counts from the 
   assert.deepEqual((await settle(handlers, agent)).messages, [], 'still under the threshold from the real size')
   readings.tokens = 26000 + 256000
   assert.equal((await settle(handlers, agent)).messages.length, 1, 'fires at 26,000 + 256k, proving the 83k anchor was dropped')
+})
+
+test('the real wiring seeds the baseline only once the tool envelope is priced, so a fresh session grows from the floor', async (t) => {
+  const readings = { tokens: 0, surface: 0, window: 300000 }
+  const { handlers } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: surfaceMeter(readings) })
+  const agent = { session: { id: 'env-seed-1', surface: { nodes: [] } } }
+  // Empty surface: total 0 -> defers, never seeds a 0 baseline.
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'nothing to seed on an empty surface')
+  // Partial: system prompt only, tool schemas not priced yet (total == surface) -> still defers.
+  readings.tokens = 5000; readings.surface = 5000
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'an unpriced-tools reading is not a baseline')
+  // Enveloped: tools priced (total 40,000 > surface 5,000) -> baseline 40,000, silent.
+  readings.tokens = 40000; readings.surface = 5000
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'the enveloped total becomes the baseline')
+  // Growth counts from 40,000: 10% of a 300k window is 30,000.
+  readings.tokens = 40000 + 30000 - 1
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'still under T1 from the floor')
+  readings.tokens = 40000 + 30000
+  assert.equal((await settle(handlers, agent)).messages.length, 1, 'soft fires one real T1 after the envelope, not 40k early')
 })
 
 function wakingSession(idle) {

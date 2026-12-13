@@ -98,9 +98,32 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
   }
 
   /**
+   * Is this measurement one a baseline may be set from? Only once the request envelope is
+   * priced: the tool schemas make totalTokens exceed the bare surface, or the route
+   * reported provider usage. Before the first request is logged the surface is empty
+   * (total 0), or carries no tool price yet (total === surface); a baseline seeded then
+   * would read the whole floor - system prompt plus tool schemas, tens of thousands of
+   * tokens - as later growth. A meter that omits surfaceTokens cannot be judged, so it is
+   * trusted (older fixtures and any non-replaying meter keep working).
+   */
+  function measurementReady(m) {
+    const tokens = Number(m.tokens) || 0
+    if (tokens <= 0) return false
+    if (m.kind === 'usage') return true
+    if (m.surfaceTokens === undefined || m.surfaceTokens === null) return true
+    return tokens > Number(m.surfaceTokens)
+  }
+
+  /**
    * Load or seed this session's baseline, then cache it. Called once per session per
-   * process, before the notice is computed; the cache answers after. A transient read
-   * failure keeps the in-memory baseline and never overwrites the archive with a guess.
+   * process, before the notice is computed; the cache answers after. A baseline is only
+   * seeded from a *ready* measurement (see measurementReady): the first pre-step of a
+   * brand-new session measures nothing yet, so seeding there would pin the baseline at 0
+   * and later read the whole floor as growth - instead we defer and seed at the first
+   * enveloped step. A stored baseline of 0 (legacy) re-anchors the same way, and a
+   * downward re-anchor only trusts a ready reading so a degenerate low sample never
+   * clobbers a real baseline. A transient read failure keeps the in-memory baseline and
+   * never overwrites the archive with a guess.
    */
   async function ensure(session) {
     if (!cfg.enabled || !session) return
@@ -108,19 +131,20 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     if (!m) return
     const id = sid(session)
     const window = Number(m.window) || 0
+    const now = Number(m.tokens) || 0
+    const ready = measurementReady(m)
     const cached = cache.get(session)
-    if (cached && !cached.pending) {
-      const now = Number(m.tokens) || 0
-      if (now > 0 && baselineStale(cached, now, window)) {
+    if (cached && !cached.pending && Number(cached.tokens) > 0) {
+      if (now > 0 && ready && baselineStale(cached, now, window)) {
         const fresh = freshBaseline(now, window || cached.window)
         cache.set(session, fresh)
         if (id && !(await writeState(id, fresh))) fresh.dirty = true
         return
       }
+      cached.window = window || cached.window
       if (cached.dirty && id && (await writeState(id, cached))) delete cached.dirty
       return
     }
-    const tokens = Number(m.tokens) || 0
     let state
     let pending = false
     if (id) {
@@ -128,12 +152,23 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
         state = await readState(id)
       } catch (error) {
         log('growth state read skipped: ' + messageOf(error))
-        state = cached || freshBaseline(tokens, window)
+        state = cached && Number(cached.tokens) > 0 ? cached : (ready ? freshBaseline(now, window) : undefined)
         pending = true
       }
     }
-    if (state === undefined) state = freshBaseline(tokens, window)
-    if (baselineStale(state, tokens, window)) state = freshBaseline(tokens, window)
+    if (state === undefined) {
+      if (!ready) return
+      state = freshBaseline(now, window)
+    } else if (Number(state.tokens) <= 0) {
+      // A degenerate 0 baseline (legacy archive, or a placeholder) is not a real floor.
+      if (!ready) {
+        if (pending) { state.pending = true; cache.set(session, state) }
+        return
+      }
+      state = freshBaseline(now, window)
+    } else if (ready && baselineStale(state, now, window)) {
+      state = freshBaseline(now, window)
+    }
     state.window = window || state.window
     if (pending) state.pending = true
     else delete state.pending
@@ -364,7 +399,9 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     if (!session) return
     const m = measure(session)
     if (!m) return
-    const fresh = freshBaseline(Number(m.tokens) || 0, Number(m.window) || 0)
+    const tokens = Number(m.tokens) || 0
+    if (tokens <= 0) return
+    const fresh = freshBaseline(tokens, Number(m.window) || 0)
     cache.set(session, fresh)
     await persist(session)
   }

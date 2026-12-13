@@ -14,7 +14,11 @@ const baseCfg = {
 
 function mount(overrides = {}) {
   const cfg = { ...baseCfg, ...overrides }
-  const metrics = { tokens: 0, window: 300000 }
+  // tokens is the total request pressure; surfaceTokens is the part the bare surface
+  // accounts for. The gap (tokens - surfaceTokens) is the priced envelope - the system
+  // prompt and tool schemas every request carries. Defaults to 0, so a tokens>0
+  // reading already counts as "enveloped" and the older tests seed exactly as before.
+  const metrics = { tokens: 0, surfaceTokens: 0, window: 300000, kind: 'estimated' }
   const rows = new Map()
   const store = {
     load: async (id) => (rows.has(id) ? rows.get(id) : undefined),
@@ -22,12 +26,12 @@ function mount(overrides = {}) {
   }
   const reminder = createReminder({
     cfg,
-    measure: () => ({ tokens: metrics.tokens, window: metrics.window }),
+    measure: () => ({ tokens: metrics.tokens, surfaceTokens: metrics.surfaceTokens, window: metrics.window, kind: metrics.kind }),
     store,
     log: () => {},
   })
   const session = { id: 's1' }
-  return { cfg, metrics, rows, reminder, session, set: (t) => { metrics.tokens = t } }
+  return { cfg, metrics, rows, reminder, session, set: (t, s) => { metrics.tokens = t; metrics.surfaceTokens = s === undefined ? 0 : s } }
 }
 
 test('the ladder escalates soft, then half-forced, then forced on continued growth', async () => {
@@ -276,4 +280,65 @@ test('a half-forced ceiling alone is an absolute threshold when the window is un
   const first = await m.reminder.advance(m.session)
   assert.equal(first.form, 'notice')
   assert.match(first.text, /Reminder 1 \(half-forced\):/)
+})
+
+test('a fresh session does not seed a zero baseline before the request envelope is priced', async () => {
+  const m = mount()
+  // First pre-step of a brand-new session: the system prompt and tool schemas are not
+  // logged yet, so measure() reports an empty surface -> total 0.
+  m.set(0) // tokens 0, surface 0
+  assert.equal(await m.reminder.advance(m.session), undefined, 'an empty measurement never speaks')
+  assert.equal(m.rows.size, 0, 'and never persists a zero baseline')
+  // Next step: the envelope is priced; total 40,000 of which 4,000 is the surface, so
+  // 36,000 is the floor (system + tools). That total becomes the baseline, not growth.
+  m.set(40000, 4000)
+  assert.equal(await m.reminder.advance(m.session), undefined, 'the floor becomes the baseline, silent')
+  assert.equal(JSON.parse(m.rows.get('s1')).tokens, 40000, 'baseline is the first enveloped total')
+  // Growth is measured from 40,000: 29,999 stays under T1 (30,000) - the 40k envelope
+  // jump is not mistaken for growth.
+  m.set(40000 + 29999, 4000)
+  assert.equal(await m.reminder.advance(m.session), undefined, 'the envelope jump was not counted as growth')
+  m.set(40000 + 30000, 4000)
+  const soft = await m.reminder.advance(m.session)
+  assert.equal(soft && soft.form, 'soft-notice', 'the soft rung fires one real T1 after the envelope, not 40k early')
+})
+
+test('delay projects from the enveloped baseline, not from zero', async () => {
+  const m = mount()
+  m.set(0)
+  await m.reminder.advance(m.session) // deferred, no seed
+  m.set(40000, 4000) // enveloped -> baseline 40,000
+  await m.reminder.advance(m.session)
+  m.set(70000, 4000) // grown 30,000 = T1 -> soft
+  assert.equal((await m.reminder.advance(m.session)).form, 'soft-notice')
+  m.set(76000, 4000) // grown 36,000
+  const d = await m.reminder.delay(m.session, 50)
+  assert.equal(d.recorded, true)
+  // 36,000 * 100 / 50 = 72,000. From a zero baseline it would have been 152,000.
+  assert.equal(d.next_threshold, 72000, 'the projection counts growth above the floor')
+})
+
+test('a stored zero baseline self-heals to the first enveloped measurement', async () => {
+  const rows = new Map([['s1', JSON.stringify({ tokens: 0, window: 300000, notices: 0, threshold: 0, next: null, delayed: false })]])
+  const reminder = createReminder({
+    cfg: { ...baseCfg },
+    measure: () => ({ tokens: 40000, surfaceTokens: 4000, window: 300000, kind: 'estimated' }),
+    store: { load: async (id) => rows.get(id), save: async (id, t) => { rows.set(id, t); return true } },
+    log: () => {},
+  })
+  assert.equal(await reminder.advance({ id: 's1' }), undefined, 'silent: re-anchored up to the floor, grown 0')
+  assert.equal(JSON.parse(rows.get('s1')).tokens, 40000, 'the legacy 0 baseline was lifted to the enveloped total')
+})
+
+test('an unenveloped (partial) reading never re-anchors a valid baseline down', async () => {
+  const rows = new Map([['s1', JSON.stringify({ tokens: 40000, window: 300000, notices: 0, threshold: 0, next: null, delayed: false })]])
+  const reminder = createReminder({
+    cfg: { ...baseCfg },
+    // total == surface: the tool schemas are not priced yet, so this reading is partial.
+    measure: () => ({ tokens: 5000, surfaceTokens: 5000, window: 300000, kind: 'estimated' }),
+    store: { load: async (id) => rows.get(id), save: async (id, t) => { rows.set(id, t); return true } },
+    log: () => {},
+  })
+  assert.equal(await reminder.advance({ id: 's1' }), undefined)
+  assert.equal(JSON.parse(rows.get('s1')).tokens, 40000, 'a degenerate low reading did not clobber the real baseline')
 })

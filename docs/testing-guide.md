@@ -13,7 +13,7 @@ last_reviewed: 2026-12-13
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 315 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 320 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -124,8 +124,8 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-T09 | 提醒 | 步长过宽被钳到软首阈值；无读数时不发 | — | `plugin.test`「a step wider than the first threshold is clamped to it」/「the growth notice stays silent without a meter」 |
 | T-T14 | 提醒（手动半强制） | 配置 halfForcedRatio/Ceiling>0：跳过软提醒、第一档即半强制、delay 拒绝、其后按一个 T2 升强制；窗口未知或只填上限时用绝对上限 | I54 | `reminder.test`「a configured half-forced threshold skips the soft rung and refuses delay」/「a half-forced ceiling alone is an absolute threshold when the window is unknown」 |
 | T-T10 | 强制折叠 | 到点自己折；折不动只记日志，不拦这一步 | R14 | `plugin.test`「a forced fold that cannot run leaves the step alone」 |
-| T-T11 | 增长状态 | 重启（新进程、空缓存）后按归档基线续算，增长不归零 | I29 | `plugin.test`「a restart continues the growth of a session instead of starting from zero」；`fold-e2e`「a real fold persists the baseline, and a resumed session continues from it」 |
-| T-T12 | 增长状态 | 分叉与子代理都不继承父基线（平台不向插件暴露用户分叉的父 id），首步各以自身 token 起算 | I30 | `plugin.test`「a forked session starts from its own token, not its parent's」/「a subagent session does not inherit the baseline of its parent」 |
+| T-T11 | 增长状态 | 重启（新进程、空缓存）后按归档基线续算，增长不归零；首次播种只在 envelope（system+tools）已计价时进行，空表/未含 tool 价的测量不落 0 基线，旧 0 基线一次性上锚自愈 | I29 | `plugin.test`「a restart continues the growth of a session instead of starting from zero」/「the real wiring seeds the baseline only once the tool envelope is priced, so a fresh session grows from the floor」；`fold-e2e`「a real fold persists the baseline, and a resumed session continues from it」；`reminder.test`「a fresh session does not seed a zero baseline before the request envelope is priced」/「a stored zero baseline self-heals to the first enveloped measurement」 |
+| T-T12 | 增长状态 | 分叉与子代理都不继承父基线（平台不向插件暴露用户分叉的父 id），首步各以自身 token 起算；未含 tool 价的部分低读数不误下调有效基线，delay 从含地板的基线上投影 | I30 | `plugin.test`「a forked session starts from its own token, not its parent's」/「a subagent session does not inherit the baseline of its parent」；`reminder.test`「an unenveloped (partial) reading never re-anchors a valid baseline down」/「delay projects from the enveloped baseline, not from zero」 |
 | T-T13 | 增长状态 | 内核 `state.put` / `state.get` 往返，缺失报 `found:false` | I29 | `kernel.test`「persists and replaces a session growth baseline」 |
 
 ### 软提醒与延迟（T-S）
@@ -135,7 +135,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-S01 | 软提醒（第 1 档） | 增长到软首阈值即发一条英文软提醒；软提醒只作第 1 次、同档一次性 | I51 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」；`fold.test`「the soft reminder and the delay reply carry real numbers」 |
 | T-S02 | delay | 1–99% 把第 2 次（半强制）提醒重排为 grown×100/p 并按新阈值触发；仅在软提醒之后、每周期最多一次；100 回 fold、0 拒绝估值、非数字报错；投影落点（基线+next）超过强制折叠/压缩引擎阈值则拒绝并给出可填完成度区间与拆细建议（窗口未知不设此限） | I53 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」/「delay refuses the two ends and cannot schedule」/「delay refuses a projection past the forced-fold / engine ceiling, and a fitting share still schedules」 |
 | T-S03 | 升级与关闭排期 | 未 delay 则按 T1+step 升到半强制、再每 step 升强制；半强制后 delay 一律拒绝 | I51 / I52 | `plugin.test`「the unheeded ladder escalates soft, half-forced, then forced」/「the half-forced rung closes scheduling for the rest of the cycle」/「delay after the second rung reports scheduling is closed」 |
-| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I54 | `reminder.test`（17 例） |
+| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I54 | `reminder.test`（21 例） |
 | T-S05 | 窗口未知 | measure 的 window=0 时 T1=softGrowthCeiling、step=T1、forceFoldAt 不生效、文案省百分比 | I31 | `reminder.test`「an unknown window falls back to the soft ceiling as the absolute anchor」 |
 
 ### 摘要请求

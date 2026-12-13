@@ -354,8 +354,19 @@ export async function apply(ctx, config) {
     cfg,
     measure: (session) => {
       const service = meter()
-      if (!service) return null
-      return { tokens: currentTokens(service, session), window: Number(pressureOf(service, session).contextWindow) || 0 }
+      if (!service || typeof service.measure !== 'function') return null
+      try {
+        const full = service.measure(session)
+        return {
+          tokens: Number(full.totalTokens) || 0,
+          surfaceTokens: Number(full.surfaceTokens) || 0,
+          window: Number(pressureOf(service, session).contextWindow) || 0,
+          kind: full.baseline ? full.baseline.kind : undefined,
+        }
+      } catch (error) {
+        log('token measurement skipped: ' + message(error))
+        return null
+      }
     },
     store: {
       load: async (id) => {

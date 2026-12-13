@@ -15,15 +15,15 @@ last_reviewed: 2026-12-13
 - `delay(session, percent) → { recorded, percent, next_threshold?, detail }`：1–99% 在软提醒之后把第 2 次提醒重排到 `grown×100/p`；100 回"直接 fold"、0 拒绝估值；本周期已排过、或已过半强制，各回一句拒绝（I53）。
 - `reset(session)`：任意折叠成功后重锚基线、清空阶梯——`runFold` / 强制 / 冷折叠三条成功路径都只调它，这是唯一的收口。
 
-依赖经注入解耦，模块不碰内核与宿主：`measure(session) → { tokens, window }`、`store`（`load(id)` / `save(id, text)`，之上才是内核 `state` 表）、实时 `cfg`、`log`。模型可见措辞仍只在 `plugin/lib/fold.mjs`（`renderSoftNotice` / `renderHalfForcedNotice` / `renderForcedNotice` / `delayText` / `delayRefusal`）：本模块决定**何时说、说到第几档**，fold.mjs 决定**说什么**。`advance` 永不抛错——读/写失败只记日志，能算就发、算不了返 `undefined`。
+依赖经注入解耦，模块不碰内核与宿主：`measure(session) → { tokens, surfaceTokens, window, kind }`、`store`（`load(id)` / `save(id, text)`，之上才是内核 `state` 表）、实时 `cfg`、`log`。模型可见措辞仍只在 `plugin/lib/fold.mjs`（`renderSoftNotice` / `renderHalfForcedNotice` / `renderForcedNotice` / `delayText` / `delayRefusal`）：本模块决定**何时说、说到第几档**，fold.mjs 决定**说什么**。`advance` 永不抛错——读/写失败只记日志，能算就发、算不了返 `undefined`。
 
 ## GrowthState（值对象）
 - 属性：一个会话的增长基线（从多少 token 起算"增长了"），只服务提醒、不参与折叠决策。`tokens`（基线，绝对 token 数）、`window`（记录时的窗口大小）、`notices`（本周期已提醒次数＝当前档位）、`threshold`（上一次提醒触发时的 grown，用于算下一档）、`next`（`delay` 排定的下一次绝对 grown；空＝按默认阶梯算）、`delayed`（本周期是否已用过 delay）。
 - 存放：归档库 `session_state` 表，`session_hash` 主键（与块同一个 `session_key`）、`growth_json`（上列字段的 JSON）、`updated_at`；与 `meta` / `sessions` / `blocks` 同库。旧版本的 `growth_json` 字段不再兼容（本插件当前只有作者自用，升级即视为无状态、以当前 token 重播种）。
-- 读写时机：`agent/pre-step` 里一个会话首次出现时读一次（`WeakMap` 命中即跳过）；初值、每次发提醒、每次 `delay`、每种折叠成功后各写一次。写失败只记日志，绝不阻断折叠或这一步。
+- 读写时机：`agent/pre-step` 里一个会话首次出现时读一次（`WeakMap` 命中即跳过）；初值、每次发提醒、每次 `delay`、每种折叠成功后各写一次；初值只在「请求 envelope 已计价」的**就绪**测量上播种（空表或未含 tool 价的测量推迟到首个就绪步，绝不落 0 基线）。写失败只记日志，绝不阻断折叠或这一步。
 - 不变量：
-  - I29 增长量恒为"当前 token − 基线"，不得因进程重启或插件重载而归零：基线先查 `session_state`，查不到才以当前 token 初始化并落库；`WeakMap` 只是热缓存，不是真相源。
-  - I30 增长只沿同一会话跨重启延续，不跨分叉继承：本平台创建用户分支时不向插件暴露父会话标识，分叉与子代理会话首步都以自身当前 token 起算。当前 token 低于已存基线（如上下文被裁剪）、或窗口已变（换模型）时，一律以当前 token 重锚，绝不报负增长。
+  - I29 增长量恒为"当前 token − 基线"，不得因进程重启或插件重载而归零：基线先查 `session_state`，查不到才以首个「就绪」测量（见下）初始化并落库；`WeakMap` 只是热缓存，不是真相源。**播种只用「就绪」测量**（`totalTokens > surfaceTokens`，或 provider usage 锚）：首步空表（total 0）或未含 tool 价（total＝surface）时推迟到首个就绪步——否则会把地板（system prompt + tool schema）落成 0 基线、在之后全部算作「增长」，使首周期基线缺地板、折叠后基线含地板，两侧不一致（`measurementReady`）。
+  - I30 增长只沿同一会话跨重启延续，不跨分叉继承：本平台创建用户分支时不向插件暴露父会话标识，分叉与子代理会话首步都以自身当前 token 起算。当前 token 低于已存基线（如上下文被裁剪）、或窗口已变（换模型）时，一律以当前 token 重锚，绝不报负增长。已存基线为 0（旧档或占位）视为退化，在首个就绪测量上一次性上锚；下调重锚也只信任**就绪**读数，未含 tool 价的部分低读数不覆盖有效基线。
   - I31 两条兜底判据不看增长基线：强制折叠看绝对占用 `tokens / window ≥ forceFoldAt`，冷折叠看日志静默时长；即便重启丢了内存缓存，二者也照常生效。
 
 平台事实（决定 I30 这条边界）：用户「创建分支会话」（`dsh-api-session-controller` 的 fork）写入的 header 只有 `isSeeded: true` 与可选的 `cwd` / `agentPreset`，**不含** `parentSession`；只有子代理会话（`dsh-subagent`）会写 `parentSession` + `origin: 'subagent'`。因此无法据 `session.header` 实现分叉继承；是否用「父事件前缀指纹 / 最后一张 checkpoint 的 `compactionId` 反查」补上，见 [roadmap](roadmap.md) 的「分叉继承父会话的增长量」。
