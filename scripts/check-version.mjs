@@ -53,18 +53,18 @@ for (const entry of readdirSync(cratesDir, { withFileTypes: true })) {
   }
 }
 
-const packagePath = join(root, 'package', 'package.json')
+const packagePath = join(root, 'plugin', 'package.json')
 const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
 
 // package-lock.json carries the same version twice (the root `version` and
 // `packages[""].version`). There is no npm publish, but the package version must
 // still track the release, so --sync writes it and the check covers it too.
-const packageLockPath = join(root, 'package', 'package-lock.json')
+const packageLockPath = join(root, 'plugin', 'package-lock.json')
 let lock
 try {
   lock = JSON.parse(readFileSync(packageLockPath, 'utf8'))
 } catch {
-  fail('package/package-lock.json is missing; cannot verify its version')
+  fail('plugin/package-lock.json is missing; cannot verify its version')
 }
 
 if (sync) {
@@ -94,7 +94,7 @@ if (sync) {
 const lockRootVersion = lock.packages && lock.packages[''] ? lock.packages[''].version : '(missing packages[""])'
 const rows = [
   ['Cargo.toml [workspace.package]', cargoVersion],
-  ['package/package.json', pkg.version],
+  ['plugin/package.json', pkg.version],
   ['package-lock.json version', lock.version],
   ['package-lock packages[""]', lockRootVersion],
 ]

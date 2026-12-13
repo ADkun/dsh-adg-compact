@@ -1167,7 +1167,7 @@ window.__ModuleLoader__.load({
     // <icon:end>
 
     // The mark, filled, at the size the settings page can afford. Same drawing as the one
-    // the plugin page loads (package.json's icon -> package/assets/icon.svg) and the one the
+    // the plugin page loads (package.json's icon -> plugin/assets/icon.svg) and the one the
     // marketplace card shows (icon-180.png, which carries the SVG's hash so the check knows
     // which table rendered it). One table, three products.
     function AppIcon(props) {

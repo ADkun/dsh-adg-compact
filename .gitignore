@@ -1,5 +1,5 @@
 target/
-package/_tmp/
+plugin/_tmp/
 node_modules/
 _tmp/
 dist/

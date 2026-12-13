@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./package/assets/icon.svg" width="96" height="96" alt="">
+<img src="./plugin/assets/icon.svg" width="96" height="96" alt="">
 
 # dsh-adg-compact
 
@@ -53,14 +53,14 @@
 
 ## Install
 
-The plugin entry is the `package/` directory (where `cordis.patch.yml` lives) — whichever way you install, point there. The `#path:package` at the end of the remote address is what points at that subdirectory.
+The plugin entry is the `plugin/` directory (where `cordis.patch.yml` lives) — whichever way you install, point there. The `#path:plugin` at the end of the remote address is what points at that subdirectory.
 
 | Way | What to do |
 | --- | --- |
 | Marketplace · one click | On dsh-market's plugin page, click Install — the entry points at the stable release asset `dsh-adg-compact.tgz`, the same package as the rows below |
-| Settings · remote | Plugins → Add plugin, then enter `https://github.com/ADkun/dsh-adg-compact#path:package` |
+| Settings · remote | Plugins → Add plugin, then enter `https://github.com/ADkun/dsh-adg-compact#path:plugin` |
 | Settings · local | Plugins → Add plugin, then enter the absolute path of the `package` directory |
-| CLI · remote | `dsh plugin add --profile <profile> 'github:ADkun/dsh-adg-compact#path:package'` |
+| CLI · remote | `dsh plugin add --profile <profile> 'github:ADkun/dsh-adg-compact#path:plugin'` |
 | CLI · local | `dsh plugin add --profile <profile> link:<absolute path of the package directory>` |
 
 The plugin also needs a kernel. This npm/git package does not carry `adgc`. With no kernel, a red strip appears above the composer — click Install to fetch it once (about 3 MB, verified, then copied to `~/.dsh/state/dsh-adg-compact/bin`); the next tool call uses it, no DSH restart. Settings → Updates and kernel → Download kernel does the same. It never downloads on its own.

@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PATH_ZH = join(root, 'README.md')
 const PATH_EN = join(root, 'README.en.md')
-const MARK = './package/assets/icon.svg'
+const MARK = './plugin/assets/icon.svg'
 // The switcher is the one pair of links that must differ: each file points at the other.
 const SWITCHER = new Set(['./README.md', './README.en.md'])
 

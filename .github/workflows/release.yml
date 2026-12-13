@@ -52,7 +52,7 @@ jobs:
       - name: The two READMEs still match
         run: node scripts/check-readme-pair.mjs
       - name: Install what the form tests need
-        run: npm ci --prefix package --no-audit --no-fund
+        run: npm ci --prefix plugin --no-audit --no-fund
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -64,7 +64,7 @@ jobs:
       - name: Kernel self-check
         run: ./target/release/adgc selftest
       - name: Plugin tests (they run the binary this job just built)
-        run: node --test "package/test/*.test.mjs"
+        run: node --test "plugin/test/*.test.mjs"
 
   build:
     # A dispatch run stops after verify; only a tag builds and publishes.
@@ -133,12 +133,12 @@ jobs:
       - name: Pack the plugin tarball the update button installs
         run: |
           set -euo pipefail
-          npm ci --prefix package --no-audit --no-fund
+          npm ci --prefix plugin --no-audit --no-fund
           mkdir -p dist
           # MIT carries its notice with every copy, and npm only packs a LICENSE that sits
           # in the package root. The repository keeps the one copy; this puts it in the tgz.
-          cp LICENSE package/LICENSE
-          npm pack ./package --pack-destination dist
+          cp LICENSE plugin/LICENSE
+          npm pack ./plugin --pack-destination dist
       - name: Zip one file per platform and checksum them
         run: |
           set -euo pipefail

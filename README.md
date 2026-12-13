@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./package/assets/icon.svg" width="96" height="96" alt="">
+<img src="./plugin/assets/icon.svg" width="96" height="96" alt="">
 
 # dsh-adg-compact
 
@@ -53,15 +53,15 @@
 
 ## 安装
 
-插件入口是 `package/` 目录（`cordis.patch.yml` 所在处）——无论哪种方式，指到这里即可。远程地址末尾的 `#path:package` 就是指向这个子目录。
+插件入口是 `plugin/` 目录（`cordis.patch.yml` 所在处）——无论哪种方式，指到这里即可。远程地址末尾的 `#path:plugin` 就是指向这个子目录。
 
 | 方式 | 操作 |
 | --- | --- |
 | 市场 · 点击 | dsh-market 的插件页点「安装」——条目指向 Release 里的稳定名 `dsh-adg-compact.tgz`，与下面几条是同一份包 |
-| 设置页 · 远程 | 「插件 → 添加插件」，填 `https://github.com/ADkun/dsh-adg-compact#path:package` |
+| 设置页 · 远程 | 「插件 → 添加插件」，填 `https://github.com/ADkun/dsh-adg-compact#path:plugin` |
 | 设置页 · 本地 | 「插件 → 添加插件」，填 `package` 目录的绝对路径 |
-| 命令行 · 远程 | `dsh plugin add --profile <profile> 'github:ADkun/dsh-adg-compact#path:package'` |
-| 命令行 · 本地 | `dsh plugin add --profile <profile> link:<package 目录绝对路径>` |
+| 命令行 · 远程 | `dsh plugin add --profile <profile> 'github:ADkun/dsh-adg-compact#path:plugin'` |
+| 命令行 · 本地 | `dsh plugin add --profile <profile> link:<plugin 目录绝对路径>` |
 
 装完还要有内核：这份 npm/git 包里不带 `adgc`。缺内核时输入框上方会出现一条红色提示，点「安装」下载一次（约 3 MB，校验后落到 `~/.dsh/state/dsh-adg-compact/bin`），下一次调用工具即生效，不用重启 DSH；也可以到设置页「更新与内核」点「下载内核」。它不会自己下载。
 

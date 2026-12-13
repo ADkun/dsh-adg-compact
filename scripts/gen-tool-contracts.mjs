@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // 五工具契约快照的生成器。
 //
-// 把 package/index.js 里**实际注册给宿主**的 description / parameters / output.schema 抽出来，
-// 写进 package/test/plugin.test.mjs 的 BEGIN/END TOOL_CONTRACTS 之间。改了工具定义就重跑一次，
+// 把 plugin/index.js 里**实际注册给宿主**的 description / parameters / output.schema 抽出来，
+// 写进 plugin/test/plugin.test.mjs 的 BEGIN/END TOOL_CONTRACTS 之间。改了工具定义就重跑一次，
 // 用例随即给出逐字 diff——文案与参数界因此不是"改字不报警"的自由文本。
 //
 //   node scripts/gen-tool-contracts.mjs --write   # 重写快照
@@ -14,10 +14,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { apply } from '../package/index.js'
+import { apply } from '../plugin/index.js'
 
 const root = join(fileURLToPath(new URL('.', import.meta.url)), '..')
-const testPath = join(root, 'package/test/plugin.test.mjs')
+const testPath = join(root, 'plugin/test/plugin.test.mjs')
 const shouldWrite = process.argv.includes('--write')
 
 function snapshotTools() {

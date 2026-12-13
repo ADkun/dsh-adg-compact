@@ -11,7 +11,7 @@ last_reviewed: 2026-12-12
 
 ## JS ↔ 内核的字节接缝
 
-`slim` 一次调用把每个裁剪单元作一条 item 放帧头（`id`、`len` = 该单元 UTF-8 字节数、可选 `exit_code` / `is_recall`），把各单元字节按序拼接放 payload；内核按 `len` 顺序切 payload，回每条单元一个 outcome（`mode` / `before` / `after` / `char_cut`，被削的再带 `len`），并把被削单元的字节按序拼回 payload。这套「顺序 / `len` 是字节数 / `none` 不占字节」的契约收在 `package/lib/slim-protocol.mjs` 两个纯函数：`slimRequest(units, { exitCode, recall })` 负责编码，`slimDecode(body, payload, count)` 负责解码（`id` 与索引不符、`len` 越界、数量或 `mode` 不符都抛，调用方据此跳过这次裁剪而不是拼错字节）。职责分居两侧：削到哪、是否行内 `char_cut` 由内核定；`spill` / 整行退回 / 恢复提示这套处置由 JS 定（只有它知道 session 与免暂存清单）。`is_error` 是内核的后备开关（错误不削），但 JS 侧失败已在入口 `result.isError` 整体拦下，故目前从不逐条下发。
+`slim` 一次调用把每个裁剪单元作一条 item 放帧头（`id`、`len` = 该单元 UTF-8 字节数、可选 `exit_code` / `is_recall`），把各单元字节按序拼接放 payload；内核按 `len` 顺序切 payload，回每条单元一个 outcome（`mode` / `before` / `after` / `char_cut`，被削的再带 `len`），并把被削单元的字节按序拼回 payload。这套「顺序 / `len` 是字节数 / `none` 不占字节」的契约收在 `plugin/lib/slim-protocol.mjs` 两个纯函数：`slimRequest(units, { exitCode, recall })` 负责编码，`slimDecode(body, payload, count)` 负责解码（`id` 与索引不符、`len` 越界、数量或 `mode` 不符都抛，调用方据此跳过这次裁剪而不是拼错字节）。职责分居两侧：削到哪、是否行内 `char_cut` 由内核定；`spill` / 整行退回 / 恢复提示这套处置由 JS 定（只有它知道 session 与免暂存清单）。`is_error` 是内核的后备开关（错误不削），但 JS 侧失败已在入口 `result.isError` 整体拦下，故目前从不逐条下发。
 
 ## 切口标记（模型可见）
 - **分工**：内核只写「切了什么」——一段英文前缀（`… N lines elided …` / `… N chars elided …` / `… N more items …`）紧跟一个机器描述符 `\uE000<kind>:<fields>\uE001`（kind：`L` 原文行范围、`B` 仅块号（派生缓冲区，无原文行号）、`C` 省略字符数、`I` items、`S` 字符串字数；私用区字符，能穿过字节载荷与 JSON 字符串）。**取回提示与最终样式由 JS 渲染**（`index.js` 的 `renderCutMarkers`）——拿得到块号就按 kind 补块号/子区间、拿不到就退回重读或原括号，与「spill / 整行退回 / 恢复提示归 JS」的分工一致。
@@ -26,7 +26,7 @@ last_reviewed: 2026-12-12
 - **lossy 仅在 token 超过 `slimThresholdTokens`（默认 `4096`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
 
 ## PTC（`run_code`）分块
-- **模式前提**：PTC 是一种**呈现模式**——模型只看到 `run_code` 一个工具（值形如 `{logs, result?, sandbox?}`，模型在程序里写 TypeScript 调 `tools.*`），**不是某个预设的名字**。内置 `ptc` 预设用 `dsh-tool-executor-ptc`（`ptc.patch.yml`）取代 `native` 执行器来得到它；自定义预设则用 `@deepseek-ai/dsh-agent-tool-presentation` 的 `mode: ptc`（=`ctx.tools.presentAs('ptc')`）声明——**任意自定义 PTC 预设都同样生效**（本机默认 `adg-ptc` 及其 `-bili`/`-save-token`/`-weave` 等变体都是自定义 PTC 预设，见 `cordis.patch.yml` 的 `selectedDefault: adg-ptc`）。DSH 四个**内置**预设是 `standard`/`minimal`/`cordis`/`ptc`（`@deepseek-ai/dsh-agent-preset-registry` 的 `BUILT_IN_PRESET_KEYS`）。本节减重只按「工具名 `run_code` + `{logs,…}` 值形状」判定（`package/index.js` 的 `runCodeLogs`），与预设名无关。
+- **模式前提**：PTC 是一种**呈现模式**——模型只看到 `run_code` 一个工具（值形如 `{logs, result?, sandbox?}`，模型在程序里写 TypeScript 调 `tools.*`），**不是某个预设的名字**。内置 `ptc` 预设用 `dsh-tool-executor-ptc`（`ptc.patch.yml`）取代 `native` 执行器来得到它；自定义预设则用 `@deepseek-ai/dsh-agent-tool-presentation` 的 `mode: ptc`（=`ctx.tools.presentAs('ptc')`）声明——**任意自定义 PTC 预设都同样生效**（本机默认 `adg-ptc` 及其 `-bili`/`-save-token`/`-weave` 等变体都是自定义 PTC 预设，见 `cordis.patch.yml` 的 `selectedDefault: adg-ptc`）。DSH 四个**内置**预设是 `standard`/`minimal`/`cordis`/`ptc`（`@deepseek-ai/dsh-agent-preset-registry` 的 `BUILT_IN_PRESET_KEYS`）。本节减重只按「工具名 `run_code` + `{logs,…}` 值形状」判定（`plugin/index.js` 的 `runCodeLogs`），与预设名无关。
 - run_code 结果形如 `{ logs: string[], result?, sandbox? }`，模型看到的是一段拼合文本：`logs.join('\n')`、紧随其后渲染后的返回值、（如有）sandbox 提示。
 - **每个 `console.log` 与渲染后的返回值都是独立裁剪单元**，各自按门槛裁、各自 `spill` 成独立块、各自给块号——与标准模式「逐个工具结果各自裁」同一原则；**绝不把整段拼成一块一刀切**。
 - 每个单元都不超门槛时整段原样，不退回「整段一刀」。

@@ -9,7 +9,7 @@ DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成�
 ```sh
 export TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp   # 缺了它 zstd 的链接器会失败
 cargo build --release                               # 内核；改过 Rust 必须先跑，再跑 Node 用例
-node --test package/test/*.test.mjs                 # 插件用例（跑的就是上面那个 exe）
+node --test plugin/test/*.test.mjs                 # 插件用例（跑的就是上面那个 exe）
 cargo test --release                                # Rust 用例
 target/release/adgc.exe selftest                    # 内核自检
 node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（技能装在哪里就换哪里）
@@ -33,16 +33,16 @@ node scripts/check-readme-pair.mjs                  # README 中英两版：标�
 9. **R25 · 内核版本以二进制自报为准，更新的内核必须真的接管运行**：卡片报的版本来自 `adgc --version`（读不出就报读不出，绝不猜）；下载的内核只有严格更新才顶替解析到的那份，显式配置的路径永不被顶替；写盘前先停当前内核进程（下载失败一次都不停；只有占用类错误才再停一次，三次为止，仍不进则交 `kernel-busy`，其余写失败原样上抛），写盘后要能说清那份是否接管（`takeover:false` + 真正在跑的路径，绝不把"下载成功"说成"内核已更新"）。—— 载体 [机检] `update.test` 的内核状态/顶替/停内核/占住重试/未接管五条、`kernel.test` 的 `restart` 三条；[人] M-8。
 10. **R26 · 内核缺了或过期不许静默**：输入框上方必须有那条提示条与唯一的取数入口（只在 `missing`/`stale` + `fix=download` 时出现，平台没有预编译内核或路径被钉死时不出现）；两支按状态换说法，别的都不换——没装＝红条「安装」，过期＝琥珀条「更新」并报出两份版本号（`kernelGap` 一个值决定文案、动词、颜色）。点之前不取任何字节、绝不自动下载；安装中按钮禁用，成功自报「已安装」/「已更新」并在 6 秒后消失，失败按原因说清楚并把按钮按原动词还回来；叉掉即结束，该行每 30 秒复查一次，别处装好或换新的内核下一拍就撤掉它。—— 载体 [机检] `client.test` 的十二条内核提示条用例（另改七处槽位注册断言）；[人] `docs/testing-guide.md` 的 M-18。
 11. **R27 · 提醒是一条渐进升级阶梯：第 1 次软提醒（只问「大阶段是否结束」、绝不说收工）、第 2 次半强制、第 3 次及以后强制；`delay` 把第 2 次提醒推到 `grown×100/p`（p=100 让它直接 fold、p=0 拒绝估值），每折叠周期最多生效一次，半强制触发后不再排期；任何折叠都清空阶梯**。—— 载体 [机检] `plugin.test` 的「the soft reminder fires first, then a delay lands the half-forced second rung」/「delay refuses the two ends and cannot schedule」/「the half-forced rung closes scheduling for the rest of the cycle」、`fold.test` 的「the soft reminder and the delay reply carry real numbers」、`reminder.test` 的「an unknown window falls back to the soft ceiling as the absolute anchor」/「delay before the soft reminder has fired is refused」。
-12. **R28 · 图标只有一份几何**：`scripts/gen-icon.mjs` 的一张表产出三份产物——`package/assets/icon.svg` 给插件页与 README 首屏（宿主把 `package.json` 的 `icon` 读成 data URL；README 顶部引的是同一份矢量，任何 DPR 下都锐利，不另存副本）、`package/assets/icon-180.png` 给市场卡片（位图，市场不收矢量）、`client.js` 的 `MARK` 给设置页（28px 填充版；导航槽与两处 13px 横幅是 `currentColor` 描边版，宿主给导航槽的 size 是 16）。填充与描边共用同一枚标记，坐标不必逐位相同。别手改这三份产物，改表再跑脚本；位图还带 `svg-sha256` 戳，改表不重出 `--png` 会被 `--check` 当场抓住。—— 载体 [机检] `node scripts/gen-icon.mjs --check`；[人] 插件页与设置页各看一眼。
+12. **R28 · 图标只有一份几何**：`scripts/gen-icon.mjs` 的一张表产出三份产物——`plugin/assets/icon.svg` 给插件页与 README 首屏（宿主把 `package.json` 的 `icon` 读成 data URL；README 顶部引的是同一份矢量，任何 DPR 下都锐利，不另存副本）、`plugin/assets/icon-180.png` 给市场卡片（位图，市场不收矢量）、`client.js` 的 `MARK` 给设置页（28px 填充版；导航槽与两处 13px 横幅是 `currentColor` 描边版，宿主给导航槽的 size 是 16）。填充与描边共用同一枚标记，坐标不必逐位相同。别手改这三份产物，改表再跑脚本；位图还带 `svg-sha256` 戳，改表不重出 `--png` 会被 `--check` 当场抓住。—— 载体 [机检] `node scripts/gen-icon.mjs --check`；[人] 插件页与设置页各看一眼。
 
 ## 生效方式
 
 | 改什么 | 怎么生效 | 怎么复核 |
 | --- | --- | --- |
-| `package/index.js` `lib/` | 宿主重新加载插件（新会话或重启 dsh） | `node --test package/test/*.test.mjs`；真机折一次看日志 |
+| `plugin/index.js` `lib/` | 宿主重新加载插件（新会话或重启 dsh） | `node --test plugin/test/*.test.mjs`；真机折一次看日志 |
 | 配置项（schema 里的键） | 即时生效：插件每次读配置都现取，不用重启 | 同一会话里改一次值，再让一次调用经过它 |
 | `crates/**` | `cargo build --release`；内核按 `sha256` 前 12 位 stage 成新副本，下次 spawn 自动换 | `cargo test --release`、`selftest`；真机日志里的副本哈希 |
-| `package/client.js` | web GUI 刷新页面即生效 | `client.test`；设置页点开看一遍 |
+| `plugin/client.js` | web GUI 刷新页面即生效 | `client.test`；设置页点开看一遍 |
 | `docs/**` | 无需发布 | `check-docs` 退出码 0 |
 
 配置改动是唯一不需要重载的一类：`resolveConfig` 返回的是 getter，读的是宿主当下的值。`binary` 与 `archive` 例外——它们是内核启动参数，改完要重新加载插件。
@@ -51,7 +51,7 @@ node scripts/check-readme-pair.mjs                  # README 中英两版：标�
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test package/test/*.test.mjs` | 310 通过、0 失败 |
+| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 310 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 95 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
@@ -73,7 +73,7 @@ node scripts/check-readme-pair.mjs                  # README 中英两版：标�
 
 ## 能力边界
 
-- 提供 `ctx.compaction`：薄适配层（`package/lib/compaction-engine.mjs`）把官方 CompactionEngine 契约接到与 `fold` 工具同一条折叠路径；`compaction-basic` 整体让位（契约规定每个 context 只加载一个引擎）。接缝包解析不到时引擎不注册，五工具与自动行为照常。
+- 提供 `ctx.compaction`：薄适配层（`plugin/lib/compaction-engine.mjs`）把官方 CompactionEngine 契约接到与 `fold` 工具同一条折叠路径；`compaction-basic` 整体让位（契约规定每个 context 只加载一个引擎）。接缝包解析不到时引擎不注册，五工具与自动行为照常。
 - `/hotfold` 与 `/coldfold` 命令只在宿主提供 `commands` 注册表时就地注册，缺席即静默不注册——五工具与自动行为不受影响。
 - 不做请求级成本账（`acp_cache` 那类）；`budget` 只回答占用、归档与保护窗口。
 - 不改工具的规范 `value`，只改模型读到的那段文字。

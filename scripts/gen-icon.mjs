@@ -29,9 +29,9 @@ import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-const svgPath = join(root, 'package', 'assets', 'icon.svg')
-const pngPath = join(root, 'package', 'assets', 'icon-180.png')
-const clientPath = join(root, 'package', 'client.js')
+const svgPath = join(root, 'plugin', 'assets', 'icon.svg')
+const pngPath = join(root, 'plugin', 'assets', 'icon-180.png')
+const clientPath = join(root, 'plugin', 'client.js')
 const BEGIN = '    // <icon:begin>'
 const END = '    // <icon:end>'
 
@@ -189,7 +189,7 @@ function renderPng() {
     'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
   ].filter((p) => p && existsSync(p))
   if (candidates.length === 0) {
-    console.error('no Chrome or Edge found - set CHROME=<path to one> and rerun, or render package/assets/icon.svg by hand')
+    console.error('no Chrome or Edge found - set CHROME=<path to one> and rerun, or render plugin/assets/icon.svg by hand')
     process.exit(2)
   }
   const { width, height } = FILLED.tile
@@ -221,8 +221,8 @@ const problems = []
 // 1. The SVG the plugin page and the marketplace share.
 const svg = svgSource()
 if (check) {
-  if (!existsSync(svgPath)) problems.push('package/assets/icon.svg is missing')
-  else if (readFileSync(svgPath, 'utf8') !== svg) problems.push('package/assets/icon.svg drifted from the table')
+  if (!existsSync(svgPath)) problems.push('plugin/assets/icon.svg is missing')
+  else if (readFileSync(svgPath, 'utf8') !== svg) problems.push('plugin/assets/icon.svg drifted from the table')
 } else {
   mkdirSync(dirname(svgPath), { recursive: true })
   writeFileSync(svgPath, svg, 'utf8')
@@ -233,7 +233,7 @@ const file = readFileSync(clientPath, 'utf8')
 const beginIdx = file.indexOf(BEGIN)
 const endIdx = file.indexOf(END)
 if (beginIdx < 0 || endIdx < 0 || endIdx < beginIdx) {
-  console.error('icon markers not found in package/client.js')
+  console.error('icon markers not found in plugin/client.js')
   process.exit(2)
 }
 const blockStart = beginIdx
@@ -241,7 +241,7 @@ const blockEnd = endIdx + END.length
 const current = file.slice(blockStart, blockEnd)
 const source = clientBlockSource()
 if (check) {
-  if (current !== source) problems.push('package/client.js MARK block drifted from the table')
+  if (current !== source) problems.push('plugin/client.js MARK block drifted from the table')
 } else if (current !== source) {
   writeFileSync(clientPath, file.slice(0, blockStart) + source + file.slice(blockEnd), 'utf8')
 }
@@ -249,13 +249,13 @@ if (check) {
 // 3. The raster: the marketplace takes a bitmap, and a browser is the only rasteriser here.
 if (process.argv.includes('--png') && !check) renderPng()
 const size = pngSize(pngPath)
-if (!size) problems.push('package/assets/icon-180.png is missing or is not a PNG')
+if (!size) problems.push('plugin/assets/icon-180.png is missing or is not a PNG')
 else if (size.width !== FILLED.tile.width || size.height !== FILLED.tile.height) {
-  problems.push(`package/assets/icon-180.png is ${size.width}x${size.height}, the market takes ${FILLED.tile.width}x${FILLED.tile.height}`)
+  problems.push(`plugin/assets/icon-180.png is ${size.width}x${size.height}, the market takes ${FILLED.tile.width}x${FILLED.tile.height}`)
 } else {
   const stamp = pngStamp(pngPath)
-  if (!stamp) problems.push('package/assets/icon-180.png carries no svg-sha256 stamp - re-render it: node scripts/gen-icon.mjs --png')
-  else if (stamp !== sha256(svg)) problems.push('package/assets/icon-180.png was rendered from another table - re-render it: node scripts/gen-icon.mjs --png')
+  if (!stamp) problems.push('plugin/assets/icon-180.png carries no svg-sha256 stamp - re-render it: node scripts/gen-icon.mjs --png')
+  else if (stamp !== sha256(svg)) problems.push('plugin/assets/icon-180.png was rendered from another table - re-render it: node scripts/gen-icon.mjs --png')
 }
 
 // 4. The README's first line is the one place the mark is shown by reference instead of by
@@ -264,7 +264,7 @@ else if (size.width !== FILLED.tile.width || size.height !== FILLED.tile.height)
 const readmePath = join(root, 'README.md')
 const readme = existsSync(readmePath) ? readFileSync(readmePath, 'utf8') : ''
 const readmeImgs = [...readme.matchAll(/<img\b[^>]*>/gi)].map((m) => /src="([^"]+)"/.exec(m[0])?.[1] ?? '')
-const markSrc = './package/assets/icon.svg'
+const markSrc = './plugin/assets/icon.svg'
 const BADGE = 'https://img.shields.io/'
 if (!readme) problems.push('README.md is missing - it is where the mark is shown to visitors')
 else if (readmeImgs.length === 0) problems.push('README.md shows no image - the mark belongs at its top')
@@ -278,7 +278,7 @@ else if (readmeImgs[0] !== markSrc) {
 
 // 5. And no second copy of the mark anywhere in the tree: the table writes two files, full stop.
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'target', '_tmp', '.dk'])
-const EXPECTED_FILES = ['package/assets/icon.svg', 'package/assets/icon-180.png']
+const EXPECTED_FILES = ['plugin/assets/icon.svg', 'plugin/assets/icon-180.png']
 function markedFiles(dir, found = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name)

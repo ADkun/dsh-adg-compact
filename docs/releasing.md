@@ -16,13 +16,13 @@ last_reviewed: 2026-12-13
 | 位置 | 谁写 | 谁校验 |
 | --- | --- | --- |
 | `Cargo.toml` 的 `[workspace.package].version` | 人，唯一的真相源 | `scripts/check-version.mjs`，CI 第一道 |
-| `package/package.json` 的 `version` | `node scripts/check-version.mjs --sync` 生成，不手改 | 同一个脚本 |
-| `package/package-lock.json` 的根版本（顶层 `version` 与 `packages[""].version`） | 同一条 `--sync` 一并写，不手改 | 同一个脚本 |
+| `plugin/package.json` 的 `version` | `node scripts/check-version.mjs --sync` 生成，不手改 | 同一个脚本 |
+| `plugin/package-lock.json` 的根版本（顶层 `version` 与 `packages[""].version`） | 同一条 `--sync` 一并写，不手改 | 同一个脚本 |
 | git Tag `vX.Y.Z` | 人打 | CI 的 verify 阶段拿它和上面各处比对 |
 
 每个 `crates/*/Cargo.toml` 必须写 `version.workspace = true`——脚本会遍历 `crates/` 逐个检查，拒绝任何硬编码的 crate 版本。这样一次发布不可能发出两个版本号。
 
-插件**不发 npm 包**：没有 `npm publish` 这一步，`package/` 也不进 npm registry，只把 `dsh-adg-compact-<版本>.tgz` 挂在 Release 上给设置页自更新。但仓库里 `package/` 的版本仍随每次发版一起走——`package.json` 与 `package-lock.json` 的根版本都由 `--sync` 同时更新、由同一脚本校验；`package-lock.json` 自报的两个根版本（顶层 `version` 与 `packages[""].version`）会一起改，避免它悄悄停在旧版本。
+插件**不发 npm 包**：没有 `npm publish` 这一步，`plugin/` 也不进 npm registry，只把 `dsh-adg-compact-<版本>.tgz` 挂在 Release 上给设置页自更新。但仓库里 `plugin/` 的版本仍随每次发版一起走——`package.json` 与 `package-lock.json` 的根版本都由 `--sync` 同时更新、由同一脚本校验；`package-lock.json` 自报的两个根版本（顶层 `version` 与 `packages[""].version`）会一起改，避免它悄悄停在旧版本。
 
 用户拿到它的入口有两个，同一份字节：**dsh-market 的条目**（它的 `tarball` 指向 `https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz`，一个不带版本号的稳定名，写一次就再不随版本改）与**设置页的自更新**（认版本名那份 tgz）。流水线因此每次多挂一份稳定名副本，但只把版本名那份算进 `SHA256SUMS.txt`。
 
@@ -30,7 +30,7 @@ last_reviewed: 2026-12-13
 
 稳定名换来的是「市场条目写一次、此后不必每版再来提 PR」，代价只有一处：**目录里这一条的 `version` 字段是空的，卡片上不显示版本号**（列表构建只从 npm 或钉死 tag 的 tarball 里取版本；不发 npm 的条目一律如此，不是本条目特有的缺陷）。
 
-更新能力不受影响，但走的是另一条路：dsh-market 对「按 URL 装」的插件单独有一套判定（v1.88 的 `lib/release-updates.js`）——条目的 tarball 只要是 `releases/latest/download/<asset>.tgz` 这个**浮动**形状，它就 HEAD `github.com/<repo>/releases/latest`，从 302 的 Location 里取出 tag（要求形如 `v1.2.3`），读该 tag 下的 `package/package.json` 校验 `name` 对得上、`version` 与 tag 一致，再把升级目标换成 `releases/download/<tag>/<asset>` 与已装版本比较。v0.21.1 对着真实 Release 实测：别名条目解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`，版本判为 `0.21.1`。
+更新能力不受影响，但走的是另一条路：dsh-market 对「按 URL 装」的插件单独有一套判定（v1.88 的 `lib/release-updates.js`）——条目的 tarball 只要是 `releases/latest/download/<asset>.tgz` 这个**浮动**形状，它就 HEAD `github.com/<repo>/releases/latest`，从 302 的 Location 里取出 tag（要求形如 `v1.2.3`），读该 tag 下的 `plugin/package.json` 校验 `name` 对得上、`version` 与 tag 一致，再把升级目标换成 `releases/download/<tag>/<asset>` 与已装版本比较。v0.21.1 对着真实 Release 实测：别名条目解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`，版本判为 `0.21.1`。
 
 所以稳定名不只是给人复制的地址：它同时是「市场认可的形状」和升级目标里的文件名。**别把条目改成钉死版本号**——钉死之后这套判定直接解不出（实测返回 `null`），市场从此不再检查这一条的更新，而卡片上那点版本号并不值得这个代价。
 
@@ -47,15 +47,15 @@ last_reviewed: 2026-12-13
 5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；插件 tgz 里有 `LICENSE`；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
 6. **干净 profile 装一遍**：市场那条入口和设置页自更新不是同一条路——市场装的是稳定名那个 URL，只有这一步能证明它真能装上。
    `dsh plugin --profile <新名字> add https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz` 应落在这次发布的版本号上，且不需要 `allowBuilds` 授权；再 `dsh --profile <新名字> --dump-config` 里 `dsh-adg-compact` 已挂载、`compaction-basic` 让位。已有 `link:` 的开发树不算数，那个 profile 留着当下一版的试验田就行。
-7. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `package/bin/`），起一个 headless 会话折一次。
+7. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `plugin/bin/`），起一个 headless 会话折一次。
 
 ## CI 的三个阶段
 
 | 阶段 | 机器 | 做什么 | 失败通常意味着 |
 | --- | --- | --- | --- |
-| verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix package`；`node --test "package/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
+| verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix plugin`；`node --test "plugin/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `package/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./package` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
 
 插件用例只在 verify 跑一次（Linux）；Windows、Linux、macOS x86_64 各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。macOS arm64 在 Intel runner 上交叉编译，无法本机执行，改用 `lipo -archs` 确认产物真是 arm64。
 
@@ -80,8 +80,8 @@ last_reviewed: 2026-12-13
 
 ## 安装一份发布二进制
 
-- **验收发布二进制**：把配置项 `binary` 指向解压出的绝对路径——它是候选顺序的第一位。别只看 `package/bin/`：同一台机器上若存在本地 `target/release/`，那一档会抢先，你测到的其实是自己刚编的版本。
-- 只有目标机没有本地 `target/` 时，放进 `package/bin/` 才会被选中（它排在 `target/debug` 之后、`PATH` 之前）。
+- **验收发布二进制**：把配置项 `binary` 指向解压出的绝对路径——它是候选顺序的第一位。别只看 `plugin/bin/`：同一台机器上若存在本地 `target/release/`，那一档会抢先，你测到的其实是自己刚编的版本。
+- 只有目标机没有本地 `target/` 时，放进 `plugin/bin/` 才会被选中（它排在 `target/debug` 之后、`PATH` 之前）。
 - macOS / Linux 解压后记得 `chmod +x`（CI 打包时已带上可执行位，个别解压工具会丢）。
 - 无论放哪，插件都会先把它 stage 到 `~/.dsh/state/dsh-adg-compact/bin` 再运行：工作区里的可执行文件会以受限身份被拉起，写 `~/.dsh` 一律"拒绝访问"（设计里的 I21）。
 - **设置页的两个动作**：内核行报的是 `bin/adgc` 自己 `--version` 的版本，缺内核时显示「下载内核」、比插件旧时显示「更新内核」，两者都按 asset digest（缺失时 SHA256SUMS）校验后放进上述 `bin/`，写完停一次内核子进程让新的接管（不需要重启宿主）；配置里钉死了「内核二进制路径」时只给说明、不给按钮，属预期行为。插件行是「检查更新 / 更新到 vX」：下载插件 tgz、校验后替换安装副本，然后要求重启。开发者本地的 `link:` 安装与含 `.git` 的源码树会被拒绝，同属预期行为。
@@ -114,7 +114,7 @@ last_reviewed: 2026-12-13
 
 ## 首发之后仍欠什么
 
-- **v0.1.0 已发布**（2026-12-09）：四平台 zip 与 `SHA256SUMS.txt` 齐备，校验和全部对得上；Windows 资产解压后 `adgc selftest` 14/14 通过，Unix 资产保留 0755 可执行位。这次踩过的两个坑已写进 CI：Node 22 不认 `node --test <目录>`（改文件 glob）、表单用例缺 `@deepseek-ai/schemastery`（verify 先 `npm ci --prefix package`）。
+- **v0.1.0 已发布**（2026-12-09）：四平台 zip 与 `SHA256SUMS.txt` 齐备，校验和全部对得上；Windows 资产解压后 `adgc selftest` 14/14 通过，Unix 资产保留 0755 可执行位。这次踩过的两个坑已写进 CI：Node 22 不认 `node --test <目录>`（改文件 glob）、表单用例缺 `@deepseek-ai/schemastery`（verify 先 `npm ci --prefix plugin`）。
 - **v0.2.0 已发布**（2026-12-09）：四平台 zip、插件 `dsh-adg-compact-0.2.0.tgz` 与 `SHA256SUMS.txt` 齐全，校验和全对；Windows 资产 `selftest` 14/14，两个 macOS 产物经 Mach-O 头确认分别为 arm64 / x86_64，Linux 产物为 ELF。发布路径踩过两个坑：publish 先下载 artifacts 再 checkout 会被 `clean:true` 删掉，macOS arm runner 排队 15 分钟会被取消（改在 Intel runner 交叉编译并用 `lipo` 验架构）。
 - **v0.2.0 起**：Release 必须同时带插件 tgz，设置页才能自更新；`publish` 已加 `npm pack`，验收时把 tgz 也列入清单。
 - **v0.18.1 已发布**（2026-12-12）：五个内部重构（提醒模块 / 22 键配置单一描述源 / 折叠裁决 `plan.mjs` / slim 字节接缝 `slim-protocol.mjs` / 内核提示条 `kernelBannerView`）后首发；四平台 zip + 插件 `dsh-adg-compact-0.18.1.tgz` + `SHA256SUMS.txt` 齐全，Windows 资产校验和一致、`selftest` 14/14。踩坑：版本 bump 后忘更新 `Cargo.lock`，verify 因 `--locked` 失败（已补进「一次发布」第 2 步）。
@@ -138,7 +138,7 @@ last_reviewed: 2026-12-13
 | 某平台编译失败，其余绿 | 该死平台的 build job 日志；常见是缺系统库（`rusqlite` 用 bundled，`zstd` 自带源码）或 runner 镜像过期 |
 | Release 没有资产 | publish job：`gh release create` 的权限（`contents: write`）与资产路径 |
 | publish 重跑报 Release 已存在 | 已有兜底：存在则 `gh release upload --clobber`；若仍失败看 gh 鉴权与 tag 名 |
-| verify 卡在 `npm ci --prefix package` | registry 可达性与鉴权；版本锁在 `package-lock.json`，不要手改 |
+| verify 卡在 `npm ci --prefix plugin` | registry 可达性与鉴权；版本锁在 `package-lock.json`，不要手改 |
 | 本地 Windows 构建报 LNK1104 | 只影响本地：把 `TMP` / `TEMP` 指进 `_tmp/`，CI 不需要 |
 | 设置页更新报 checksum mismatch | 下载的资产与 `SHA256SUMS.txt` 不一致：看是否镜像返回了旧内容，重试或临时设 `ADGC_GITHUB_MIRRORS` 为空只走直连 |
 | 「更新」按钮说 dev-link | 当前是 `link:` 安装或源码树：这是拒绝覆盖开发树的预期行为，用 `git` 更新 |

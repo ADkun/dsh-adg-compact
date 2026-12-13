@@ -10,7 +10,7 @@ last_reviewed: 2026-12-12
 [testing-guide](testing-guide.md) 的 M-1（真机折一次、平台读取器能续接）可以在一个**独立 headless 实例**里跑，不动你在用的 web GUI。下列步骤于 2026-12-12 在 Windows 本机复现通过。
 
 ## 前置
-- 一个已 `link:` 装本仓库 `package/` 的 headless profile。本机用 `adgtry`（`~/.dsh/profiles/adgtry`：`package.json` 依赖 `dsh-adg-compact: link:.../package`，bundles 含 `@deepseek-ai/dsh-headless`；`cordis.patch.yml` 配 Magpie 模型）。换机器就在 `~/.dsh/profiles` 下备一个等价的。
+- 一个已 `link:` 装本仓库 `plugin/` 的 headless profile。本机用 `adgtry`（`~/.dsh/profiles/adgtry`：`package.json` 依赖 `dsh-adg-compact: link:.../plugin`，bundles 含 `@deepseek-ai/dsh-headless`；`cordis.patch.yml` 配 Magpie 模型）。换机器就在 `~/.dsh/profiles` 下备一个等价的。
 - `MAGPIE_GATEWAY_KEY` 已设，`http://127.0.0.1:3425/v1/models` 返回 200。
 
 ## 压低阈值（短会话才折得动）
@@ -27,7 +27,7 @@ last_reviewed: 2026-12-12
 
 ## 跑一次折叠
 ```sh
-dsh adgtry --patch _tmp/real/patch.yml "read package/package.json 与 package/lib/config.mjs；调用 fold，focus='adgtry real fold probe'；拒绝就再读 docs/design.md 再折；最终只输出最后一次 fold 的原文"
+dsh adgtry --patch _tmp/real/patch.yml "read plugin/package.json 与 plugin/lib/config.mjs；调用 fold，focus='adgtry real fold probe'；拒绝就再读 docs/design.md 再折；最终只输出最后一次 fold 的原文"
 ```
 期望尾行形如 `folded N messages (turn T): A → B tokens, original in b<id>`。
 

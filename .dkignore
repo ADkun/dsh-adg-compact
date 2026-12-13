@@ -3,7 +3,7 @@
 _tmp/
 target/
 node_modules/
-package/_tmp/
+plugin/_tmp/
 Cargo.lock
 dist/
 
