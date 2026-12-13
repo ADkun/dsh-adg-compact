@@ -728,7 +728,7 @@ test('the advanced block starts collapsed and holds the knobs nobody touches', (
   const section = registered.find((entry) => entry.meta.name === 'settings.section')
   const props = Object.assign({ t: (key) => key }, section.meta.inject())
   const render = () => section.component(props)
-  const MOVED = ['protectMessages', 'noticeStep', 'retainRatio']
+  const MOVED = ['protectMessages', 'noticeStep', 'thresholdRatio', 'retainRatio']
 
   const collapsed = renderToText(render()).join('')
   assert.match(collapsed, /advanced/, 'the block is on screen, to be opened')

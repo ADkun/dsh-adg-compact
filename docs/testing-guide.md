@@ -2,7 +2,7 @@
 title: dsh-adg-compact 测试与验证
 owner: adg
 status: current
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-13
 ---
 
 # 测试与验证
@@ -13,7 +13,7 @@ last_reviewed: 2026-12-12
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 311 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 315 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -133,9 +133,9 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
 | T-S01 | 软提醒（第 1 档） | 增长到软首阈值即发一条英文软提醒；软提醒只作第 1 次、同档一次性 | I51 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」；`fold.test`「the soft reminder and the delay reply carry real numbers」 |
-| T-S02 | delay | 1–99% 把第 2 次（半强制）提醒重排为 grown×100/p 并按新阈值触发；仅在软提醒之后、每周期最多一次；100 回 fold、0 拒绝估值、非数字报错 | I53 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」/「delay refuses the two ends and cannot schedule」 |
+| T-S02 | delay | 1–99% 把第 2 次（半强制）提醒重排为 grown×100/p 并按新阈值触发；仅在软提醒之后、每周期最多一次；100 回 fold、0 拒绝估值、非数字报错；投影落点（基线+next）超过强制折叠/压缩引擎阈值则拒绝并给出可填完成度区间与拆细建议（窗口未知不设此限） | I53 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」/「delay refuses the two ends and cannot schedule」/「delay refuses a projection past the forced-fold / engine ceiling, and a fitting share still schedules」 |
 | T-S03 | 升级与关闭排期 | 未 delay 则按 T1+step 升到半强制、再每 step 升强制；半强制后 delay 一律拒绝 | I51 / I52 | `plugin.test`「the unheeded ladder escalates soft, half-forced, then forced」/「the half-forced rung closes scheduling for the rest of the cycle」/「delay after the second rung reports scheduling is closed」 |
-| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I54 | `reminder.test`（14 例） |
+| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I54 | `reminder.test`（17 例） |
 | T-S05 | 窗口未知 | measure 的 window=0 时 T1=softGrowthCeiling、step=T1、forceFoldAt 不生效、文案省百分比 | I31 | `reminder.test`「an unknown window falls back to the soft ceiling as the absolute anchor」 |
 
 ### 摘要请求

@@ -1658,7 +1658,8 @@ function budgetTool({ cfg, kernel, meter }) {
  * with the growth baseline (persisted, cleared by any fold). p=0 cannot project (no
  * divide by zero) and p=100 means done - both tell the model what to do instead of
  * scheduling. It works at most once per fold cycle: after the half-forced reminder
- * fires, scheduling is closed and delay can only send the model to fold.
+ * fires, scheduling is closed and delay can only send the model to fold. A projection
+ * past the forced-fold / compaction-engine ceiling is refused rather than clamped.
  */
 function delayTool({ reminder }) {
   return {
@@ -1668,7 +1669,9 @@ function delayTool({ reminder }) {
       'can land at its projected end - you may schedule this only once per fold cycle. A big stage is ' +
       'one coherent unit of work a request breaks into - for example, in a feature change, modify / ' +
       'test / docs / commit / release / wrap-up are each a big stage. percent = completion of the ' +
-      'current big stage, 0-100 (100 = done, call fold instead).',
+      'current big stage, 0-100 (100 = done, call fold instead). The projected end cannot pass the ' +
+      'forced-fold / compaction-engine threshold - a share that would project beyond it is refused, ' +
+      'with the smallest share that fits, so split an oversized stage and retry.',
     parameters: {
       type: 'object',
       additionalProperties: false,

@@ -396,7 +396,7 @@ const TOOL_CONTRACTS = {
     }
   },
   delay: {
-    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work a request breaks into - for example, in a feature change, modify / test / docs / commit / release / wrap-up are each a big stage. percent = completion of the current big stage, 0-100 (100 = done, call fold instead).',
+    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work a request breaks into - for example, in a feature change, modify / test / docs / commit / release / wrap-up are each a big stage. percent = completion of the current big stage, 0-100 (100 = done, call fold instead). The projected end cannot pass the forced-fold / compaction-engine threshold - a share that would project beyond it is refused, with the smallest share that fits, so split an oversized stage and retry.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1227,6 +1227,23 @@ test('delay after the second rung reports scheduling is closed', async (t) => {
   const res = await tools.get('delay').execute({ percent: 50 }, { agent })
   assert.equal(res.recorded, false)
   assert.match(res.detail, /half-forced reminder has already fired/)
+})
+
+test('delay refuses a projection past the forced-fold / engine ceiling, and a fitting share still schedules', async (t) => {
+  const readings = { tokens: 1000, window: 300000 }           // ceiling 80% = 240,000
+  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  const agent = { session: { surface: { nodes: [] } } }
+  await settle(handlers, agent)
+  readings.tokens = 31000                                      // soft rung (grown 30k)
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Soft reminder 1:/)
+  readings.tokens = 40000                                      // grown 39,000
+  const over = await tools.get('delay').execute({ percent: 10 }, { agent })
+  assert.equal(over.recorded, false)
+  assert.match(over.detail, /ceiling/)
+  assert.match(over.detail, /17%-99%/)
+  const ok = await tools.get('delay').execute({ percent: 25 }, { agent })
+  assert.equal(ok.recorded, true)
+  assert.equal(ok.next_threshold, 156000)                     // 39,000*100/25
 })
 
 test('above the forced-fold ceiling the ladder stays quiet', async (t) => {

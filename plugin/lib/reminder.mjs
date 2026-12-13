@@ -169,6 +169,36 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     return cfg.noticeStep > 0 ? Math.min(cfg.noticeStep, first) : Math.max(1, Math.round(first))
   }
 
+  /**
+   * The absolute token ceiling the next reminder must land strictly below: the
+   * smaller of the two occupancy shares of the window - the forced fold (forceFoldAt,
+   * the pre-step last resort) and the compaction engine's own threshold
+   * (thresholdRatio). advance goes silent once tokens/window reaches forceFoldAt and
+   * the engine compacts at thresholdRatio, so a reminder scheduled at or past this
+   * line would never fire and would waste the cycle's one delay. An unknown window
+   * (window 0) leaves the shares uncomputable, so there is no ceiling to apply (I31):
+   * the same rule that skips forceFoldAt.
+   */
+  function delayCeiling(window) {
+    if (!(window > 0)) return 0
+    const shares = [Number(cfg.forceFoldAt), Number(cfg.thresholdRatio)].filter((s) => Number.isFinite(s) && s > 0)
+    if (shares.length === 0) return 0
+    return Math.floor(Math.min(...shares) * window)
+  }
+
+  /**
+   * The smallest integer completion share p in 1..100 with round(grown*100/p) strictly
+   * below limitGrown (the growth still available before the ceiling); 0 when none
+   * fits. Used only to tell the model the least it can report after a refusal.
+   */
+  function minShareToFit(grown, limitGrown) {
+    if (!(limitGrown > 0)) return 0
+    let p = Math.floor((grown * 100) / limitGrown) + 1
+    if (p < 1) p = 1
+    while (p <= 100 && Math.round((grown * 100) / p) >= limitGrown) p += 1
+    return p <= 100 ? p : 0
+  }
+
   /** A manual half-forced threshold is configured when either value is above zero. */
   function manualForced() {
     return (Number(cfg.halfForcedRatio) || 0) > 0 || (Number(cfg.halfForcedCeiling) || 0) > 0
@@ -264,7 +294,10 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
    * 1-100) and re-time the SECOND reminder to the projected stage end
    * (grown * 100 / percent). Effective at most once per cycle, only before the
    * second reminder fires; afterwards it is refused so the ladder cannot be
-   * delayed forever. p=100 means done (fold), p=0 cannot project.
+   * delayed forever. p=100 means done (fold), p=0 cannot project. A projection
+   * that would reach past the reminder ceiling (the smaller of the forced-fold and
+   * compaction-engine shares of the window) is refused with the completion share
+   * that would fit - never silently clamped, so the model learns the ceiling.
    */
   async function delay(session, percent) {
     const p = percent
@@ -288,6 +321,34 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     const grown = (Number(m.tokens) || 0) - Number(state.tokens || 0)
     if (grown <= 0) return { recorded: false, percent: p, detail: delayRefusal('no-growth') }
     const next = Math.round(grown * 100 / p)
+    // The next reminder fires when growth reaches `next`, i.e. at absolute tokens
+    // `baseline + next`. That landing must stay strictly below the ceiling where the
+    // forced fold (forceFoldAt) or compaction engine (thresholdRatio) takes over - the
+    // reminder is silent at/after it - or the half-forced rung would never fire and the
+    // cycle's one delay would be spent for nothing. The ceiling is an absolute
+    // occupancy; the growth still allowed is that ceiling minus the current baseline.
+    // A refusal never spends the one delay, so a stage that does fit can retry.
+    const thresholdAbs = delayCeiling(Number(m.window) || 0)
+    if (thresholdAbs > 0) {
+      const baseline = Number(state.tokens || 0)
+      const limitGrown = thresholdAbs - baseline // exclusive: baseline + next must stay < thresholdAbs
+      if (next >= limitGrown) {
+        const common = {
+          grown,
+          baseline: Math.max(0, baseline),
+          currentAbs: baseline + grown,
+          thresholdAbs,
+          window: Number(m.window) || 0,
+          forcePercent: Math.round((Number(cfg.forceFoldAt) || 0) * 100),
+          enginePercent: Math.round((Number(cfg.thresholdRatio) || 0) * 100),
+        }
+        const minPercent = minShareToFit(grown, limitGrown)
+        if (minPercent >= 1 && minPercent <= 99) {
+          return { recorded: false, percent: p, detail: delayRefusal('over-ceiling', { ...common, landing: baseline + next, minPercent }) }
+        }
+        return { recorded: false, percent: p, detail: delayRefusal('over-ceiling-past', common) }
+      }
+    }
     state.next = next
     state.delayed = true
     await persist(session)

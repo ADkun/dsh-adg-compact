@@ -88,6 +88,48 @@ test('delay refuses the two ends and reports why, without scheduling', async () 
   assert.match((await m.reminder.delay(m.session, 0)).detail, /0% cannot project/)
 })
 
+test('a delay projection past the reminder ceiling is refused with the share that fits', async () => {
+  // window 300k, forceFoldAt 0.8 -> ceiling 240,000 tokens of growth.
+  const m = mount()
+  m.set(10000); await m.reminder.advance(m.session)          // seed
+  m.set(10000 + 30000); await m.reminder.advance(m.session)  // soft fires (grown 30k)
+  m.set(10000 + 39000)                                        // grown 39,000
+  const over = await m.reminder.delay(m.session, 10)          // 39,000*100/10 = 390,000 > 240,000
+  assert.equal(over.recorded, false)
+  assert.match(over.detail, /past the/)
+  assert.match(over.detail, /17%-99%/)                        // smallest fitting share = 17%
+  // The refused attempt did not spend the one delay: a fitting share still schedules.
+  const ok = await m.reminder.delay(m.session, 20)            // 39,000*100/20 = 195,000 <= 240,000
+  assert.equal(ok.recorded, true)
+  assert.equal(ok.next_threshold, 195000)
+})
+
+test('the reminder ceiling subtracts the baseline: a projection that would land past the forced fold is refused', async () => {
+  // window 300k -> absolute ceiling 240,000; baseline 120,000 -> only 120,000 growth fits.
+  const m = mount()
+  m.set(120000); await m.reminder.advance(m.session)          // seed baseline 120,000
+  m.set(120000 + 30000); await m.reminder.advance(m.session)  // soft fires (grown 30k)
+  m.set(120000 + 40000)                                        // grown 40,000
+  const over = await m.reminder.delay(m.session, 30)           // next 133,333 -> lands 253,333 >= 240,000
+  assert.equal(over.recorded, false)
+  assert.match(over.detail, /past the/)
+  const ok = await m.reminder.delay(m.session, 34)             // next 117,647 -> lands 237,647 < 240,000
+  assert.equal(ok.recorded, true)
+  assert.equal(ok.next_threshold, 117647)
+})
+
+test('a delay on a stage already past the ceiling can only fold', async () => {
+  const m = mount({})
+  m.metrics.window = 100000                                   // ceiling = 80% = 80,000
+  m.set(10000); await m.reminder.advance(m.session)           // seed; T1 = 10,000
+  m.set(10000 + 10000); await m.reminder.advance(m.session)   // soft at T1
+  m.set(10000 + 90000)                                        // grown 90,000 > 80,000
+  const d = await m.reminder.delay(m.session, 50)
+  assert.equal(d.recorded, false)
+  assert.match(d.detail, /already grown/)
+  assert.match(d.detail, /Fold now/)
+})
+
 test('at forceFoldAt the ladder stays silent even past its threshold', async () => {
   const m = mount({})
   m.metrics.window = 100000

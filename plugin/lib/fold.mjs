@@ -608,7 +608,8 @@ export function delayText({ percent, grown, next }) {
  * What `delay` says when it cannot schedule the next soft reminder. One home for the
  * wording, next to delayText: the reminder module decides when to refuse, this says how.
  */
-export function delayRefusal(kind) {
+export function delayRefusal(kind, info) {
+  const d = info || {}
   switch (kind) {
     case 'disabled': return 'The plugin is disabled.'
     case 'too-early': return 'No reminder has fired yet this cycle - keep working; when the soft reminder comes, answer it with fold or delay.'
@@ -619,6 +620,8 @@ export function delayRefusal(kind) {
     case 'zero': return '0% cannot project the stage length - give an estimate of 1-100, or fold if the stage is actually done.'
     case 'no-growth': return 'Nothing has accumulated since the last fold to project the stage - keep working.'
     case 'no-baseline': return 'No growth baseline for this session yet.'
+    case 'over-ceiling': return 'Projecting that share would put the next reminder at ~' + fmt(d.landing) + ' tokens - past the ~' + fmt(d.thresholdAbs) + '-token ceiling (the smaller of the forced-fold ' + d.forcePercent + '% and compaction-engine ' + d.enginePercent + '% of the ' + fmt(d.window) + '-token window). You are at ~' + fmt(d.currentAbs) + ' tokens in context (' + fmt(d.grown) + ' grown on a ' + fmt(d.baseline) + ' baseline), so report ' + d.minPercent + '%-99% of the big stage done (100% means the stage is finished - call fold instead); anything lower projects a longer stage. Split the work into a smaller stage and call delay again.'
+    case 'over-ceiling-past': return 'The next reminder cannot be scheduled inside the ~' + fmt(d.thresholdAbs) + '-token ceiling (the smaller of the forced-fold ' + d.forcePercent + '% and compaction-engine ' + d.enginePercent + '% of the ' + fmt(d.window) + '-token window): you have already grown ~' + fmt(d.grown) + ' tokens on a ' + fmt(d.baseline) + ' baseline (~' + fmt(d.currentAbs) + ' tokens in context), and no completion share keeps the reminder before the ceiling. Fold now.'
     default: return 'delay cannot schedule right now.'
   }
 }

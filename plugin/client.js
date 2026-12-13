@@ -398,7 +398,6 @@ window.__ModuleLoader__.load({
           { key: "softGrowthRatio", kind: "percent", default: "10", min: 1 },
           { key: "softGrowthCeiling", kind: "number", default: "100000", min: 1000 },
           { key: "forceFoldAt", kind: "percent", default: "80", min: 1 },
-          { key: "thresholdRatio", kind: "percent", default: "80", min: 1 },
           { key: "noteLanguage", kind: "text", default: "" },
           { key: "summaryBudgetPercent", kind: "number", default: "50", min: 1 },
         ],
@@ -434,6 +433,7 @@ window.__ModuleLoader__.load({
           { key: "noticeStep", kind: "number", default: "0", min: 0 },
           { key: "halfForcedRatio", kind: "percent", default: "0", min: 0 },
           { key: "halfForcedCeiling", kind: "number", default: "0", min: 0 },
+          { key: "thresholdRatio", kind: "percent", default: "80", min: 1 },
           { key: "retainRatio", kind: "percent", default: "16", min: 1 },
         ],
       },
@@ -480,7 +480,7 @@ window.__ModuleLoader__.load({
     const s = {
       root: { display: "grid", gap: "14px", maxWidth: "720px" },
       head: { display: "grid", gap: "4px" },
-      identity: { display: "flex", alignItems: "center", gap: "10px" },
+      identity: { display: "flex", alignItems: "flex-start", gap: "12px" },
       headText: { display: "grid", gap: "4px", minWidth: "0" },
       title: { fontSize: "13px", fontWeight: 600, color: "var(--dsw-alias-label-primary)" },
       desc: { fontSize: "12px", lineHeight: "1.6", color: "var(--dsw-alias-label-tertiary)" },
@@ -1132,7 +1132,7 @@ window.__ModuleLoader__.load({
       return h("div", { style: s.root },
         h("div", { style: s.head },
           h("div", { style: s.identity },
-            h(AppIcon, { size: 28 }),
+            h(AppIcon, { size: 40 }),
             h("div", { style: s.headText },
               h("div", { style: s.title }, t("title")),
               h("div", { style: s.desc }, t("desc"))))),
@@ -1171,7 +1171,7 @@ window.__ModuleLoader__.load({
     // marketplace card shows (icon-180.png, which carries the SVG's hash so the check knows
     // which table rendered it). One table, three products.
     function AppIcon(props) {
-      const size = (props && props.size) || 28;
+      const size = (props && props.size) || 40;
       const app = MARK.app;
       return h("svg", { width: size, height: size, viewBox: app.viewBox, "aria-hidden": true },
         h("rect", { width: app.tile.width, height: app.tile.height, rx: app.tile.rx, fill: app.tile.fill }),
