@@ -51,6 +51,10 @@ jobs:
       # what notices when only one of them learned about a new section, link or command.
       - name: The two READMEs still match
         run: node scripts/check-readme-pair.mjs
+      # The docs cite each carrying test by title and state the three suite sizes; both are
+      # claims about this tree, and both go stale the moment a test is renamed or added.
+      - name: The governance docs still cite real tests, and their counts still add up
+        run: node scripts/check-doc-claims.mjs
       - name: Install what the form tests need
         run: npm ci --prefix plugin --no-audit --no-fund
       - uses: dtolnay/rust-toolchain@stable

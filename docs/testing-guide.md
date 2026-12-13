@@ -160,7 +160,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
 | T-C20 | 配置 | 22 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（7 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
 | T-C21 | 折叠裁决 | `fold` 与只读 `budget` 共用 `plugin/lib/plan.mjs` 的 `foldVerdict`：内核 `plan` 的 reason / tokens / 区间 / too_small 差额翻成同一套数字与该说的话；budget 走 `advice:false`、fold 走 `advice:true`，数字一致、只差收尾句 | — | `plan.test`（8 例：ok 映射、差额、nothing_foldable、tool_pairing、未知理由兜底、advice 开合） |
-| T-C05 | 界面 | 六个槽位都注册（输入框上方折叠状态条 id `adgc-fold`、order 10；输入框下方统计条 id `adgc-stats`、order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in all six places the UI can show it」/「the client names the same plugin the server does」 |
+| T-C05 | 界面 | 六个槽位都注册（输入框上方折叠状态条 id `adgc-fold`、order 10；输入框下方统计条 id `adgc-stats`、order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in every place the UI can show it」/「the client names the same plugin the server does」 |
 | T-C06 | 工具 | 五个工具的 schema 与输出契约完整；参数与输出 schema 只用 PTC 类型生成器支持的 JSON-Schema 关键字（越界 `minimum`/`maximum` 会让整节点在 PTC 下塌成 `unknown`） | — | `plugin.test`「registers five tools with complete output contracts」/「the fold tool says why it needs a session」/「the five tools keep their schemas inside the PTC type-generator subset」 |
 | T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
 | T-C08 | 总开关 | 关掉之后不碰任何东西 | — | `plugin.test`「a disabled plugin touches nothing」 |
