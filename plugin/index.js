@@ -33,6 +33,7 @@ import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompaction
 import { foldVerdict } from './lib/plan.mjs'
 import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
+import { createInstructionDiff } from './lib/instruction-diff.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
@@ -434,6 +435,17 @@ export async function apply(ctx, config) {
       messages: [...decision.messages, userMessage({ text: line.text, source })],
     }
   })
+
+  // The instruction diff is prepended, not appended: it must be the outermost listener on
+  // this event, because the host's own AGENTS.md injection splices its message into the
+  // decision on the way back out and only the outermost listener sees the finished array.
+  // It rewrites text only - the source is copied as it came, so the host's reconciliation
+  // still reads exactly what it wrote (see lib/instruction-diff.mjs).
+  const instructions = createInstructionDiff({ cfg, log })
+  ctx.on('agent/pre-step', async (payload, next) => instructions.rewrite(payload, await next()), { prepend: true })
+  // A fold that swallows an injection takes the model's copy of that file with it, so the
+  // next change to that file is sent whole instead of as a diff.
+  ctx.on('session/event', (session, event) => instructions.observe(session, event))
 
   // The official compaction seam, last and optional: a thin adapter that puts
   // this same fold path behind ctx.compaction, so the host and external

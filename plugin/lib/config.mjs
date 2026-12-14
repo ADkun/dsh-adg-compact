@@ -35,6 +35,8 @@ export const CONFIG_KEYS = [
   { key: 'forceFoldAt', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'folding' },
   { key: 'thresholdRatio', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'advanced' },
   { key: 'retainRatio', kind: 'percent', default: 0.16, min: 0.01, max: 1, group: 'advanced' },
+  { key: 'instructionDiff', kind: 'bool', default: true, group: 'advanced' },
+  { key: 'instructionResyncEvery', kind: 'number', default: 0, min: 0, group: 'advanced' },
   { key: 'noteLanguage', kind: 'text', default: '', group: 'folding' },
   { key: 'summaryBudgetPercent', kind: 'number', default: 50, min: 1, group: 'folding' },
   { key: 'slimThresholdTokens', kind: 'number', default: 4096, min: 200, group: 'slimming' },

@@ -5,6 +5,8 @@
 # binary 留空 = 自动：先找 ../target/{release,debug}/adgc，再找 plugin/bin/adgc，最后走 PATH 上的 adgc。
 # archive 留空 = ~/.dsh/state/dsh-adg-compact/archive（SQLite 索引 + zstd 压缩块）。
 # slimThresholdTokens 是"模型看到的 token 数"门槛：无损整理恒做，超过门槛才按形状有损。
+# instructionDiff 开着 = 指令文件改了只发改动（行级 diff），改一次塞一次全文的日子到此为止；
+# instructionResyncEvery 是每发几次 diff 补一次全文，0 = 一直发 diff。
 # forceFoldAt 是窗口占比：用量到这一步就不再问模型，插件自己折一次（先归档，仍可 unfold）。默认 0.8——小窗口留两成余量，硬顶太迟挡不住溢出。
 - insert:
     - id: dsh-adg-compact
@@ -16,6 +18,8 @@
         forceFoldAt: 0.8
         thresholdRatio: 0.8
         retainRatio: 0.16
+        instructionDiff: true
+        instructionResyncEvery: 0
         minFoldTokens: 8000
         slimThresholdTokens: 4096
         slimSkipTools: ''

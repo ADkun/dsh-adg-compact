@@ -88,15 +88,23 @@ const countKernel = (() => {
 })()
 const countSelftest = (readFileSync(join(root, 'crates/adgc/src/selftest.rs'), 'utf8').match(/\.check\(/g) || []).length
 const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8').split(/\r?\n/)
+// Every stated number on a line that names the label. The first line merely containing the
+// label is the command block's own comment (no number there), so reading one line finds
+// nothing and checks nothing: every line that carries a number is read instead, and the
+// label stating none at all is a problem of its own.
 const claim = (label) => {
-  const line = agents.find((l) => l.includes(label))
-  if (!line) return null
-  const m = line.match(/(\d+)\s*通过/)
-  return m ? Number(m[1]) : null
+  const stated = agents
+    .filter((line) => line.includes(label))
+    .map((line) => line.match(/(\d+)\s*通过/))
+    .filter((m) => m !== null)
+    .map((m) => Number(m[1]))
+  return [...new Set(stated)]
 }
 for (const [label, actual] of [['插件用例', countNode], ['内核用例', countKernel], ['内核自检', countSelftest]]) {
   const stated = claim(label)
-  if (stated != null && stated !== actual) problems.push('[COUNT] ' + label + ' claims ' + stated + ' but the source holds ' + actual)
+  if (stated.length === 0) problems.push('[COUNT] ' + label + ' states no test count')
+  else if (stated.length > 1) problems.push('[COUNT] ' + label + ' states ' + stated.join(' and ') + ', which cannot all be right')
+  else if (stated[0] !== actual) problems.push('[COUNT] ' + label + ' claims ' + stated[0] + ' but the source holds ' + actual)
 }
 
 if (problems.length) {

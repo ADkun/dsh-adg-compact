@@ -110,7 +110,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 
 ### 工具结果减重
 
-Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-slimming.md)。
+Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-slimming.md)；指令文件变更注入的 diff 化见 [testing-guide-instruction-diff](testing-guide-instruction-diff.md)。
 
 ### 触发时机（冷路 / 强制折叠 / 提醒）
 
@@ -158,7 +158,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C02 | 配置 | 中英词条齐全；表单拒绝的与 schema 拒绝的一致 | — | `client.test`「it offers both languages for every label it renders」/「the form refuses exactly what the schema refuses」 |
 | T-C03 | 配置 | 会话中途改值下一次调用即生效 | — | `plugin.test`「a setting saved mid-session is already in force on the next call」 |
 | T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
-| T-C20 | 配置 | 22 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（7 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
+| T-C20 | 配置 | 24 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（7 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
 | T-C21 | 折叠裁决 | `fold` 与只读 `budget` 共用 `plugin/lib/plan.mjs` 的 `foldVerdict`：内核 `plan` 的 reason / tokens / 区间 / too_small 差额翻成同一套数字与该说的话；budget 走 `advice:false`、fold 走 `advice:true`，数字一致、只差收尾句 | — | `plan.test`（8 例：ok 映射、差额、nothing_foldable、tool_pairing、未知理由兜底、advice 开合） |
 | T-C05 | 界面 | 六个槽位都注册（输入框上方折叠状态条 id `adgc-fold`、order 10；输入框下方统计条 id `adgc-stats`、order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in every place the UI can show it」/「the client names the same plugin the server does」 |
 | T-C06 | 工具 | 五个工具的 schema 与输出契约完整；参数与输出 schema 只用 PTC 类型生成器支持的 JSON-Schema 关键字（越界 `minimum`/`maximum` 会让整节点在 PTC 下塌成 `unknown`） | — | `plugin.test`「registers five tools with complete output contracts」/「the fold tool says why it needs a session」/「the five tools keep their schemas inside the PTC type-generator subset」 |
@@ -226,9 +226,9 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 
 ## 人工 review 项
 
-机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R26 是两件事，别混。
+机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R29 是两件事，别混。
 
-真机折叠在独立 DSH 实例里的复现步骤与本次留档见 [testing-guide-real-machine](testing-guide-real-machine.md)（M-1）。
+真机折叠在独立 DSH 实例里的复现步骤与本次留档见 [testing-guide-real-machine](testing-guide-real-machine.md)（M-1）；指令注入的真机判据见 [testing-guide-instruction-diff](testing-guide-instruction-diff.md)（M-21）。
 
 | ID | 判据 | 判定人 |
 | --- | --- | --- |

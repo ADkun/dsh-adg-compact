@@ -22,7 +22,7 @@ test('the client form block is generated from the descriptor (no hand drift)', (
 })
 
 test('DEFAULTS is derived one value per key', () => {
-  assert.equal(CONFIG_KEYS.length, 22)
+  assert.equal(CONFIG_KEYS.length, 24)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
   assert.equal(DEFAULTS.softGrowthRatio, 0.1)
   assert.equal(DEFAULTS.softGrowthCeiling, 100000)
@@ -35,7 +35,7 @@ test('DEFAULTS is derived one value per key', () => {
 
 test('the knobs nobody touches by default live in the advanced group', () => {
   const groups = Object.fromEntries(clientGroups().map((group) => [group.label, group.fields.map((field) => field.key)]))
-  assert.deepEqual(groups.advanced, ['protectMessages', 'noticeStep', 'halfForcedRatio', 'halfForcedCeiling', 'thresholdRatio', 'retainRatio'])
+  assert.deepEqual(groups.advanced, ['protectMessages', 'noticeStep', 'halfForcedRatio', 'halfForcedCeiling', 'thresholdRatio', 'retainRatio', 'instructionDiff', 'instructionResyncEvery'])
   assert.ok(!groups.folding.includes('noticeStep'), 'the re-remind step left the folding group')
   assert.ok(!groups.folding.includes('retainRatio'), 'the retained tail share left the folding group')
   assert.ok(!groups.folding.includes('thresholdRatio'), 'the compaction-engine threshold moved to advanced')

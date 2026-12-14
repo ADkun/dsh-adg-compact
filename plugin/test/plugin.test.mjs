@@ -31,8 +31,13 @@ function fakeContext(disposers, services = {}) {
         return () => tools.delete(definition.name)
       },
     },
+    // The plugin now registers two `agent/pre-step` listeners: the reminder, then the
+    // instruction diff with `prepend`. This double keeps the first one registered as the
+    // handler it hands out - the reminder, which is what the tests here drive. The chain
+    // itself, and the prepend that puts the diff outside it, is asserted in
+    // instruction-diff.test.
     on(event, handler) {
-      handlers.set(event, handler)
+      if (!handlers.has(event)) handlers.set(event, handler)
     },
     get(key) {
       return services[key]

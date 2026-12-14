@@ -38,6 +38,7 @@
 - **Forced fold**: at the threshold (80% of the window by default) the plugin stops asking and folds once itself.
 - **Fold on waking**: a session idle longer than the cache lifetime folds once, cold, before the first step of its next turn (off by default; see the settings page).
 - **Tool-result slimming**: oversized tool output is cut to a budget (4096 tokens by default), keeping as much as the budget allows; the original is archived and can be read back.
+- **Instruction changes as a diff**: when an instruction file such as AGENTS.md changes by a line, only the change against the copy last sent goes out (a line diff, three lines of context) - not the whole file again. A small file, a change that rewrites most of it, or a body the host's own checksum will not vouch for still goes whole: the first two save nothing as a diff, and the last one is where not saving beats sending something wrong.
 - **Official compaction**: DSH's `/compact` command drives folding at the platform's pace (the pressure interface is left to external hosts and test benches), with the same effect as `fold`; the host's own compaction-basic steps aside for it.
 - **Status row and session totals**: above the composer, fold progress; below it, the session's running totals:
   - fold: how many times the context was folded

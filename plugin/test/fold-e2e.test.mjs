@@ -131,7 +131,11 @@ function mount({ meter, llm, config }) {
       return disposer
     },
     tools: { register(definition) { tools.set(definition.name, definition); return () => tools.delete(definition.name) } },
-    on(event, handler) { handlers.set(event, handler) },
+    // First registration wins: the plugin registers two pre-step listeners (the reminder,
+    // then the instruction diff), and the folds these tests drive are the reminder's.
+    on(event, handler) {
+      if (!handlers.has(event)) handlers.set(event, handler)
+    },
     get(service) {
       if (service === 'tokenMeter') return meter
       if (service === 'llm') return llm
