@@ -135,22 +135,23 @@ test('the checklist names each contract once, and the service keys are the ones 
 // ------------------------------------------------------------- version math
 
 test('a host inside engines.dsh but past the tested release is unverified, not a failure', () => {
-  const range = '>=0.2.2-rc.1 <0.3.0-0'
+  const range = '>=0.2.2-rc.1 <0.4.0-0'
   assert.equal(satisfiesRange('0.2.2-rc.5', range), true)
   assert.equal(satisfiesRange('0.2.3', range), true)
-  assert.equal(satisfiesRange('0.3.0-rc.1', range), false)
+  assert.equal(satisfiesRange('0.3.0-rc.1', range), true)
+  assert.equal(satisfiesRange('0.4.0', range), false)
   assert.equal(satisfiesRange('0.2.2-rc.0', range), false)
   assert.equal(satisfiesRange('0.2.2-rc.5', 'not a range'), undefined)
 
   const same = judgeHostVersion({ host: TESTED_DSH, range })
   assert.equal(same.status, 'ok')
-  assert.match(same.detail, /tested 0\.2\.2-rc\.5/)
+  assert.match(same.detail, /tested 0\.3\.0-rc\.2/)
 
-  const newer = judgeHostVersion({ host: '0.2.2-rc.6', range })
+  const newer = judgeHostVersion({ host: '0.3.2-rc.2', range })
   assert.equal(newer.status, 'unverified')
-  assert.match(newer.detail, /host 0\.2\.2-rc\.6 · tested 0\.2\.2-rc\.5/)
+  assert.match(newer.detail, /host 0\.3\.2-rc\.2 · tested 0\.3\.0-rc\.2/)
 
-  const outside = judgeHostVersion({ host: '0.3.0', range })
+  const outside = judgeHostVersion({ host: '0.4.0', range })
   assert.equal(outside.status, 'degraded')
 
   const unreadable = judgeHostVersion({ host: '', range })
