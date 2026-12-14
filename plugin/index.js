@@ -1007,14 +1007,27 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
 
     const firstSeq = span[0].seq
     const lastSeq = span[span.length - 1].seq
-    const shadowedSeqs = span.map((node) => node.seq)
 
     // Every append must land on the surface this plan was made for. Anything else
     // (a compaction, a rewind) means the range no longer means what it did.
     const live = new Set(session.surface.nodes)
-    if (!shadowedSeqs.every((seq) => live.has(seq))) {
+    if (!span.every((node) => live.has(node.seq))) {
       throw stageError(new Error('the conversation changed while it was being folded; nothing was replaced'), 'changed')
     }
+
+    // The replacement shadows *every* surface node in the positional span from
+    // firstSeq to lastSeq, not only the ones the planner kept: readSurface drops a
+    // surface node that projects to no message (e.g. an empty assistant/developer
+    // message), so a span-derived list omits it and the host refuses the write
+    // ('sourceEventSeqs must include every shadowed surface node'). A surface
+    // replacement is positional (startSeq..endSeq are positions in surface order,
+    // not numeric order), so slice the live surface between the two seqs' positions.
+    const surfaceNodes = session.surface.nodes || []
+    const firstPos = surfaceNodes.indexOf(firstSeq)
+    const lastPos = surfaceNodes.indexOf(lastSeq)
+    const shadowedSeqs = firstPos >= 0 && lastPos >= 0 && firstPos <= lastPos
+      ? surfaceNodes.slice(firstPos, lastPos + 1)
+      : span.map((node) => node.seq)
 
     // The durable bracket. The platform reads an unmatched `compaction/start` as the
     // compaction lock, and a `compaction/summary` with no start before it makes the
