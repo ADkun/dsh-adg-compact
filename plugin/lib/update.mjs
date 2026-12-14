@@ -362,6 +362,17 @@ export function unpackPackage(buffer, staging) {
   return root
 }
 
+/**
+ * Whether this copy belongs to the maintainer: a profile that links to a local
+ * working copy (source says link:) or a checkout with ../.git. One rule for two
+ * readers - the update refusal below and the health report's repair path - so
+ * they can never disagree about who is looking at the report.
+ */
+export function isMaintainerInstall({ packageDir, source } = {}) {
+  if (typeof source === 'string' && /^link:/i.test(source)) return true
+  return existsSync(join(packageDir, '..', '.git'))
+}
+
 /** Download the latest plugin tarball and replace this install's files in place. */
 export async function installUpdate({ packageDir, stateDir, source, log = () => {}, mirrors = mirrorsFromEnv(), proxy, timeoutMs } = {}) {
   if (typeof source === 'string' && /^link:/i.test(source)) {
@@ -374,7 +385,7 @@ export async function installUpdate({ packageDir, stateDir, source, log = () => 
   // The dependency says link: only when the Host can read the bundle list. A
   // development clone has ../.git and is refused too, so a missing bundle list can never
   // turn the button into a command that overwrites the author's working tree.
-  if (existsSync(join(packageDir, '..', '.git'))) {
+  if (isMaintainerInstall({ packageDir, source })) {
     return {
       ok: false,
       reason: 'dev-link',

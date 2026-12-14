@@ -137,13 +137,18 @@ Object.defineProperty(NewsService.prototype, '@deepseek-ai/dsh-typert-protocol/r
  * @returns a disposer; the service leaves with the plugin fiber. A Host without
  * a Gateway keeps the fold and simply never shows the banner.
  */
-export function registerNewsService(ctx, { news, log }) {
-  if (typeof ctx.provide !== 'function') return () => {}
+export function registerNewsService(ctx, { news, log, onResult }) {
+  const report = typeof onResult === 'function' ? onResult : () => {}
+  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
   const service = new NewsService(news)
   try {
-    return ctx.provide(NEWS_SERVICE_KEY, service)
+    const dispose = ctx.provide(NEWS_SERVICE_KEY, service)
+    report(true)
+    return dispose
   } catch (error) {
-    log('news service not registered: ' + (error instanceof Error ? error.message : String(error)))
+    const text = error instanceof Error ? error.message : String(error)
+    log('news service not registered: ' + text)
+    report(false, text)
     return () => {}
   }
 }

@@ -37,6 +37,8 @@ node scripts/check-doc-claims.mjs                   # 治理文档：引用的�
 12. **R28 · 图标只有一份几何**：`scripts/gen-icon.mjs` 的一张表产出三份产物——`plugin/assets/icon.svg` 给插件页与 README 首屏（宿主把 `package.json` 的 `icon` 读成 data URL；README 顶部引的是同一份矢量，任何 DPR 下都锐利，不另存副本）、`plugin/assets/icon-180.png` 给市场卡片（位图，市场不收矢量）、`client.js` 的 `MARK` 给设置页（40px 填充版；导航槽与两处 13px 横幅是 `currentColor` 描边版，宿主给导航槽的 size 是 16）。填充与描边共用同一枚标记，坐标不必逐位相同。别手改这三份产物，改表再跑脚本；位图还带 `svg-sha256` 戳，改表不重出 `--png` 会被 `--check` 当场抓住。—— 载体 [机检] `node scripts/gen-icon.mjs --check`；[人] 插件页与设置页各看一眼。
 13. **R29 · 指令文件的变更注入只发改动，只换正文**：AGENTS.md 这类文件改了，宿主整份重发；本插件在 `agent/pre-step` 最外层（`prepend`，必须排在宿主那条注入之外才看得见它）把 `content[].text` 的正文段换成相对上次注入的行级 diff，`source` 一字不动——宿主按 `source` 对账，改它等于让账本说谎（去重 `sameContextPayload` 是 content + source 一起比，改写正文会让它认不出「这条已经发过了」；今天不出事只因为那两处比对都在 `await next()` 里、先于这里跑完）。**认不出就整条原样放行**（段头形状不符、同一个框里两节同名、path 不在 `source.changes`、**正文与 `source.changes[].digest` 不符或那条路径没有 digest**、正文里有预算标记、改写后框不合法），不认识的消息不发 diff 只是没省，读错的 diff 却会让模型按错规矩干活。快照只认日志：被折叠吞掉的那条注入作废对应文件的快照，被 abort 的那一步不推进快照——一步自己的决定永远不成为基，否则模型会拿着一份自己从没收到过的正文继续算 diff。—— 载体 [机检] `instruction-diff.test` 的「the first send of a file is whole, and the next change to it is a diff」/「a fold that swallowed the injection invalidates that file」/「a body that quotes the host format near its end is refused, not diffed」/「an unbalanced fence in one body cannot be closed by the next section」/「a step that never landed is no base: with nothing proved, the body goes out whole」/「the diff hook is outermost, so it sees the message the host injected this step」；[人] `docs/testing-guide.md` 的 M-21。
 
+14. **R30 · 健康检查只判接线、绝不猜绿**：期望清单只有一份（`plugin/lib/health.mjs` 的 `CONTRACTS` / `CHECKS`，探针、报告、客户端词条与用例读同一份）；每项五态——正常 / 部分降级 / 失效 / 无法判定 / 尚未验证，查不出标「无法判定」，从没触发过的被动计数标「尚未验证」且不计入总态；总态只有「内核不可用」「五工具没注册上」才算失效；探针自身出错只让该项变「无法判定」，不许拖垮插件启动或折叠；检查只读（不下载 / 不修复 / 不改配置 / 不发网络请求 / 不发起模型调用），启动只跑内存那一半、输入框上方那条窄条只读快照不跑检查；报告覆盖写 `~/.dsh/state/dsh-adg-compact/health-report.md`、不带会话内容、维护者（插件目录的上一级有 `.git`，或安装来源是 `link:`）与非维护者分流。—— 载体 [机检] `health.test` 的「the checklist names each contract once, and the service keys are the ones shipped」/「a detector that cannot answer makes that one item "cannot judge", and the rest still reports」/「the client half is graded from what the browser reported, and never guessed green」/「the report spells out the broken items, folds the healthy ones, and splits maintainer from release」、`client.test` 的「the health row speaks only for core failures the kernel row does not already carry」；[人] `docs/testing-guide.md` 的 M-22。
+
 ## 生效方式
 
 | 改什么 | 怎么生效 | 怎么复核 |
@@ -53,7 +55,7 @@ node scripts/check-doc-claims.mjs                   # 治理文档：引用的�
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 359 通过、0 失败 |
+| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 386 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 95 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
@@ -81,6 +83,7 @@ node scripts/check-doc-claims.mjs                   # 治理文档：引用的�
 - 不做请求级成本账（`acp_cache` 那类）；`budget` 只回答占用、归档与保护窗口。
 - 不改工具的规范 `value`，只改模型读到的那段文字。
 - 设置页清理面板只清两样：本地已删会话的整卷归档（blocks / tool_spill / state / stats / sessions）与用户给定天数之前的工具输出暂存；活会话的块永不删（见 design 的 R24）。
+- 健康检查只读：判的是"宿主契约与客户端接线还在不在"（事件名、服务名、Remote 名、6 个槽位 8 个座位、schemastery、接缝包、命令注册表、内核版本与 `selftest`），不判行为（行为归真机 M 用例）、不修复、不发起模型调用；查不了标「无法判定」、没触发过的事件标「尚未验证」；不加定时重查、不加工具与命令。
 - 不判断任务做完没做完：何时折由模型或调用者决定。
 - 不接管插件生命周期：设置页的插件更新只替换安装副本的发布文件，不改 profile 依赖；开发树拒绝覆盖。内核更新只换 `binDir` 里那一份并重启内核子进程（不碰宿主、不用重启 DSH），也不去 `cargo build` 开发树。内核提示条只有两个出口（点它或叉掉，缺了写「安装」、过期写「更新」），从不自己下载——一条提示不是替用户发起 3 MB 请求的许可。
 - 不做 `mNNNNN` 消息号寻址：块号 + 行号已经能精确取回原文。

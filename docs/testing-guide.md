@@ -13,17 +13,15 @@ last_reviewed: 2026-12-13
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 320 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 386 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 95 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
-三条前置：**表单用例要 schemastery**——`client.test` 的三条表单用例读 `Config.dict`，而 schema 是可选依赖，跑之前先 `npm ci --prefix plugin`（装 3.19.0，锁在 `package-lock.json`；CI 的 verify 有一模一样的一步；解析不到时那三条报 `Cannot read properties of undefined`）。**改过 Rust 就先 build**——Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码（这一坑实际吃过一次），且 `TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。**平台校验器不 vendored**——`fold-e2e` 与 `compaction-engine` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`，找不到就静默跳过；开发机上它必须真的跑起来，跳过等于没验。
-
-所有临时目录都落在 `_tmp/`（已 gitignore）。Windows 上删除归档要在 kill 之后等一拍（`setTimeout` 50 ms）并用 `maxRetries`，SQLite 句柄不是立刻放的。
+三条前置：**表单用例要 schemastery**——`client.test` 的三条表单用例读 `Config.dict`，而 schema 是可选依赖，跑之前先 `npm ci --prefix plugin`（装 3.19.0，锁在 `package-lock.json`；CI 的 verify 有一模一样的一步；解析不到时那三条报 `Cannot read properties of undefined`）。**改过 Rust 就先 build**——Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码（这一坑实际吃过一次），且 `TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。**平台校验器不 vendored**——`fold-e2e` 与 `compaction-engine` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`，找不到就静默跳过；开发机上它必须真的跑起来，跳过等于没验。 所有临时目录都落在 `_tmp/`（已 gitignore）。Windows 上删除归档要在 kill 之后等一拍（`setTimeout` 50 ms）并用 `maxRetries`，SQLite 句柄不是立刻放的。
 
 ## 用例总表
 
-ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。
+ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。健康检查的期望清单、五态判定与报告口径见 [design-health](design-health.md)，用例 T-H01–T-H08 在 [testing-guide-health](testing-guide-health.md)，真机判据是 M-22。
 
 ### 归档与块
 
@@ -160,7 +158,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
 | T-C20 | 配置 | 24 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（7 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
 | T-C21 | 折叠裁决 | `fold` 与只读 `budget` 共用 `plugin/lib/plan.mjs` 的 `foldVerdict`：内核 `plan` 的 reason / tokens / 区间 / too_small 差额翻成同一套数字与该说的话；budget 走 `advice:false`、fold 走 `advice:true`，数字一致、只差收尾句 | — | `plan.test`（8 例：ok 映射、差额、nothing_foldable、tool_pairing、未知理由兜底、advice 开合） |
-| T-C05 | 界面 | 六个槽位都注册（输入框上方折叠状态条 id `adgc-fold`、order 10；输入框下方统计条 id `adgc-stats`、order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in every place the UI can show it」/「the client names the same plugin the server does」 |
+| T-C05 | 界面 | 六个槽位、八个座位都注册（输入框上方三条：内核提示 `adgc-kernel` order 5、健康检查 `adgc-health` order 6、折叠状态条 `adgc-fold` order 10；输入框下方统计条 `adgc-stats` order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in every place the UI can show it」/「the client names the same plugin the server does」 |
 | T-C06 | 工具 | 五个工具的 schema 与输出契约完整；参数与输出 schema 只用 PTC 类型生成器支持的 JSON-Schema 关键字（越界 `minimum`/`maximum` 会让整节点在 PTC 下塌成 `unknown`） | — | `plugin.test`「registers five tools with complete output contracts」/「the fold tool says why it needs a session」/「the five tools keep their schemas inside the PTC type-generator subset」 |
 | T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
 | T-C08 | 总开关 | 关掉之后不碰任何东西 | — | `plugin.test`「a disabled plugin touches nothing」 |
@@ -221,12 +219,12 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | [testing-guide-slimming](testing-guide-slimming.md) 的 T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
 | 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04、T-C20 |
-| 三个服务的方法与返回形状 | 设置页更新卡、折叠状态条与会话台账（`client.js` 的 `REMOTE_CONTRIBUTION`，三个命名空间共用一次 `$mount`） | T-D07、T-C12、T-C14、`client.test` |
+| 五个服务的方法与返回形状 | 设置页更新卡 / 清理面板 / 健康检查、折叠状态条与会话台账（`client.js` 的 `REMOTE_CONTRIBUTION`，五个命名空间共用一次 `$mount`） | T-D07、T-C12、T-C14、T-H06、`client.test` |
 | 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
 
 ## 人工 review 项
 
-机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R29 是两件事，别混。
+机检盖不到、只能人判的，登记在这里；每次发版前过一遍。M- 编号与 design.md 的产品红线 R1–R30 是两件事，别混。
 
 真机折叠在独立 DSH 实例里的复现步骤与本次留档见 [testing-guide-real-machine](testing-guide-real-machine.md)（M-1）；指令注入的真机判据见 [testing-guide-instruction-diff](testing-guide-instruction-diff.md)（M-21）。
 
@@ -248,6 +246,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | M-17 | 真机：手机宽度（页面 ≤640px）下统计条整条不显示，输入框下方那行只剩宿主自己的读数与占用环，且「N 轮 … 步」不再被压成只剩几个字；把窗口拉宽到 640px 以上它自动回来，缩回去再让位 | 发版人 |
 | M-18 | 真机：输入框上方那条内核提示条两支都要看到——① 没有内核：红条 + 「安装」，点完 6 秒内自报已安装并消失，下一次调用工具即走通；② 内核比插件旧：琥珀条，写明手上那份与插件要的那两份版本号，按钮是「更新」，点完自报已更新、6 秒内消失、下一次调用走新内核；任一支失败一次（占住内核文件或断网）要写清原因且按钮按原动词恢复可点；叉掉后本次页面不再出现 | 发版人 |
 | M-20 | 市场装一遍：干净 profile 里 `dsh plugin add '<稳定名 URL>'`（或从市场卡片点安装）装得上、2~4 秒完成，`--dump-config` 里 `dsh-adg-compact` 已挂载且 `compaction-basic` 让位；同一 profile 折一次走通；卡片拿得到图标与双语描述；装法与条目形状的真相见 [releasing](releasing.md) | 发版人 |
+| M-22 | 真机：设置页「上下文折叠」底部出现「健康检查」——打开这一节自动跑一次完整检查，总状态、异常项（期望 / 实际 / 失去什么 / 怎么办）、尚未验证一段与报告路径都在；点「重新检查」再跑一次并覆盖写同一个 `.dsh/state/dsh-adg-compact/health-report.md`（中文正文 + 本机绝对路径，不含会话内容，维护者与非维护者的修复路径分开写）；人为断一条（把某个 Remote 服务的 `ctx.provide` 名字改错，或把 `conversation.composer.dock` 的槽位名改错）后刷新页面：设置区把那一项判成「部分降级 / 失效」并把实际名字写出来；断的是核心项（五个工具或内核）时输入框上方出现那条窄条，叉掉后本次页面不再出现 | 发版人 |
 
 ## 真机验证留档
 

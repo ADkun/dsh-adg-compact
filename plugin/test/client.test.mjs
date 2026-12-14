@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 import { Config, name as pluginName } from '../index.js'
+import { CHECKS, CONTRACTS, seatKey } from '../lib/health.mjs'
 
 const pkg = fileURLToPath(new URL('..', import.meta.url))
 const source = readFileSync(join(pkg, 'client.js'), 'utf8')
@@ -141,9 +142,9 @@ test('it lands in every place the UI can show it', () => {
   const { ctx, registered } = fakeContext()
   client.apply(ctx)
   const names = registered.map((entry) => entry.meta.name).sort()
-  // Two of these are the composer's input dock: the kernel line and the fold
-  // banner are separate rows with separate lifetimes.
-  assert.deepEqual(names, ['conversation.composer.dock', 'conversation.input.dock', 'conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
+  // Three of these are the composer's input dock: the kernel line, the health row
+  // and the fold banner are separate rows with separate lifetimes.
+  assert.deepEqual(names, ['conversation.composer.dock', 'conversation.input.dock', 'conversation.input.dock', 'conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
   const section = registered.find((entry) => entry.meta.name === 'settings.section')
   assert.equal(section.meta.id, client.NS)
   assert.equal(typeof section.component, 'function')
@@ -159,6 +160,12 @@ test('it lands in every place the UI can show it', () => {
   assert.equal(kernel.meta.order, 5)
   assert.equal(kernel.meta.locale, client.NS)
   assert.equal(typeof kernel.component, 'function')
+  // The health row sits just below it: narrower than "no kernel" (that one has its
+  // own row) and louder than "a fold is running".
+  const health = docks.find((entry) => entry.meta.id === 'adgc-health')
+  assert.equal(health.meta.order, 6)
+  assert.equal(health.meta.locale, client.NS)
+  assert.equal(typeof health.component, 'function')
   // The ledger strip sits in the statistics row under the composer card, after
   // the shipped usage pill (order 1) and before the context ring, which the bar
   // renders after the whole list.
@@ -652,7 +659,7 @@ test('one mounted contribution carries every Host-service call this plugin answe
   const client = loadClient()
   const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh')
   for (const descriptor of contribution.descriptors) {
     assert.equal(descriptor.invocation.kind, 'direct')
     // A src-json result is what a plain-JavaScript source service publishes;
@@ -660,10 +667,18 @@ test('one mounted contribution carries every Host-service call this plugin answe
     assert.equal(descriptor.result.mode, 'src-json')
     assert.equal(descriptor.service, descriptor.namespace)
   }
-  // Every method but cleanup is a zero-argument call; cleanup takes one number.
-  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup')) {
+  // Every method but cleanup and the health re-check is a zero-argument call:
+  // cleanup takes one number, the re-check one JSON string of the browser's half.
+  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup' && entry.method !== 'refresh')) {
     assert.equal([...descriptor.parameters].length, 0)
   }
+  const healthMethods = contribution.descriptors.filter((entry) => entry.namespace === 'adgcHealth')
+  assert.deepEqual([...healthMethods.map((entry) => entry.method)], ['snapshot', 'refresh'])
+  const refresh = healthMethods.find((entry) => entry.method === 'refresh')
+  assert.equal(
+    JSON.stringify(refresh.parameters.map((parameter) => ({ name: parameter.name, wire: parameter.wire, source: parameter.source, mode: parameter.codec.mode }))),
+    JSON.stringify([{ name: 'findings', wire: 'findings', source: 'json', mode: 'strict' }]),
+  )
   const cleanupMethods = contribution.descriptors.filter((entry) => entry.namespace === 'adgcCleanup')
   assert.equal(cleanupMethods.length, 1)
   // Cross-realm objects: compare as text, the way the other realm-bound checks do.
@@ -1621,6 +1636,27 @@ function findNews(node) {
   return null
 }
 
+/** A <button> anywhere under this node, by its visible label. */
+function findButton(node, label) {
+  if (!node) return null
+  if (typeof node.type === 'function') return findButton(node.type(node.props), label)
+  if (node.type === 'button' && node.children && node.children[0] === label) return node
+  for (const child of node.children || []) {
+    const found = findButton(child, label)
+    if (found) return found
+  }
+  return null
+}
+
+/** The health row's <div> inside the component tree. */
+function findHealth(node) {
+  if (!node) return null
+  if (typeof node.type === 'function') return findHealth(node.type(node.props))
+  if (node.props && node.props['data-adgc-health'] !== undefined) return node
+  for (const child of node.children || []) { const found = findHealth(child); if (found) return found }
+  return null
+}
+
 /** Let the async poll (a resolved promise) settle. */
 async function flush() { for (let i = 0; i < 8; i += 1) await Promise.resolve() }
 
@@ -1683,4 +1719,144 @@ test('no setting turns an empty box into zero silently', () => {
   const client = loadClient()
   const allow = client.FIELDS.filter((field) => field.allowEmpty).map((field) => field.key)
   assert.equal(allow.join(','), '')
+})
+
+test('every check the Host reports has its own words in both languages', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const { zh, en } = ctx.dictionaries
+  for (const check of CHECKS) {
+    for (const suffix of ['', 'Loses', 'Fix']) {
+      const key = 'health_' + check.id + suffix
+      assert.ok(zh[key], key + ' has no Chinese text')
+      assert.ok(en[key], key + ' has no English text')
+    }
+  }
+})
+
+test('the browser reports every seat the manifest names, from what actually registered', () => {
+  // The manifest is the single source: the Host grades the report against these
+  // ids, so the client must report exactly these keys.
+  const client = loadClient()
+  const { ctx, registered } = fakeContext()
+  client.apply(ctx)
+  const section = registered.find((entry) => entry.meta.name === 'settings.section')
+  const findings = section.meta.inject().findings()
+  assert.deepEqual(Object.keys(findings.seats).sort(), CONTRACTS.clientSeats.map(seatKey).sort())
+  assert.equal(findings.configForms, true)
+  assert.equal(findings.locale, true)
+  // The fake Host has no Remote gateway, and the findings must say so rather than
+  // claim a mount that never happened.
+  assert.equal(findings.mount, false)
+  assert.match(findings.mountError, /\$mount/)
+})
+
+test('the health panel turns one verdict into a summary, the broken items spelled out, and the pending list', () => {
+  const client = loadClient()
+  const words = {
+    healthSummary: '{overall}: {bad} bad / {good} good / {pending} pending',
+    healthStatusFailed: 'FAIL',
+    health_tools: 'the five tools',
+    health_toolsLoses: 'no folding at all',
+    health_toolsFix: 'read the error, then reload the plugin',
+    health_events: 'the three event hooks',
+    healthOkLine: 'fine: {count} - {titles}',
+    healthReportPath: 'report: {path}',
+    healthPendingNote: 'pending is not a fault',
+    healthNone: 'nothing abnormal',
+  }
+  const t = (key) => words[key] || key
+  const view = client.healthRows({
+    stage: 'full',
+    overall: 'failed',
+    reportPath: 'C:/state/health-report.md',
+    items: [
+      { id: 'tools', status: 'failed', detail: 'ctx.tools.register: 4/5 · delay: boom' },
+      { id: 'events', status: 'unverified', detail: 'agent/pre-step ×0' },
+      { id: 'hostVersion', status: 'ok', detail: 'host 0.2.2-rc.5' },
+    ],
+  }, t)
+  assert.equal(view.summary, 'FAIL: 1 bad / 1 good / 1 pending')
+  assert.equal(view.issues.length, 1)
+  assert.equal(view.issues[0].label, 'FAIL')
+  assert.equal(view.issues[0].tone, 'error')
+  assert.equal(view.issues[0].title, 'the five tools')
+  assert.match(view.issues[0].detail, /delay: boom/)
+  assert.equal(view.issues[0].loses, 'no folding at all')
+  assert.equal(view.issues[0].fix, 'read the error, then reload the plugin')
+  assert.equal(view.pending.length, 1)
+  assert.equal(view.pending[0].title, 'the three event hooks')
+  assert.equal(view.reportPath, 'C:/state/health-report.md')
+  // The healthy items collapse to one line instead of one card each.
+  assert.equal(view.okLine, 'fine: 1 - health_hostVersion')
+})
+
+test('the health panel checks when it opens, sends the browser half, and checks again on demand', async () => {
+  const { client, render } = loadWithHooks()
+  const t = (key) => key
+  const calls = []
+  const result = {
+    stage: 'full',
+    overall: 'degraded',
+    items: [{ id: 'clientSlots', status: 'degraded', detail: 'missing: conversation.composer.dock#adgc-stats' }],
+    env: { reportPath: 'C:/state/health-report.md' },
+  }
+  const remote = { refresh: async (findings) => { calls.push(findings); return { ok: true, value: result } } }
+  const mount = render(client.HealthCard, {
+    t,
+    healthRemote: { get: () => remote, subscribe: () => () => {} },
+    findings: () => ({ v: 1, mount: true }),
+  })
+  await flush()
+  assert.equal(calls.length, 1, 'opening the panel runs the full check')
+  assert.equal(calls[0], '{"v":1,"mount":true}')
+  const text = renderToText(mount.tree).join('')
+  assert.match(text, /healthSummary/)
+  assert.match(text, /health_clientSlots/)
+  assert.match(text, /health_clientSlotsLoses/)
+  assert.match(text, /health_clientSlotsFix/)
+  assert.match(text, /healthReportPath/)
+  assert.match(text, /healthReportHint/)
+  assert.ok(findButton(mount.tree, 'healthRun'), 'the panel offers one button to check again')
+  findButton(mount.tree, 'healthRun').props.onClick()
+  await flush()
+  assert.equal(calls.length, 2, 'the button runs the check again')
+})
+
+test('a health service that is not there says so instead of showing an empty verdict', async () => {
+  const { client, render } = loadWithHooks()
+  const t = (key) => key
+  const mount = render(client.HealthCard, { t, healthRemote: { get: () => undefined, subscribe: () => () => {} }, findings: () => ({}) })
+  await flush()
+  const text = renderToText(mount.tree).join('')
+  assert.match(text, /healthNoService/)
+})
+
+test('the health row speaks only for core failures the kernel row does not already carry', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => (key === 'healthDock' ? '{n} failed ({first})' : key === 'health_tools' ? 'the five tools' : key)
+  let answer = { ok: true, value: { overall: 'failed', items: [{ id: 'kernel', status: 'failed', detail: 'kernel missing' }] } }
+  const counts = { snapshot: 0 }
+  const remote = { snapshot: async () => { counts.snapshot += 1; return answer } }
+  const mount = render(client.HealthDock, { t, healthRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  // A missing kernel has its own row with its own button (R26): never a second line.
+  assert.equal(findHealth(mount.tree), null)
+  answer = { ok: true, value: { overall: 'failed', items: [{ id: 'tools', status: 'failed', detail: 'x' }, { id: 'kernel', status: 'failed', detail: 'y' }] } }
+  clock.advance(client.HEALTH_POLL_MS)
+  await flush()
+  const row = findHealth(mount.tree)
+  assert.ok(row, 'a failed tool registration brings the row up')
+  assert.equal(row.props['data-adgc-health'], 'failed')
+  assert.equal(bannerText(row), '1 failed (the five tools)')
+  assert.equal(row.props.style.borderColor, 'var(--dsw-alias-state-error-primary)')
+  // Closing it is final for this page, and the poll stops with it.
+  const before = counts.snapshot
+  row.children[2].props.onClick()
+  await flush()
+  assert.equal(findHealth(mount.tree), null)
+  clock.advance(client.HEALTH_POLL_MS * 3)
+  await flush()
+  assert.equal(counts.snapshot, before, 'a closed row keeps no timer alive')
 })

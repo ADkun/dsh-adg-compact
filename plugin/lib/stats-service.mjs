@@ -204,13 +204,18 @@ export function createSlotGate(call) {
  * Register the service on this plugin's context. A Host without a Gateway keeps
  * folding and trimming and simply never shows the counters.
  */
-export function registerStatsService(ctx, { stats, log }) {
-  if (typeof ctx.provide !== 'function') return () => {}
+export function registerStatsService(ctx, { stats, log, onResult }) {
+  const report = typeof onResult === 'function' ? onResult : () => {}
+  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
   const service = new StatsService(stats)
   try {
-    return ctx.provide(STATS_SERVICE_KEY, service)
+    const dispose = ctx.provide(STATS_SERVICE_KEY, service)
+    report(true)
+    return dispose
   } catch (error) {
-    log('stats service not registered: ' + (error instanceof Error ? error.message : String(error)))
+    const text = error instanceof Error ? error.message : String(error)
+    log('stats service not registered: ' + text)
+    report(false, text)
     return () => {}
   }
 }

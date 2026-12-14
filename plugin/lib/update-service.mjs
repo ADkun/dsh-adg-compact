@@ -93,15 +93,7 @@ class UpdateService {
 
   /** How this copy was installed, when the Host's plugin manager can say. */
   async source() {
-    const manager = typeof this.ctx.get === 'function' ? this.ctx.get('pluginManager', false) : undefined
-    if (manager === undefined || manager === null || typeof manager.listBundles !== 'function') return undefined
-    try {
-      const bundles = await manager.listBundles()
-      const bundle = Array.isArray(bundles) ? bundles.find((item) => item && item.name === 'dsh-adg-compact') : undefined
-      return bundle && typeof bundle.source === 'string' ? bundle.source : undefined
-    } catch {
-      return undefined
-    }
+    return bundleSource(this.ctx)
   }
 }
 
@@ -117,17 +109,41 @@ Object.defineProperty(UpdateService.prototype, '@deepseek-ai/dsh-typert-protocol
 })
 
 /**
+ * Where this bundle was installed from, as the Host's plugin manager reports it
+ * (`link:` for a local working copy). Undefined when the manager cannot say.
+ * Shared by the update card's refusal rule and the health report's maintainer
+ * split so both read the same answer.
+ */
+export async function bundleSource(ctx) {
+  const manager = ctx && typeof ctx.get === 'function' ? ctx.get('pluginManager', false) : undefined
+  if (manager === undefined || manager === null || typeof manager.listBundles !== 'function') return undefined
+  try {
+    const bundles = await manager.listBundles()
+    const bundle = Array.isArray(bundles) ? bundles.find((item) => item && item.name === 'dsh-adg-compact') : undefined
+    return bundle && typeof bundle.source === 'string' ? bundle.source : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Register the service on this plugin's context.
  *
- * @returns a disposer; the service leaves with the plugin fiber.
+ * @returns a disposer; the service leaves with the plugin fiber. `onResult` lets
+ * the health probe record whether the provide call landed (and why not).
  */
 export function registerUpdateService(ctx, options) {
-  if (typeof ctx.provide !== 'function') return () => {}
+  const report = typeof options.onResult === 'function' ? options.onResult : () => {}
+  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
   const service = new UpdateService(ctx, Object.assign({ stateDir: join(options.binDir, '..') }, options))
   try {
-    return ctx.provide(UPDATE_SERVICE_KEY, service)
+    const dispose = ctx.provide(UPDATE_SERVICE_KEY, service)
+    report(true)
+    return dispose
   } catch (error) {
-    options.log('update service not registered: ' + (error instanceof Error ? error.message : String(error)))
+    const text = error instanceof Error ? error.message : String(error)
+    options.log('update service not registered: ' + text)
+    report(false, text)
     return () => {}
   }
 }

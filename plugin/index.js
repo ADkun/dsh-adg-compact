@@ -37,11 +37,13 @@ import { createInstructionDiff } from './lib/instruction-diff.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
-import { registerUpdateService } from './lib/update-service.mjs'
-import { createFoldNews, registerNewsService } from './lib/news-service.mjs'
-import { createSessionStats, createSlotGate, registerStatsService } from './lib/stats-service.mjs'
-import { createCleanupService, registerCleanupService, scanLiveSessionIds } from './lib/cleanup-service.mjs'
+import { UPDATE_SERVICE_KEY, registerUpdateService } from './lib/update-service.mjs'
+import { NEWS_SERVICE_KEY, createFoldNews, registerNewsService } from './lib/news-service.mjs'
+import { STATS_SERVICE_KEY, createSessionStats, createSlotGate, registerStatsService } from './lib/stats-service.mjs'
+import { CLEANUP_SERVICE_KEY, createCleanupService, registerCleanupService, scanLiveSessionIds } from './lib/cleanup-service.mjs'
 import { createCompactionEngine, loadCompactionSeam } from './lib/compaction-engine.mjs'
+import { createHealth } from './lib/health.mjs'
+import { registerHealthService } from './lib/health-service.mjs'
 
 export const name = 'dsh-adg-compact'
 export const inject = ['tools']
@@ -263,13 +265,36 @@ export async function apply(ctx, config) {
   // character arrives percent-encoded through a URL and would never resolve.
   const packageDir = fileURLToPath(new URL('.', import.meta.url))
   const archiveDir = cfg.archive || join(dshHome(), 'state', NS, 'archive')
-  const log = (entry) => {
-    if (process.env.ADGC_DEBUG) console.error('[adgc] ' + entry)
+  // cordis's ctx.logger is a factory: ctx.logger(name) is the scoped logger. Reading
+  // .debug off the factory itself - the shape this helper assumed - is a no-op, so
+  // every line this plugin wrote was silently dropped. The scoped logger carries the
+  // name already; a plain object logger (a test double, an older host) still gets the
+  // prefixed line it always did.
+  const scoped = (() => {
     try {
-      ctx.logger?.debug?.(NS + ': ' + entry)
+      return typeof ctx.logger === 'function' ? ctx.logger(NS) : undefined
+    } catch {
+      return undefined
+    }
+  })()
+  const plain = scoped ? undefined : ctx.logger
+  const write = (level, entry) => {
+    try {
+      if (scoped && typeof scoped[level] === 'function') scoped[level](entry)
+      else if (plain && typeof plain[level] === 'function') plain[level](NS + ': ' + entry)
     } catch {
       // logging never breaks a call
     }
+  }
+  const log = (entry) => {
+    if (process.env.ADGC_DEBUG) console.error('[adgc] ' + entry)
+    write('debug', entry)
+  }
+  // A degraded wiring is worth a line at a level the host log shows without debug
+  // flags: this is the fallback for the one case the settings panel cannot report on.
+  const notice = (entry) => {
+    if (process.env.ADGC_DEBUG) console.error('[adgc] ' + entry)
+    write('warn', entry)
   }
 
   if (process.env.ADGC_DEBUG) console.error('[adgc] raw config: ' + JSON.stringify(config) + ' resolved: ' + JSON.stringify(cfg))
@@ -293,6 +318,13 @@ export async function apply(ctx, config) {
    */
   const chosenKernel = () => chooseKernel(binaryCandidates(cfg.binary, packageDir, binDir), { log })
 
+  // The health check: one record of what the wiring below actually registered, plus
+  // the probe that turns it into verdicts and a report. It reads; it never repairs.
+  // A probe that breaks only turns its own item into "cannot judge".
+  const reportPath = join(dshHome(), 'state', NS, 'health-report.md')
+  const health = createHealth({ packageDir, binDir, archiveDir, reportPath, binary: chosenKernel, ctx, log })
+  health.config(Boolean(Config), stale)
+
   // Run the kernel from a staged copy: a binary inside the session workspace is
   // launched with the workspace's sandbox token and cannot write the archive.
   const kernel = new Kernel({
@@ -313,6 +345,7 @@ export async function apply(ctx, config) {
       log,
       binary: chosenKernel,
       restartKernel: () => kernel.restart(),
+      onResult: (ok, error) => health.remote(UPDATE_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
     }),
     NS + ': update service',
   )
@@ -320,14 +353,22 @@ export async function apply(ctx, config) {
   // What a fold is doing, for the banner above the input box. Memory only, one
   // record per Session, gone with the plugin fiber like everything else here.
   const news = createFoldNews()
-  ctx.effect(() => registerNewsService(ctx, { news, log }), NS + ': news service')
+  ctx.effect(() => registerNewsService(ctx, {
+    news,
+    log,
+    onResult: (ok, error) => health.remote(NEWS_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+  }), NS + ': news service')
 
   // The composer's ledger: per Session, how many folds landed and how much the
   // folds and trims have taken out. Persistent (the archive holds it), unlike the
   // news above. loadAll runs on the first read only, so an idle Composer pays
   // nothing and a Session with no turn yet still shows its old counters.
   const stats = createSessionStats({ loadAll: () => loadAllStats({ kernel, log }) })
-  ctx.effect(() => registerStatsService(ctx, { stats, log }), NS + ': stats service')
+  ctx.effect(() => registerStatsService(ctx, {
+    stats,
+    log,
+    onResult: (ok, error) => health.remote(STATS_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+  }), NS + ': stats service')
 
   // The cleanup panel. One action does two jobs: it drops tool-output spill older
   // than N days, and it purges the whole archive of a session that no longer
@@ -342,7 +383,11 @@ export async function apply(ctx, config) {
       return Object.assign({}, result.body, { orphansSkipped: !live.scanned })
     },
   })
-  ctx.effect(() => registerCleanupService(ctx, { cleanup, log }), NS + ': cleanup service')
+  ctx.effect(() => registerCleanupService(ctx, {
+    cleanup,
+    log,
+    onResult: (ok, error) => health.remote(CLEANUP_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+  }), NS + ': cleanup service')
 
   const meter = () => ctx.get('tokenMeter')
   const llm = () => ctx.get('llm')
@@ -389,23 +434,48 @@ export async function apply(ctx, config) {
   })
 
   const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats }
-  ctx.effect(() => registerTool(ctx, foldTool(foldDeps)), NS + ': register fold')
-  ctx.effect(() => registerTool(ctx, unfoldTool({ kernel })), NS + ': register unfold')
-  ctx.effect(() => registerTool(ctx, recallTool({ cfg, kernel })), NS + ': register recall')
-  ctx.effect(() => registerTool(ctx, budgetTool({ cfg, kernel, meter })), NS + ': register budget')
-  ctx.effect(() => registerTool(ctx, delayTool(foldDeps)), NS + ': register delay')
+  // Each registration is recorded for the health check before its error (if any)
+  // goes on to the platform: a host that stops accepting a tool must not be silent.
+  const registerTracked = (tool) => {
+    try {
+      const dispose = registerTool(ctx, tool)
+      health.tool(tool.name, '')
+      return dispose
+    } catch (error) {
+      health.tool(tool.name, message(error))
+      throw error
+    }
+  }
+  ctx.effect(() => registerTracked(foldTool(foldDeps)), NS + ': register fold')
+  ctx.effect(() => registerTracked(unfoldTool({ kernel })), NS + ': register unfold')
+  ctx.effect(() => registerTracked(recallTool({ cfg, kernel })), NS + ': register recall')
+  ctx.effect(() => registerTracked(budgetTool({ cfg, kernel, meter })), NS + ': register budget')
+  ctx.effect(() => registerTracked(delayTool(foldDeps)), NS + ': register delay')
   // The human-driven doors onto the same fold: `/hotfold` (warm prefix) and `/coldfold`
   // (cold request, no cache reuse), each optionally with a focus. They ride in only
   // where a command registry is composed, so a host without one still gets the four
   // tools and the automatic behaviours and nothing breaks.
   ctx.inject(['commands'], (scope) => {
+    health.commandsInjected()
     for (const command of foldCommands(foldDeps)) {
-      scope.effect(() => scope.commands.register(command), NS + ': register the /' + command.name + ' command')
+      scope.effect(() => {
+        try {
+          const dispose = scope.commands.register(command)
+          health.command(command.name, '')
+          return dispose
+        } catch (error) {
+          health.command(command.name, message(error))
+          throw error
+        }
+      }, NS + ': register the /' + command.name + ' command')
     }
   })
 
   const slimmer = createSlimmer({ cfg, kernel, log, stats, meter })
-  ctx.on('tools/post-execute', (exec, result, next) => slimmer(exec, result, next))
+  ctx.on('tools/post-execute', (exec, result, next) => {
+    health.touch('tools/post-execute')
+    return slimmer(exec, result, next)
+  })
 
   const forceFold = createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats })
   const coldFold = createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats })
@@ -413,6 +483,9 @@ export async function apply(ctx, config) {
   // A notice rides the step it was computed for: appending after the inner
   // listener lets every other context source settle first.
   ctx.on('agent/pre-step', async (payload, next) => {
+    // One touch per event: this listener sees every pre-step the same way the
+    // prepended one above does, so counting here is enough.
+    health.touch('agent/pre-step')
     const decision = await next()
     if (decision.kind !== 'enter' || !payload || !payload.agent) return decision
     const session = payload.agent.session
@@ -445,17 +518,22 @@ export async function apply(ctx, config) {
   ctx.on('agent/pre-step', async (payload, next) => instructions.rewrite(payload, await next()), { prepend: true })
   // A fold that swallows an injection takes the model's copy of that file with it, so the
   // next change to that file is sent whole instead of as a diff.
-  ctx.on('session/event', (session, event) => instructions.observe(session, event))
+  ctx.on('session/event', (session, event) => {
+    health.touch('session/event')
+    return instructions.observe(session, event)
+  })
 
   // The official compaction seam, last and optional: a thin adapter that puts
   // this same fold path behind ctx.compaction, so the host and external
   // harnesses can drive folding at the platform's own cadence. Where the seam
   // package cannot be resolved, or the context cannot host a service, the
   // plugin stays exactly what it was: five tools, two hooks, no takeover.
+  let seam = null
   try {
-    const seam = await loadCompactionSeam()
+    seam = await loadCompactionSeam()
     if (!seam) {
       log('the @deepseek-ai/dsh-compaction seam is not resolvable here; ctx.compaction stays unimplemented')
+      health.compaction({ seam: false })
     } else {
       createCompactionEngine(seam, ctx, {
         cfg,
@@ -465,11 +543,27 @@ export async function apply(ctx, config) {
         measure: (session) => currentTokens(meter(), session),
         foldOnce: (session, options) => runFold(foldDeps, session, options.focus, options.signal, options),
       })
+      health.compaction({ seam: true, registered: true })
       log('the compaction engine is registered as ctx.compaction; its folds run the same path as the fold tool')
     }
   } catch (error) {
+    health.compaction({ seam: Boolean(seam), registered: false, error: message(error) })
     log('the compaction engine was not registered: ' + message(error))
   }
+
+  // The health check's own Remote face, after everything it observes is wired: the
+  // startup verdict is the light probe (in memory, no child process) and is logged
+  // once - if a client slot breaks and the settings section cannot render, the host
+  // log still holds the conclusion. The full probe (kernel version, sha256, selftest)
+  // and the report file belong to the settings page open and its 「重新检查」.
+  const healthNow = health.light()
+  const abnormal = healthNow.items
+    .filter((entry) => entry.status !== 'ok' && entry.status !== 'unverified')
+    .map((entry) => entry.id + ':' + entry.status)
+  const healthLine = 'health: ' + healthNow.overall + (abnormal.length > 0 ? ' · ' + abnormal.join(', ') : '')
+  if (healthNow.overall === 'ok') log(healthLine)
+  else notice(healthLine)
+  ctx.effect(() => registerHealthService(ctx, { health, packageDir, reportPath, initial: healthNow, log }), NS + ': health service')
 }
 
 // ------------------------------------------------------------- shared plumbing

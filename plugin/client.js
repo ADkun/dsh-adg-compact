@@ -67,6 +67,34 @@ window.__ModuleLoader__.load({
           strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#cleanupDays", create: () => require("zod").number().int().min(0), jsonSchema: { type: "integer", minimum: 0 } },
         }],
         result: { mode: "src-json" },
+      }, {
+        // The health check's cached verdict: one object read in Host memory, no child
+        // process, no IO. The dock above the composer polls exactly this.
+        id: NS + "#healthSnapshot",
+        service: "adgcHealth",
+        namespace: "adgcHealth",
+        method: "snapshot",
+        invocation: { kind: "direct" },
+        parameters: [],
+        result: { mode: "src-json" },
+      }, {
+        // The full check, and the one call that writes the Markdown report. The
+        // browser's own half (slots, remote namespaces, configForms, locale) only
+        // exists here, so it travels as one JSON string - a parameterised Remote
+        // needs a strict codec, and a string is the whole of what crosses.
+        id: NS + "#healthRefresh",
+        service: "adgcHealth",
+        namespace: "adgcHealth",
+        method: "refresh",
+        invocation: { kind: "direct" },
+        parameters: [{
+          name: "findings",
+          wire: "findings",
+          source: "json",
+          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#healthFindings", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#healthFindings", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+        }],
+        result: { mode: "src-json" },
       }]),
     };
 
@@ -230,6 +258,68 @@ window.__ModuleLoader__.load({
       cleanupSkipped: "（没找到会话目录，本次只按天数清暂存，未动已删会话数据）",
       cleanupFailed: "清理失败：{reason}",
       cleanupInvalid: "请填一个不小于 0 的整数天数",
+      healthTitle: "健康检查",
+      healthDesc: "只读检查：宿主与浏览器两侧的接线此刻是否还在——事件、服务、槽位、Remote、内核。不下载、不修复、不改配置，也不发起模型调用；打开这一节时自动做一次完整检查。",
+      healthRun: "重新检查",
+      healthRunning: "正在检查…",
+      healthFailed: "检查没跑完：{reason}",
+      healthNoService: "没有连上健康检查服务（adgcHealth 未接入）：这一节本身读不到结论。",
+      healthSummary: "总状态：{overall}（异常 {bad} 项 · 正常 {good} 项 · 尚未验证 {pending} 项）",
+      healthActual: "实际",
+      healthLoses: "你失去了什么",
+      healthFix: "怎么办",
+      healthPending: "尚未验证",
+      healthPendingNote: "「尚未验证」不是故障：被动计数在本次插件加载以来还没等到该事件触发，不拉低总状态。",
+      healthNone: "没有异常项",
+      healthOkLine: "正常 {count} 项：{titles}",
+      healthReportPath: "报告：{path}",
+      healthReportMissing: "报告：本次没写出来（宿主日志里有原因）",
+      healthReportHint: "可把这份文档交给 Agent，按报告修复。",
+      healthStatusOk: "正常",
+      healthStatusDegraded: "部分降级",
+      healthStatusFailed: "失效",
+      healthStatusUnknown: "无法判定",
+      healthStatusUnverified: "尚未验证",
+      healthDock: "健康检查：{n} 项失效（{first}）· 打开 设置 → 上下文折叠 → 健康检查 看报告",
+      health_hostVersion: "宿主版本",
+      health_hostVersionLoses: "宿主版本变了以后，事件名、服务名、槽位名都可能跟着变；本清单只对它验证过的那一版逐项核过。",
+      health_hostVersionFix: "把报告贴进 GitHub Issue，等插件针对这个宿主版本重新验证。",
+      health_configSchema: "配置表单与配置键",
+      health_configSchemaLoses: "未知配置键会被静默忽略，你改的值不生效；schema 生成不出来时设置页就没有可编辑的表单。",
+      health_configSchemaFix: "按「实际」里的键名删掉未知配置键；表单缺失就把宿主版本贴进 Issue。",
+      health_tools: "五个工具",
+      health_toolsLoses: "工具没注册上，模型就完全看不到它：折叠、取回原文、检索、预算与 delay 会消失。",
+      health_toolsFix: "看「实际」里的错误原文；宿主接口变了就等插件适配，之后重载插件（新会话或重启 dsh）再看。",
+      health_events: "三个事件钩子",
+      health_eventsLoses: "事件名被改名时监听永不触发：工具结果减重、提醒阶梯、指令 diff 都会悄悄不干活。",
+      health_eventsFix: "正常用一次会话（发一条消息、调一次工具）后再点「重新检查」；仍是尚未验证就把报告贴进 Issue。",
+      health_commands: "折叠命令",
+      health_commandsLoses: "/hotfold 与 /coldfold 打不出来；五工具与自动折叠不受影响。",
+      health_commandsFix: "宿主本来没有命令注册表的话这一项不影响其余功能；以前能用就把「实际」的错误原文贴进 Issue。",
+      health_remotes: "Remote 服务（宿主提供）",
+      health_remotesLoses: "更新卡、折叠状态条、会话台账、清理面板都读不到数据。",
+      health_remotesFix: "看「实际」里每个服务的错误；宿主接口变了就把报告贴进 Issue。",
+      health_compaction: "压缩引擎接缝",
+      health_compactionLoses: "宿主 /compact 与外部压缩引擎驱动的折叠不可用；五工具与自动行为照常。",
+      health_compactionFix: "确认宿主 npm 树里有这个接缝包；登记失败就把「实际」的错误原文贴进 Issue。",
+      health_services: "宿主服务形状",
+      health_servicesLoses: "量不到 token 就没有提醒与强制折叠；llm.stream 不在就折不出摘要；pluginManager 不在则认不出 link: 安装。",
+      health_servicesFix: "看「实际」缺的是哪个方法；这是宿主 API 变更，等插件适配或把报告贴进 Issue。",
+      health_kernel: "内核",
+      health_kernelLoses: "内核不可用或自检失败时，折叠与工具结果减重都用不了。",
+      health_kernelFix: "在设置页的更新卡点「安装内核」/「更新内核」；自检失败就把「实际」里的路径、版本与 sha256 贴进 Issue。",
+      health_clientSlots: "客户端槽位",
+      health_clientSlotsLoses: "对应界面不出现：设置区、导航图标、插件行或包配置页，或输入框上下的三条状态条。",
+      health_clientSlotsFix: "看「实际」缺的是哪个座位；宿主改了槽位名或参数形状的话，把报告贴进 Issue 并等插件适配。",
+      health_clientRemotes: "客户端 Remote 接入",
+      health_clientRemotesLoses: "界面永远读不到数据：更新卡、状态条、台账、清理面板与健康检查自己都会空着。",
+      health_clientRemotesFix: "看「实际」缺的是哪个命名空间；宿主 Gateway 协议变了就把报告贴进 Issue。",
+      health_clientConfigForms: "配置表单接入",
+      health_clientConfigFormsLoses: "设置页没有可编辑的表单（健康检查与清理面板仍在）。",
+      health_clientConfigFormsFix: "宿主若改了 configForms 的接口名或形状，把报告贴进 Issue。",
+      health_clientLocale: "界面词典",
+      health_clientLocaleLoses: "界面只能显示键名，设置导航里的标签也会变成键名。",
+      health_clientLocaleFix: "宿主若改了 locale.register 的形状，把报告贴进 Issue。",
     };
     const en = {
       nav: "Context folding",
@@ -391,6 +481,68 @@ window.__ModuleLoader__.load({
       cleanupSkipped: " (no session folder found: only spills were cleaned)",
       cleanupFailed: "Cleanup failed: {reason}",
       cleanupInvalid: "Enter a whole number of days, 0 or more.",
+      healthTitle: "Health check",
+      healthDesc: "A read-only check of the wiring between this plugin and the Host on both sides - events, services, slots, Remotes, kernel. It downloads nothing, repairs nothing, changes no setting and calls no model; a full check runs when this section opens.",
+      healthRun: "Check again",
+      healthRunning: "Checking…",
+      healthFailed: "The check did not finish: {reason}",
+      healthNoService: "The health service (adgcHealth) is not connected, so this section has no verdict to show.",
+      healthSummary: "Overall: {overall} ({bad} abnormal · {good} normal · {pending} unverified)",
+      healthActual: "Actual",
+      healthLoses: "What you lose",
+      healthFix: "What to do",
+      healthPending: "Not verified yet",
+      healthPendingNote: "Not verified is not a fault: the passive counter has not seen that event since this plugin loaded. It does not lower the overall state.",
+      healthNone: "No abnormal items",
+      healthOkLine: "Normal: {count} - {titles}",
+      healthReportPath: "Report: {path}",
+      healthReportMissing: "Report: not written this time (the Host log has the reason)",
+      healthReportHint: "You can hand this document to an Agent and have it repair by the report.",
+      healthStatusOk: "OK",
+      healthStatusDegraded: "Degraded",
+      healthStatusFailed: "Failed",
+      healthStatusUnknown: "Cannot judge",
+      healthStatusUnverified: "Not verified",
+      healthDock: "Health check: {n} failed ({first}) - open Settings → Context folding → Health check for the report",
+      health_hostVersion: "Host version",
+      health_hostVersionLoses: "A changed Host can rename events, services and slots; this checklist has only been verified against the one version it names.",
+      health_hostVersionFix: "Put the report in a GitHub issue and wait for the checklist to be verified against this Host version.",
+      health_configSchema: "Config form and keys",
+      health_configSchemaLoses: "An unknown config key is silently ignored, so the value you set never applies; without the schema the settings page has no editable form.",
+      health_configSchemaFix: "Delete the unknown keys named under Actual; if the form is missing, put the Host version in an issue.",
+      health_tools: "The five tools",
+      health_toolsLoses: "An unregistered tool is invisible to the model: fold, unfold, recall, budget and delay disappear.",
+      health_toolsFix: "Read the error under Actual; if the Host interface changed, wait for the plugin to adapt and reload it (new session or restart dsh).",
+      health_events: "The three event hooks",
+      health_eventsLoses: "A renamed event never fires and never reports: trimming, the reminder ladder and the instruction diff quietly stop working.",
+      health_eventsFix: "Run one normal session (send a message, call a tool) and check again; still unverified means the Host never fires that event - put the report in an issue.",
+      health_commands: "Fold commands",
+      health_commandsLoses: "/hotfold and /coldfold cannot be typed; the five tools and automatic folding are unaffected.",
+      health_commandsFix: "If the Host has no command registry this item costs nothing; if it used to work, put the error under Actual in an issue.",
+      health_remotes: "Remote services (Host side)",
+      health_remotesLoses: "The update card, the fold banner, the session ledger and the cleanup panel read no data.",
+      health_remotesFix: "Read each service's error under Actual; if the Host interface changed, put the report in an issue.",
+      health_compaction: "Compaction seam",
+      health_compactionLoses: "Folding driven by the Host's /compact or another engine is unavailable; the five tools and automatic behaviour still work.",
+      health_compactionFix: "Check that the Host's npm tree carries the seam package; if registration failed, put the error under Actual in an issue.",
+      health_services: "Host service shapes",
+      health_servicesLoses: "Without token measurement there is no reminder or forced fold; without llm.stream no summary can be written; without pluginManager a link: install is misread.",
+      health_servicesFix: "See which method is missing under Actual; this is a Host API change - wait for the plugin to adapt or put the report in an issue.",
+      health_kernel: "Kernel",
+      health_kernelLoses: "Without a working kernel, folding and tool-result trimming are both unavailable.",
+      health_kernelFix: "Use Install kernel / Update kernel on the settings card; if selftest fails, put the path, version and sha256 from Actual in an issue.",
+      health_clientSlots: "Client slots",
+      health_clientSlotsLoses: "The matching surface does not appear: the settings section, the nav icon, the plugin-row or bundle config page, or the rows above and below the composer.",
+      health_clientSlotsFix: "See which seat is missing under Actual; if the Host renamed a slot or changed its options, put the report in an issue.",
+      health_clientRemotes: "Client Remote access",
+      health_clientRemotesLoses: "The UI never gets data: the update card, the status rows, the ledger, the cleanup panel and this check itself all stay empty.",
+      health_clientRemotesFix: "See which namespace is missing under Actual; if the Host Gateway protocol changed, put the report in an issue.",
+      health_clientConfigForms: "Config form access",
+      health_clientConfigFormsLoses: "The settings page has no editable form (the health check and the cleanup panel still work).",
+      health_clientConfigFormsFix: "If the Host changed configForms, put the report in an issue.",
+      health_clientLocale: "UI dictionaries",
+      health_clientLocaleLoses: "The UI can only show key names, including the settings nav label.",
+      health_clientLocaleFix: "If the Host changed locale.register, put the report in an issue.",
     };
 
     // The seven names the Host understands, least to greatest. Shown verbatim:
@@ -526,6 +678,9 @@ window.__ModuleLoader__.load({
       advToggle: { display: "inline-flex", alignItems: "center", gap: "6px", padding: 0, background: "transparent", border: "none", cursor: "pointer" },
       advCaret: { fontSize: "10px", color: "var(--dsw-alias-label-tertiary)", width: "10px" },
       advBody: { display: "grid", gap: "10px", marginTop: "10px" },
+      // One abnormal check: a card of its own, because each is a separate problem
+      // with its own "what you lose / what to do" pair.
+      healthItem: { display: "grid", gap: "3px", padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", background: "var(--dsw-alias-bg-layer-2)" },
     };
 
     /**
@@ -1137,6 +1292,229 @@ window.__ModuleLoader__.load({
         note ? h("div", { style: note.kind === "ok" ? s.ok : s.err }, note.text) : null);
     }
 
+    // ----------------------------------------------------------- health check
+    // Two surfaces read one verdict: the panel in Settings (it also runs the full
+    // check and writes the Markdown report) and the narrow row above the composer,
+    // which appears only when something core is gone and never runs a check itself -
+    // it reads the snapshot the panel left in Host memory.
+
+    // The dock polls the cached verdict; the panel runs the full check. 30s is the
+    // kernel row's own cadence: one in-memory object read, no IO, no child process.
+    const HEALTH_POLL_MS = 30000;
+
+    function healthStatusKey(status) {
+      const text = String(status || "");
+      return text.charAt(0).toUpperCase() + text.slice(1);
+    }
+
+    function healthTitleOf(id, t) {
+      return t("health_" + id);
+    }
+
+    /**
+     * The panel's view model: one summary line, the abnormal items spelled out, the
+     * passive observations that have not fired yet, and the healthy ones folded into
+     * a count. Pure, so the wording rules are testable without a render.
+     */
+    function healthRows(result, t) {
+      const value = result && typeof result === "object" ? result : {};
+      const items = Array.isArray(value.items) ? value.items : [];
+      const tone = (status) => (status === "failed" ? "error" : status === "degraded" || status === "unknown" ? "warn" : "ok");
+      const issues = items
+        .filter((item) => item.status !== "ok" && item.status !== "unverified")
+        .map((item) => ({
+          id: item.id,
+          status: item.status,
+          tone: tone(item.status),
+          label: t("healthStatus" + healthStatusKey(item.status)),
+          title: healthTitleOf(item.id, t),
+          detail: item.detail || "",
+          loses: t("health_" + item.id + "Loses"),
+          fix: t("health_" + item.id + "Fix"),
+        }));
+      const pending = items
+        .filter((item) => item.status === "unverified")
+        .map((item) => ({ id: item.id, title: healthTitleOf(item.id, t), detail: item.detail || "" }));
+      const healthy = items.filter((item) => item.status === "ok").map((item) => healthTitleOf(item.id, t));
+      const overall = value.overall || "degraded";
+      const summary = t("healthSummary")
+        .replace("{overall}", t("healthStatus" + healthStatusKey(overall)))
+        .replace("{bad}", String(issues.length))
+        .replace("{good}", String(healthy.length))
+        .replace("{pending}", String(pending.length));
+      const reportPath = (value.env && value.env.reportPath) || value.reportPath || "";
+      return {
+        overall,
+        tone: tone(overall),
+        summary,
+        issues,
+        pending,
+        pendingNote: t("healthPendingNote"),
+        okLine: healthy.length > 0 ? t("healthOkLine").replace("{count}", String(healthy.length)).replace("{titles}", healthy.join(" · ")) : t("healthNone"),
+        reportPath,
+        reportWritten: value.reportWritten !== false,
+        stage: value.stage || "",
+      };
+    }
+
+    /**
+     * The failures a health row should speak for: core items that are not the kernel.
+     * A missing or stale kernel already has its own row with a one-click fix (R26),
+     * so repeating it here would be a second line saying the same thing.
+     */
+    function healthAlert(result) {
+      const items = result && Array.isArray(result.items) ? result.items : [];
+      const others = items.filter((item) => item.status === "failed" && item.id !== "kernel");
+      if (others.length === 0) return null;
+      return { count: others.length, first: others[0].id };
+    }
+
+    /** The row's one sentence. Pure: a snapshot in, a view out (or null). */
+    function healthAlertView(alert, t) {
+      if (!alert) return null;
+      return {
+        tone: "error",
+        text: t("healthDock").replace("{n}", String(alert.count)).replace("{first}", healthTitleOf(alert.first, t)),
+      };
+    }
+
+    /** The row as a row: no action button - the Host gives a plugin no way to open Settings. */
+    function HealthAlertView(props) {
+      const view = props.view;
+      if (!view) return null;
+      const tint = "var(--dsw-alias-state-error-primary)";
+      return h("div", {
+        role: "status",
+        "aria-live": "polite",
+        "data-adgc-health": "failed",
+        title: view.text,
+        style: Object.assign({}, n.root, n.alert, { borderColor: tint }),
+      },
+        h("span", { style: Object.assign({}, n.alertIcon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
+        h("span", { style: n.text }, view.text),
+        h("button", { type: "button", "aria-label": props.dismissLabel, title: props.dismissLabel, onClick: props.onClose, style: n.close }, "×"));
+    }
+
+    /**
+     * The settings panel: run the full check when it opens (the user came here to find
+     * out), show the verdict, and offer one button to run it again. The browser's own
+     * half travels with the call - the Host cannot see slots or remote namespaces.
+     */
+    function HealthCard(props) {
+      const t = props.t || ((key) => key);
+      const handle = props.healthRemote;
+      const findings = typeof props.findings === "function" ? props.findings : () => undefined;
+      const [remote, setRemote] = React.useState(() => (handle && typeof handle.get === "function" ? handle.get() : undefined));
+      const [result, setResult] = React.useState(null);
+      const [busy, setBusy] = React.useState(false);
+      const [error, setError] = React.useState("");
+      const live = React.useRef(true);
+
+      React.useEffect(() => {
+        if (!handle || typeof handle.subscribe !== "function") return undefined;
+        setRemote(handle.get());
+        return handle.subscribe(() => setRemote(handle.get()));
+      }, [handle]);
+
+      const check = async (namespace) => {
+        const target = namespace || remote;
+        if (!target || typeof target.refresh !== "function") {
+          setError(t("healthNoService"));
+          return;
+        }
+        setBusy(true);
+        setError("");
+        try {
+          let raw;
+          try { raw = JSON.stringify(findings() || {}); } catch (failure) { raw = "{}"; }
+          const answer = await target.refresh(raw);
+          if (!answer || answer.ok !== true) throw (answer && answer.error) || new Error("refresh failed");
+          if (live.current) setResult(answer.value || null);
+        } catch (failure) {
+          if (live.current) setError(t("healthFailed").replace("{reason}", (failure && failure.message) || String(failure)));
+        } finally {
+          if (live.current) setBusy(false);
+        }
+      };
+
+      React.useEffect(() => {
+        live.current = true;
+        if (remote) check(remote);
+        return () => { live.current = false; };
+      }, [remote]);
+
+      if (!handle) return null;
+      const view = result ? healthRows(result, t) : null;
+      const statusTone = (tone) => (tone === "error" ? s.err : tone === "warn" ? s.warn : s.ok);
+      return h("div", { style: s.group },
+        h("div", { style: s.groupTitle }, t("healthTitle")),
+        h("div", { style: s.note }, t("healthDesc")),
+        h("div", { style: s.row },
+          h("span", { style: view ? statusTone(view.tone) : s.ver }, view ? view.summary : (busy ? t("healthRunning") : "—")),
+          h("span", { style: s.grow }),
+          h("button", {
+            type: "button",
+            disabled: busy,
+            style: Object.assign({}, s.btn, s.ghost, busy ? { opacity: 0.5, cursor: "default" } : {}),
+            onClick: () => check(remote),
+          }, busy ? t("healthRunning") : t("healthRun"))),
+        remote ? null : h("div", { style: s.warn }, t("healthNoService")),
+        error ? h("div", { style: s.err }, error) : null,
+        view ? h("div", { style: s.field },
+          view.issues.length === 0 ? h("div", { style: s.ok }, t("healthNone")) : null,
+          view.issues.map((item) => h("div", { key: item.id, style: s.healthItem },
+            h("div", { style: s.row },
+              h("span", { style: statusTone(item.tone) }, "[" + item.label + "]"),
+              h("span", { style: s.label }, item.title)),
+            h("div", { style: s.note }, t("healthActual") + "：" + item.detail),
+            h("div", { style: s.note }, t("healthLoses") + "：" + item.loses),
+            h("div", { style: s.note }, t("healthFix") + "：" + item.fix))),
+          view.pending.length === 0 ? null : h("div", { style: s.field },
+            h("div", { style: s.subLabel }, t("healthPending") + "（" + String(view.pending.length) + "）"),
+            h("div", { style: s.note }, view.pendingNote),
+            view.pending.map((item) => h("div", { key: item.id, style: s.note }, item.title + " · " + item.detail))),
+          h("div", { style: s.note }, view.okLine)) : null,
+        h("div", { style: s.note }, view && view.reportPath ? t("healthReportPath").replace("{path}", view.reportPath) : t("healthReportMissing")),
+        h("div", { style: s.note }, t("healthReportHint")));
+    }
+
+    /**
+     * The dock entry above the composer: a line only when something core is gone
+     * (other than the kernel, which has its own row), read from the Host's cached
+     * verdict every 30 seconds. Closing it is final for this page, like the kernel row.
+     */
+    function HealthDock(props) {
+      const t = typeof props.t === "function" ? props.t : ((key) => key);
+      const handle = props.healthRemote;
+      const [remote, setRemote] = React.useState(() => (handle && typeof handle.get === "function" ? handle.get() : undefined));
+      const [result, setResult] = React.useState(null);
+      const [closed, setClosed] = React.useState(false);
+
+      React.useEffect(() => {
+        if (!handle || typeof handle.subscribe !== "function") return undefined;
+        setRemote(handle.get());
+        return handle.subscribe(() => setRemote(handle.get()));
+      }, [handle]);
+
+      React.useEffect(() => {
+        if (!remote || typeof remote.snapshot !== "function" || closed) return undefined;
+        let live = true;
+        const ask = async () => {
+          let answer = null;
+          try { answer = await remote.snapshot(); } catch (error) { answer = null; }
+          if (!live || !answer || answer.ok !== true) return;
+          setResult(answer.value || null);
+        };
+        ask();
+        const id = setInterval(ask, HEALTH_POLL_MS);
+        return () => { live = false; clearInterval(id); };
+      }, [remote, closed]);
+
+      const view = healthAlertView(closed ? null : healthAlert(result), t);
+      if (!view) return null;
+      return h(HealthAlertView, { view, onClose: () => setClosed(true), dismissLabel: t("newsDismiss") });
+    }
+
     function SettingsPage(props) {
       const t = props.t || ((key) => key);
       return h("div", { style: s.root },
@@ -1147,7 +1525,8 @@ window.__ModuleLoader__.load({
               h("div", { style: s.title }, t("title")),
               h("div", { style: s.desc }, t("desc"))))),
         props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx, updateRemote: props.updateRemote }) : h("div", { style: s.note }, t("unavailable")),
-        props.cleanupRemote ? h(CleanupCard, { t, cleanupRemote: props.cleanupRemote }) : null);
+        props.cleanupRemote ? h(CleanupCard, { t, cleanupRemote: props.cleanupRemote }) : null,
+        props.healthRemote ? h(HealthCard, { t, healthRemote: props.healthRemote, findings: props.findings }) : null);
     }
 
     // <icon:begin>
@@ -1937,7 +2316,43 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       const t = ctx.locale.bind(NS);
-      ctx.effect(() => ctx.locale.register(NS, { zh, en }), "dsh-adg-compact: dictionaries");
+      // What this page could wire. The browser is the only place these names are
+      // visible, so the health check's client half is computed here and handed to
+      // the Host on a re-check; nothing is reported back to the conversation.
+      const seams = { seats: {}, seatErrors: {}, remotes: {}, mount: false, mountError: "", configForms: false, locale: false };
+      const findings = () => ({
+        v: 1,
+        seats: seams.seats,
+        seatErrors: seams.seatErrors,
+        remotes: seams.remotes,
+        mount: seams.mount,
+        mountError: seams.mountError,
+        configForms: seams.configForms,
+        locale: seams.locale,
+      });
+      // One seat = one slot registration. The owner calls this when the slot exists,
+      // so a seat that never ran is a slot the Host no longer offers.
+      const track = (seat, run) => () => {
+        try {
+          const dispose = run();
+          seams.seats[seat] = true;
+          delete seams.seatErrors[seat];
+          return dispose;
+        } catch (error) {
+          seams.seatErrors[seat] = (error && error.message) || String(error);
+          throw error;
+        }
+      };
+      ctx.effect(() => {
+        try {
+          const dispose = ctx.locale.register(NS, { zh, en });
+          seams.locale = true;
+          return dispose;
+        } catch (error) {
+          seams.locale = false;
+          throw error;
+        }
+      }, "dsh-adg-compact: dictionaries");
       // The update namespace is a self-mount: reading it off the guarded remote
       // proxy before it is mounted throws ("without inject") and would blank the
       // whole settings section. So mount it, then re-enter through ctx.inject to
@@ -1966,6 +2381,19 @@ window.__ModuleLoader__.load({
         get: () => cleanupRemote,
         subscribe: (listener) => { cleanupListeners.add(listener); return () => cleanupListeners.delete(listener); },
       };
+      // The health check follows the same handle shape: the settings panel runs the
+      // full check, the dock reads the cached snapshot. A Host without the gateway
+      // publishes nothing and both surfaces stay empty.
+      let healthRemote;
+      const healthListeners = new Set();
+      const publishHealthRemote = (next) => {
+        healthRemote = next;
+        for (const listener of healthListeners) listener();
+      };
+      const healthHandle = {
+        get: () => healthRemote,
+        subscribe: (listener) => { healthListeners.add(listener); return () => healthListeners.delete(listener); },
+      };
       // The banner's channel, read off the same handle the card follows. A read
       // before the namespace exists throws "without inject" and would blank the
       // composer row, so it stays empty until the mount resolves.
@@ -1986,73 +2414,106 @@ window.__ModuleLoader__.load({
         let disposed = false;
         let teardown;
         const mount = async () => {
-          if (!ctx.remote || typeof ctx.remote.$mount !== "function") return;
+          if (!ctx.remote || typeof ctx.remote.$mount !== "function") {
+            seams.mountError = "ctx.remote.$mount: absent";
+            return;
+          }
           const unmount = await ctx.remote.$mount(REMOTE_CONTRIBUTION);
+          seams.mount = true;
+          seams.mountError = "";
           if (disposed) { unmount(); return; }
-          if (typeof ctx.inject !== "function") return;
+          if (typeof ctx.inject !== "function") {
+            seams.mountError = "ctx.inject: absent";
+            return;
+          }
           // One inject per namespace, not one for all: a namespace the Host cannot
-          // serve must not hold the others back.
+          // serve must not hold the others back. Each also records whether it resolved,
+          // which is the browser's own answer to "can this page call that service".
           const followUpdate = ctx.inject(["remote.adgcUpdate"], (scope) => {
             publishUpdateRemote(scope.remote.adgcUpdate);
-            return () => publishUpdateRemote(undefined);
+            seams.remotes.adgcUpdate = true;
+            return () => { publishUpdateRemote(undefined); seams.remotes.adgcUpdate = false; };
           });
           const followNews = ctx.inject(["remote.adgcNews"], (scope) => {
             newsRemote = scope.remote.adgcNews;
-            return () => { newsRemote = undefined; };
+            seams.remotes.adgcNews = true;
+            return () => { newsRemote = undefined; seams.remotes.adgcNews = false; };
           });
           const followStats = ctx.inject(["remote.adgcStats"], (scope) => {
             statsRemote = scope.remote.adgcStats;
-            return () => { statsRemote = undefined; };
+            seams.remotes.adgcStats = true;
+            return () => { statsRemote = undefined; seams.remotes.adgcStats = false; };
           });
           const followCleanup = ctx.inject(["remote.adgcCleanup"], (scope) => {
             publishCleanupRemote(scope.remote.adgcCleanup);
-            return () => publishCleanupRemote(undefined);
+            seams.remotes.adgcCleanup = true;
+            return () => { publishCleanupRemote(undefined); seams.remotes.adgcCleanup = false; };
+          });
+          const followHealth = ctx.inject(["remote.adgcHealth"], (scope) => {
+            publishHealthRemote(scope.remote.adgcHealth);
+            seams.remotes.adgcHealth = true;
+            return () => { publishHealthRemote(undefined); seams.remotes.adgcHealth = false; };
           });
           teardown = () => {
-            for (const follow of [followUpdate, followNews, followStats, followCleanup]) {
+            for (const follow of [followUpdate, followNews, followStats, followCleanup, followHealth]) {
               try { if (follow && typeof follow.dispose === "function") follow.dispose(); } catch (error) { void error; }
             }
             unmount();
           };
         };
-        mount().catch((error) => console.error("dsh-adg-compact: remote mount failed", error));
+        mount().catch((error) => {
+          seams.mountError = (error && error.message) || String(error);
+          console.error("dsh-adg-compact: remote mount failed", error);
+        });
         return () => { disposed = true; if (typeof teardown === "function") teardown(); };
       }, "dsh-adg-compact: mount remotes");
-      const cfg = ctx.configForms.get(NS);
+      let cfg;
+      try {
+        cfg = ctx.configForms.get(NS);
+      } catch (error) {
+        cfg = undefined;
+      }
+      seams.configForms = Boolean(cfg) && typeof cfg === "object";
       // The plugin row in 内置插件: its title opens this form as a page.
       ctx.effect(
-        () => ctx.slots.inject("plugins.row.config", () => ctx.slots.register({ name: "plugins.row.config", key: NS + "#" + NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, ConfigCard)),
+        () => ctx.slots.inject("plugins.row.config", track("plugins.row.config#" + NS + "#" + NS, () => ctx.slots.register({ name: "plugins.row.config", key: NS + "#" + NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, ConfigCard))),
         "dsh-adg-compact: row config");
       ctx.effect(
-        () => ctx.configForms.whileServed([NS], () => ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({ name: "plugins.bundle.config", key: NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, ConfigCard))),
+        () => ctx.configForms.whileServed([NS], () => ctx.slots.inject("plugins.bundle.config", track("plugins.bundle.config#" + NS, () => ctx.slots.register({ name: "plugins.bundle.config", key: NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, ConfigCard)))),
         "dsh-adg-compact: bundle config");
       // And its own entry in the settings sidebar, so it can be found without
       // knowing which bundle it arrived in.
       ctx.effect(
-        () => ctx.slots.inject("settings.section", () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: updateHandle, cleanupRemote: cleanupHandle }) }, (props) => h(SettingsPage, Object.assign({ t }, props)))),
+        () => ctx.slots.inject("settings.section", track("settings.section#" + NS, () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: updateHandle, cleanupRemote: cleanupHandle, healthRemote: healthHandle, findings }) }, (props) => h(SettingsPage, Object.assign({ t }, props))))),
         "dsh-adg-compact: settings section");
       ctx.effect(
-        () => ctx.slots.inject("settings.section.icon", () => ctx.slots.register({ name: "settings.section.icon", id: NS }, CompactIcon)),
+        () => ctx.slots.inject("settings.section.icon", track("settings.section.icon#" + NS, () => ctx.slots.register({ name: "settings.section.icon", id: NS }, CompactIcon))),
         "dsh-adg-compact: settings icon");
       // The fold banner: full width, directly above the composer card. It renders
       // nothing until this Session has a fold to talk about.
       ctx.effect(
-        () => ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-fold", order: 10, locale: NS, inject: () => ({ latest }) }, FoldNewsDock)),
+        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-fold", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-fold", order: 10, locale: NS, inject: () => ({ latest }) }, FoldNewsDock))),
         "dsh-adg-compact: fold news dock");
       // And, in the same slot, the one line that says nothing here can work yet. It
       // sits above the fold banner (order 5): "no kernel" outranks "a fold is
       // running" - the second cannot happen while the first is true.
       ctx.effect(
-        () => ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-kernel", order: 5, locale: NS, inject: () => ({ updateRemote: updateHandle }) }, KernelDock)),
+        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-kernel", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-kernel", order: 5, locale: NS, inject: () => ({ updateRemote: updateHandle }) }, KernelDock))),
         "dsh-adg-compact: kernel dock");
+      // The health row: between the kernel row and the fold banner, because it is a
+      // narrower statement than "no kernel" (that one has its own row) and a louder
+      // one than "a fold is running". It renders only when a core check is failed.
+      ctx.effect(
+        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-health", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-health", order: 6, locale: NS, inject: () => ({ healthRemote: healthHandle }) }, HealthDock))),
+        "dsh-adg-compact: health dock");
       // The session ledger in the composer's statistics row: after the usage pill
       // (order 1), before the context ring the bar appends after this list.
       ctx.effect(
-        () => ctx.slots.inject("conversation.composer.dock", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: latestStats }) }, SessionStatsDock)),
+        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: latestStats }) }, SessionStatsDock))),
         "dsh-adg-compact: session stats dock");
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS };
   },
 });

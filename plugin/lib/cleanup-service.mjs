@@ -148,13 +148,18 @@ Object.defineProperty(CleanupService.prototype, '@deepseek-ai/dsh-typert-protoco
  * @returns a disposer; the service leaves with the plugin fiber. A Host without a
  * Gateway keeps the kernel and simply never shows the cleanup panel.
  */
-export function registerCleanupService(ctx, { cleanup, log }) {
-  if (typeof ctx.provide !== 'function') return () => {}
+export function registerCleanupService(ctx, { cleanup, log, onResult }) {
+  const report = typeof onResult === 'function' ? onResult : () => {}
+  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
   const service = new CleanupService(cleanup)
   try {
-    return ctx.provide(CLEANUP_SERVICE_KEY, service)
+    const dispose = ctx.provide(CLEANUP_SERVICE_KEY, service)
+    report(true)
+    return dispose
   } catch (error) {
-    log('cleanup service not registered: ' + (error instanceof Error ? error.message : String(error)))
+    const text = error instanceof Error ? error.message : String(error)
+    log('cleanup service not registered: ' + text)
+    report(false, text)
     return () => {}
   }
 }
