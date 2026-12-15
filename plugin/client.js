@@ -156,6 +156,11 @@ window.__ModuleLoader__.load({
       followSession: "跟随会话",
       catalogLoading: "正在读取模型列表…",
       catalogFailed: "读不到模型列表，仍可跟随会话。",
+      filterBox: "筛选{what}",
+      noMatch: "没有匹配项。",
+      providerMissing: "（已不在服务商列表）",
+      providersFailed: "这些服务商的模型列表读不到：{list}",
+      listSep: "、",
       noteLanguage: "笔记语言",
       noteLanguageHint: "zh 或 en；留空按被折内容自动判断。",
       binary: "内核二进制路径",
@@ -379,6 +384,11 @@ window.__ModuleLoader__.load({
       followSession: "Follow the session",
       catalogLoading: "Reading the model list…",
       catalogFailed: "No model list available; following the session still works.",
+      filterBox: "Filter {what}",
+      noMatch: "Nothing matches.",
+      providerMissing: " (no longer a provider)",
+      providersFailed: "No model list from {list}",
+      listSep: ", ",
       noteLanguage: "Note language",
       noteLanguageHint: "zh or en; blank detects from the folded text.",
       binary: "Kernel binary",
@@ -658,6 +668,26 @@ window.__ModuleLoader__.load({
       bubble: { position: "absolute", top: "20px", left: "-6px", zIndex: 30, width: "260px", padding: "8px 10px", fontSize: "11px", lineHeight: "1.6", textAlign: "left", whiteSpace: "normal", color: "var(--dsw-alias-hovercard-label-secondary)", background: "var(--dsw-alias-hovercard-bg)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", boxShadow: "var(--dsw-shadow-lv2)" },
       subLabel: { fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
       input: { boxSizing: "border-box", width: "100%", padding: "6px 9px", fontSize: "12px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", outline: "none" },
+      // A picker is a button wearing the input's clothes: same box, same type, one
+      // state to show (open) and one value to show (the current choice).
+      picker: { boxSizing: "border-box", width: "100%", display: "flex", alignItems: "center", gap: "8px", padding: "6px 9px", fontSize: "12px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-primary)", textAlign: "left", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", cursor: "pointer" },
+      pickerText: { flex: 1, minWidth: 0, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" },
+      pickerOff: { color: "var(--dsw-alias-label-tertiary)", cursor: "default" },
+      caret: { flex: "none", fontSize: "9px", color: "var(--dsw-alias-label-tertiary)" },
+      // The list opens in place, under the whole pair: this card lives in a
+      // scrolling settings panel, where a floating menu is either clipped or
+      // covering the field below it.
+      panel: { display: "grid", gap: "6px", marginTop: "6px", padding: "8px", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", background: "var(--dsw-alias-bg-layer-2)" },
+      // A column of rows that each keep their own height. NOT a grid with auto rows:
+      // once the list is taller than its maxHeight, a grid resolves every auto track to
+      // the item's minimum contribution - and an item with `overflow: hidden` (which the
+      // ellipsis needs) contributes zero content height, so all 59 rows collapse to their
+      // 10px of padding and the labels read as clipped slivers. Flex rows with flex:none
+      // and a definite line-height cannot do that.
+      list: { display: "flex", flexDirection: "column", gap: "1px", maxHeight: "220px", overflowY: "auto" },
+      option: { boxSizing: "border-box", flex: "none", width: "100%", padding: "5px 8px", fontSize: "12px", lineHeight: "16px", fontFamily: "var(--dsw-font-family)", textAlign: "left", color: "var(--dsw-alias-label-primary)", background: "transparent", border: "none", borderRadius: "4px", cursor: "pointer", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" },
+      optionActive: { color: "var(--dsw-alias-label-primary-foreground)", background: "var(--dsw-alias-state-business-primary)" },
+      optionOff: { padding: "5px 8px", fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
       checkRow: { display: "flex", alignItems: "center", gap: "8px" },
       pair: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" },
       footer: { display: "flex", alignItems: "center", gap: "10px" },
@@ -684,27 +714,60 @@ window.__ModuleLoader__.load({
     };
 
     /**
+     * Where this Host keeps its model catalog.
+     *
+     * Two doorplates, one catalog: `remote.models.catalog()` since DSH 0.2.3-alpha.3,
+     * `remote.session.modelCatalog()` before it. Read through `ctx.get` so a namespace
+     * this build never mounted is *absent* rather than a thrown access error - reading
+     * `ctx.remote.x` for an un-injected namespace throws, and that is how a settings
+     * card once blanked itself. The two are picked by whether the method exists, not
+     * by asking the Host its version: a version check is one more thing that goes stale.
+     */
+    function catalogSource(ctx) {
+      const pick = (name, method) => {
+        const service = ctx && typeof ctx.get === "function" ? ctx.get(name) : undefined;
+        if (!service || typeof service[method] !== "function") return null;
+        return () => service[method]();
+      };
+      return pick("remote.models", "catalog") || pick("remote.session", "modelCatalog");
+    }
+
+    /**
      * The Host's own model catalog: the same list the model menu in the composer
      * reads. Failure is not an error state here - "follow the session" is the
      * default and works without it.
      */
     function useCatalog(ctx) {
-      const [state, setState] = React.useState({ status: "loading", groups: [] });
+      const [state, setState] = React.useState({ status: "loading", groups: [], failures: [] });
       React.useEffect(() => {
         let live = true;
-        const remote = ctx && ctx.remote && ctx.remote.session;
-        if (!remote || typeof remote.modelCatalog !== "function") {
-          setState({ status: "failed", groups: [] });
-          return () => { live = false; };
+        const read = () => {
+          const source = catalogSource(ctx);
+          if (!source) return false;
+          Promise.resolve(source()).then((result) => {
+            if (!live) return;
+            const value = result && result.ok ? result.value : undefined;
+            setState({
+              status: value ? "ready" : "failed",
+              groups: value && Array.isArray(value.groups) ? value.groups : [],
+              failures: value && Array.isArray(value.failures) ? value.failures : [],
+            });
+          }, () => {
+            if (live) setState({ status: "failed", groups: [], failures: [] });
+          });
+          return true;
+        };
+        // A Host mounts its own namespaces as its client assembly starts, so this
+        // card can paint before `remote.models` exists. Take it when it arrives
+        // rather than writing "no model list" for the rest of the session.
+        let follow;
+        if (!read() && ctx && typeof ctx.inject === "function") {
+          follow = ctx.inject(["remote.models"], () => { read(); });
         }
-        Promise.resolve(remote.modelCatalog()).then((result) => {
-          if (!live) return;
-          const value = result && result.ok ? result.value : undefined;
-          setState({ status: value ? "ready" : "failed", groups: value && Array.isArray(value.groups) ? value.groups : [] });
-        }, () => {
-          if (live) setState({ status: "failed", groups: [] });
-        });
-        return () => { live = false; };
+        return () => {
+          live = false;
+          if (follow && typeof follow.dispose === "function") follow.dispose();
+        };
       }, [ctx]);
       return state;
     }
@@ -756,9 +819,40 @@ window.__ModuleLoader__.load({
     function modelOptions(models, current, missingLabel, followLabel) {
       if (models.length === 0) return [{ value: current, label: current || followLabel }];
       if (!current || models.some((entry) => entry.value === current)) return models;
-      return [{ value: current, label: current + " " + missingLabel }].concat(models);
+      return [{ value: current, label: current + " " + missingLabel, pinned: true }].concat(models);
     }
 
+    /**
+     * The rows a filter may hide. A pinned row answers a question no query can -
+     * "where is the value I stored", "how do I get back to the default" - so no
+     * filter takes it away. Matching is a case-insensitive substring over the id
+     * and the label, in catalog order: in a settings form, predictable beats
+     * clever, and nobody has to be told why one row came first.
+     */
+    function filterRows(rows, query) {
+      const needle = String(query == null ? "" : query).trim().toLowerCase();
+      if (!needle) return rows;
+      return rows.filter((row) => row.pinned
+        || String(row.value).toLowerCase().indexOf(needle) >= 0
+        || String(row.label).toLowerCase().indexOf(needle) >= 0);
+    }
+
+    /**
+     * The summary model, as two pickers over the Host catalog: provider, then that
+     * provider's models.
+     *
+     * Not native <select>s: a select's option list cannot be filtered while it is
+     * open, so "type to narrow" has nowhere to live there, and a catalog of a few
+     * hundred models is what a native list is worst at. The list opens in place,
+     * under the pair, instead of floating - this card sits in a scrolling settings
+     * panel, where an overlay is either clipped or covering the field below.
+     *
+     * Two rows survive every query: the follow-the-session default (the only way
+     * back to it) and whatever value is stored, so a provider or model the catalog
+     * has since renamed or dropped stays visible with a row to click. What the
+     * picker never does is let a dead id pose as another entry: the trigger shows
+     * exactly what is stored, and only a pick changes it.
+     */
     function ModelField(props) {
       const { t, field, value, disabled, onEdit, catalog } = props;
       const text = String(value || "");
@@ -767,31 +861,126 @@ window.__ModuleLoader__.load({
       const modelId = slash > 0 ? text.slice(slash + 1) : "";
       const groups = catalog ? catalog.groups : [];
       const chosen = groups.filter((group) => group.id === provider)[0];
-      const providers = [{ value: "", label: t("followSession") }].concat(groups.map((group) => ({ value: group.id, label: group.name || group.id })));
       const models = chosen ? chosen.models.map((entry) => ({ value: entry.id, label: entry.name || entry.id })) : [];
-      const note = catalog && catalog.status === "loading" ? t("catalogLoading") : (catalog && catalog.status === "failed" ? t("catalogFailed") : "");
-      const pickProvider = (next) => {
-        const hit = groups.filter((group) => group.id === next)[0];
-        const first = hit && hit.models.length > 0 ? hit.models[0].id : "";
-        onEdit(field.key, next && first ? next + "/" + first : "");
+      const chosenModel = models.filter((entry) => entry.value === modelId)[0];
+      const providers = [{ value: "", label: t("followSession"), pinned: true }]
+        .concat(provider && !chosen ? [{ value: provider, label: provider + " " + t("providerMissing"), pinned: true }] : [])
+        .concat(groups.map((group) => ({ value: group.id, label: group.name || group.id })));
+      const [open, setOpen] = React.useState(null);
+      const [query, setQuery] = React.useState("");
+      const [active, setActive] = React.useState(0);
+      const search = React.useRef(null);
+      const list = React.useRef(null);
+      const panelId = NS + "-model-picker";
+      const rowsFor = (which) => (which === "provider" ? providers : modelOptions(models, modelId, t("modelMissing"), t("followSession")));
+      const currentOf = (which) => (which === "provider" ? provider : modelId);
+      const rows = open ? filterRows(rowsFor(open), query) : [];
+      const at = (index) => Math.max(0, Math.min(index, rows.length - 1));
+      // A query narrows the list to matches, so the caret starts on the first real
+      // one: on a pinned row (the default, or a value the catalog dropped) Enter
+      // would answer a question nobody asked.
+      const firstMatch = (list) => {
+        const index = list.map((row) => (row.pinned ? 1 : 0)).indexOf(0);
+        return index < 0 ? 0 : index;
       };
-      const pickModel = (next) => onEdit(field.key, provider && next ? provider + "/" + next : "");
+      const show = (which) => {
+        const next = open === which ? null : which;
+        setOpen(next);
+        setQuery("");
+        if (!next) return;
+        const found = rowsFor(next).map((row) => row.value).indexOf(currentOf(next));
+        setActive(found < 0 ? 0 : found);
+      };
+      const pick = (which, next) => {
+        setOpen(null);
+        setQuery("");
+        if (!which) return;
+        if (which === "provider") {
+          // Picking the provider already set is not a request to change its model.
+          if (next === provider) return;
+          const hit = groups.filter((group) => group.id === next)[0];
+          const first = hit && hit.models.length > 0 ? hit.models[0].id : "";
+          onEdit(field.key, next && first ? next + "/" + first : "");
+          return;
+        }
+        if (next !== modelId) onEdit(field.key, provider && next ? provider + "/" + next : "");
+      };
+      const onKeyDown = (event) => {
+        const key = event && event.key;
+        const stop = () => { if (event && typeof event.preventDefault === "function") event.preventDefault(); };
+        if (key === "Escape") { stop(); show(open); return; }
+        if (key === "ArrowDown") { stop(); setActive((index) => at(index + 1)); return; }
+        if (key === "ArrowUp") { stop(); setActive((index) => at(index - 1)); return; }
+        if (key !== "Enter") return;
+        stop();
+        const row = rows[at(active)];
+        if (row) pick(open, row.value);
+      };
+      // Opening takes the caret and puts the stored row in view: with a few hundred
+      // models, a list that starts at the top hides the one row the user came to see.
+      React.useEffect(() => {
+        if (!open) return;
+        const input = search.current;
+        if (input && typeof input.focus === "function") input.focus();
+        const box = list.current;
+        const selected = box && typeof box.querySelector === "function" ? box.querySelector('[aria-selected="true"]') : null;
+        if (selected && typeof selected.scrollIntoView === "function") selected.scrollIntoView({ block: "nearest" });
+      }, [open]);
+      const trigger = (which, id, shown, off) => h("button", {
+        type: "button",
+        id,
+        disabled: off,
+        style: off ? Object.assign({}, s.picker, s.pickerOff) : s.picker,
+        "aria-haspopup": "listbox",
+        "aria-expanded": open === which,
+        "aria-controls": open === which ? panelId : undefined,
+        onClick: () => show(which),
+      }, h("span", { style: s.pickerText }, shown), h("span", { style: s.caret, "aria-hidden": true }, open === which ? "\u25B4" : "\u25BE"));
+      const note = catalog && catalog.status === "loading" ? t("catalogLoading") : (catalog && catalog.status === "failed" ? t("catalogFailed") : "");
+      const failures = catalog && catalog.failures ? catalog.failures : [];
+      const what = () => t("filterBox").replace("{what}", t(open === "provider" ? "summaryProvider" : "summaryModelId"));
+      const panel = !open ? null : h("div", { id: panelId, style: s.panel },
+        h("input", {
+          ref: search,
+          type: "search",
+          value: query,
+          spellCheck: false,
+          autoComplete: "off",
+          style: s.input,
+          "aria-label": what(),
+          placeholder: what(),
+          onChange: (event) => { setQuery(event.target.value); setActive(firstMatch(filterRows(rowsFor(open), event.target.value))); },
+          onKeyDown,
+        }),
+        h("div", { ref: list, role: "listbox", "aria-label": what(), style: s.list },
+          rows.map((row, index) => h("button", {
+            key: open + "|" + row.value,
+            type: "button",
+            role: "option",
+            "aria-selected": row.value === currentOf(open),
+            style: index === active ? Object.assign({}, s.option, s.optionActive) : s.option,
+            onMouseEnter: () => setActive(index),
+            onClick: () => pick(open, row.value),
+          }, row.label))),
+        // The pinned rows are still there, so "nothing matched" cannot be read off
+        // an empty list: say it, or a query that hit nothing looks like a query
+        // that hit the default.
+        query.trim() !== "" && rows.every((row) => row.pinned) ? h("div", { style: s.optionOff }, t("noMatch")) : null);
       return h("div", { style: s.field },
         h(LabelRow, { text: t(field.key), hint: t(field.key + "Hint") }),
         h("div", { style: s.pair },
           h("div", { style: s.field },
             h("label", { htmlFor: NS + "-provider", style: s.subLabel }, t("summaryProvider")),
-            h(Select, { id: NS + "-provider", value: provider, disabled, options: providers, onChange: (e) => pickProvider(e.target.value) })),
+            trigger("provider", NS + "-provider", chosen ? (chosen.name || chosen.id) : (provider || t("followSession")), disabled)),
           h("div", { style: s.field },
             h("label", { htmlFor: NS + "-model", style: s.subLabel }, t("summaryModelId")),
-            h(Select, {
-              id: NS + "-model",
-              value: modelId,
-              disabled: disabled || !provider,
-              options: modelOptions(models, modelId, t("modelMissing"), t("followSession")),
-              onChange: (e) => pickModel(e.target.value),
-            }))),
-        note ? h("div", { style: s.note }, note) : null);
+            trigger("model", NS + "-model", chosenModel ? chosenModel.label : (modelId || t("followSession")), disabled || !provider))),
+        panel,
+        note ? h("div", { style: s.note }, note) : null,
+        failures.length === 0 ? null : h("div", {
+          style: s.note,
+          title: failures.map((failure) => failure.id + ": " + (failure.message || "")).join("\n"),
+        }, t("providersFailed").replace("{list}", failures.map((failure) => failure.name || failure.id).join(t("listSep")))));
     }
 
     function EffortField(props) {
@@ -982,7 +1171,7 @@ window.__ModuleLoader__.load({
       // Collapsing is purely visual - the values still load and save through FIELDS.
       const advanced = advancedGroup ? h("div", { key: "advanced", style: s.group },
         h("div", { style: s.advHead },
-          h("button", { type: "button", style: s.advToggle, "aria-expanded": advOpen, onClick: () => { const next = !advOpen; ADVANCED_OPEN = next; setAdvOpen(next); } },
+          h("button", { type: "button", id: NS + "-advanced", style: s.advToggle, "aria-expanded": advOpen, onClick: () => { const next = !advOpen; ADVANCED_OPEN = next; setAdvOpen(next); } },
             h("span", { style: s.advCaret }, advOpen ? "▾" : "▸"),
             h("span", { style: s.groupTitle }, t("advanced"))),
           h(Hint, { text: t("advancedHint"), symbol: "!" })),
@@ -2514,6 +2703,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS };
   },
 });

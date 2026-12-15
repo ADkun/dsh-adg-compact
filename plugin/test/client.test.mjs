@@ -30,9 +30,15 @@ function loadClient() {
   return exports
 }
 
-function fakeContext() {
+/**
+ * A browser context with the namespaces a Host may or may not have mounted.
+ * `ctx.get` is how the client asks for one without tripping Cordis' inject guard,
+ * so the fake carries it and hands back exactly the namespaces named here.
+ */
+function fakeContext(namespaces) {
   const registered = []
   const ctx = {
+    get: (name) => (namespaces || {})[name],
     locale: {
       bind: (ns) => (key) => ns + ':' + key,
       register: (ns, dictionaries) => { ctx.dictionaries = dictionaries; return () => {} },
@@ -714,9 +720,12 @@ test('renders the settings section even when the guarded remote proxy throws on 
   const client = loadClient()
   const { ctx, registered } = fakeContext()
   const fakeUpdate = { status: () => Promise.resolve({ ok: true, value: { version: '0.2.0', target: 'x' } }) }
+  // The catalog lives in the models namespace on every Host this plugin supports
+  // from 0.2.3-alpha.3 on; the remote object itself still has to survive a
+  // throwing un-injected getter, which is what this case is about.
+  ctx.get = (name) => (name === 'remote.models' ? { catalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } : undefined)
   ctx.remote = {
     $mount: async () => () => {},
-    session: { modelCatalog: async () => ({ ok: true, value: { groups: [] } }) },
     get adgcUpdate() { throw new Error('cannot get property "remote.adgcUpdate" without inject') },
   }
   ctx.inject = (deps, callback) => {
@@ -760,7 +769,7 @@ test('the advanced block starts collapsed and holds the knobs nobody touches', (
     if (hit(node)) return node
     return typeof node.type === 'function' ? walk(node.type(node.props || {}), hit) : walk(node.children, hit)
   }
-  const header = walk(render(), (node) => node.type === 'button' && node.props['aria-expanded'] !== undefined)
+  const header = walk(render(), (node) => node.type === 'button' && node.props.id === 'dsh-adg-compact-advanced')
   assert.ok(header, 'the advanced header is a toggle button')
   assert.equal(header.props['aria-expanded'], false, 'collapsed is the default')
   header.props.onClick()
@@ -802,7 +811,7 @@ test('the restore button asks twice, then fills the form with the defaults; save
   // whatever slots the previous walk's leftover index happens to point at.
   const buttonWith = (label) => { mount.rerender(); return walk(mount.tree, (node) => node.type === 'button' && node.children && node.children[0] === label) }
   const inputWith = (key) => { mount.rerender(); return walk(mount.tree, (node) => node.props && node.props.id === 'dsh-adg-compact-' + key) }
-  const advToggle = () => { mount.rerender(); return walk(mount.tree, (node) => node.type === 'button' && node.props['aria-expanded'] !== undefined) }
+  const advToggle = () => { mount.rerender(); return walk(mount.tree, (node) => node.type === 'button' && node.props.id === 'dsh-adg-compact-advanced') }
   // Reading the tree walks it, and a walk must start from a fresh pass or it
   // lands on whatever hook slots the previous walk left the index at.
   const text = () => { mount.rerender(); return renderToText(mount.tree).join('') }
@@ -1039,6 +1048,150 @@ test('the model menu keeps a removed model visible instead of letting it pose as
   // No catalog at all: show the id (or the follow label) rather than an empty menu.
   assert.equal(sig(client.modelOptions([], 'workbuddy/hy4free', 'MISSING', 'follow')), 'workbuddy/hy4free>workbuddy/hy4free')
   assert.equal(sig(client.modelOptions([], '', 'MISSING', 'follow')), '>follow')
+})
+
+test('the catalog is read from the namespace this Host has, and only that one', () => {
+  // 0.2.3-alpha.3 moved the catalog from `session.modelCatalog()` to
+  // `models.catalog()`. Reading the old door on 0.3.0-rc.2 does not throw - the
+  // namespace is still there, the method is not - so both pickers simply went
+  // empty and the card said no model list existed. Pick the door by whether the
+  // method is there, never by asking the Host its version: a version check is one
+  // more thing that goes stale.
+  const client = loadClient()
+  const calls = []
+  const models = { catalog: () => { calls.push('models'); return Promise.resolve({ ok: true, value: { groups: [], failures: [] } }) } }
+  const session = { modelCatalog: () => { calls.push('session'); return Promise.resolve({ ok: true, value: { groups: [] } }) } }
+  const at = (names) => ({ get: (name) => names[name] })
+  assert.equal(typeof client.catalogSource(at({ 'remote.models': models })), 'function', 'the current Host answers on the models namespace')
+  assert.equal(typeof client.catalogSource(at({ 'remote.session': session })), 'function', 'an older Host still answers on the session namespace')
+  assert.equal(client.catalogSource(at({})), null, 'neither namespace: no source, and no throw')
+  assert.equal(client.catalogSource({}), null, 'a context that cannot look a namespace up is not an error')
+  // Both doors open: the new one is taken, and the old one is never asked -
+  // a failure on the current door must not be retried through the removed one.
+  client.catalogSource(at({ 'remote.models': models, 'remote.session': session }))()
+  assert.deepEqual(calls, ['models'])
+})
+
+test('a filter narrows the list by id or name and never hides a pinned row', () => {
+  const client = loadClient()
+  const rows = [
+    { value: '', label: 'follow', pinned: true },
+    { value: 'workbuddy', label: 'WorkBuddy' },
+    { value: 'routing', label: '永不卡住 · routing group' },
+  ]
+  const sig = (list) => list.map((row) => row.value || '-').join(',')
+  assert.equal(sig(client.filterRows(rows, '')), '-,workbuddy,routing', 'no query keeps the catalog order')
+  assert.equal(sig(client.filterRows(rows, undefined)), '-,workbuddy,routing', 'an absent query is no query')
+  assert.equal(sig(client.filterRows(rows, '  WORK  ')), '-,workbuddy', 'matches the name, case-insensitively, ignoring the spaces around it')
+  assert.equal(sig(client.filterRows(rows, 'GROUP')), '-,routing', 'matches the id as well as the name')
+  assert.equal(sig(client.filterRows(rows, '永不')), '-,routing', 'matches a name its id cannot')
+  assert.equal(sig(client.filterRows(rows, 'nothing-here')), '-', 'the pinned row outlives every query')
+})
+
+test('the pickers open in place, narrow as you type, and keep the stored row reachable', async () => {
+  // The field is rendered on its own: it owns the open / filter / caret state, and
+  // a card this harness renders only one level deep would never run its effects.
+  // The list opens under the pair instead of floating, so what matters is that it
+  // opens at all, that typing narrows it, that Enter takes the row the filter left,
+  // and that a stored value the catalog no longer offers cannot be hidden by a
+  // query.
+  const { client, render } = loadWithHooks()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const t = (key) => ctx.dictionaries.zh[key] || key
+  const catalog = {
+    status: 'ready',
+    groups: [
+      { id: 'workbuddy', name: 'WorkBuddy', models: [{ id: 'hy4flash-free', name: 'Hy4 Flash' }, { id: 'pro', name: 'Pro' }] },
+      { id: 'routing', name: 'Routing', models: [{ id: 'never-stuck', name: '永不卡住' }] },
+    ],
+    failures: [{ id: 'acme', name: 'Acme', message: 'no credentials' }],
+  }
+  const edits = []
+  const field = { key: 'summaryModel', kind: 'model', default: '' }
+  const mountFor = (value) => render(client.ModelField, {
+    t, field, value, disabled: false, catalog, edits,
+    onEdit: (key, next) => { edits.push(key + '=' + next) },
+  })
+  let mount = mountFor('')
+  const all = (node, hit, out = []) => {
+    if (node == null || node === false || node === true) return out
+    if (Array.isArray(node)) { for (const child of node) all(child, hit, out); return out }
+    if (typeof node !== 'object' || !node.type) return out
+    if (hit(node)) out.push(node)
+    all(typeof node.type === 'function' ? node.type(node.props || {}) : node.children, hit, out)
+    return out
+  }
+  const every = (hit) => { mount.rerender(); return all(mount.tree, hit) }
+  const find = (hit) => every(hit)[0]
+  const triggerOf = (which) => find((node) => node.type === 'button' && node.props.id === 'dsh-adg-compact-' + which)
+  const options = () => every((node) => node.props && node.props.role === 'option')
+  const filterBox = () => find((node) => node.props && node.props.type === 'search')
+  // The trigger's text is its first child - the second is the open/closed caret.
+  const shown = (node) => renderToText(node.children[0]).join('')
+  const press = (key) => filterBox().props.onKeyDown({ key, preventDefault() {} })
+
+  // Nothing stored: both pickers say what they are doing.
+  assert.equal(shown(triggerOf('provider')), '跟随会话', 'nothing stored reads as following the session')
+  assert.equal(triggerOf('provider').props['aria-expanded'], false, 'the list is closed until asked')
+  assert.equal(triggerOf('model').props.disabled, true, 'a model needs a provider to be one of')
+
+  // Opening the provider list puts the filter and every provider on screen.
+  triggerOf('provider').props.onClick()
+  assert.equal(triggerOf('provider').props['aria-expanded'], true, 'the trigger reports the list it opened')
+  assert.ok(filterBox(), 'the panel carries a filter box')
+  assert.deepEqual(options().map(shown), ['跟随会话', 'WorkBuddy', 'Routing'], 'the default first, then catalog order')
+  assert.equal(options()[0].props['aria-selected'], true, 'the stored choice is the selected row')
+  // The rows cannot be squeezed by the list's maxHeight: a grid of auto rows
+  // collapses every one of them to its padding once the list outgrows the box (an
+  // `overflow: hidden` row contributes no content height), which is how a 59-model
+  // list once rendered as 10px slivers with the labels clipped away. Flex rows with
+  // `flex: none` and a definite line-height cannot do that.
+  const listBox = find((node) => node.props && node.props.role === 'listbox')
+  assert.equal(listBox.props.style.display, 'flex')
+  assert.equal(listBox.props.style.flexDirection, 'column')
+  assert.equal(options()[0].props.style.flex, 'none')
+  assert.equal(options()[0].props.style.lineHeight, '16px')
+
+  // Typing narrows it, and the caret lands on the first real hit rather than on
+  // the pinned row that is there in every query.
+  filterBox().props.onChange({ target: { value: 'rout' } })
+  assert.deepEqual(options().map(shown), ['跟随会话', 'Routing'], 'only the matching provider is left')
+  press('Enter')
+  assert.deepEqual(edits, ['summaryModel=routing/never-stuck'], "Enter took the matching provider, with its first model")
+
+  // With a model stored: the trigger names the model, the list is that provider's.
+  mount = mountFor('routing/never-stuck')
+  assert.equal(shown(triggerOf('provider')), 'Routing')
+  assert.equal(shown(triggerOf('model')), '永不卡住', 'the trigger names the model, not its id')
+  triggerOf('model').props.onClick()
+  assert.deepEqual(options().map(shown), ['永不卡住'], "the model list is the chosen provider's")
+  filterBox().props.onChange({ target: { value: 'zzz' } })
+  assert.deepEqual(options(), [], 'nothing matched')
+  assert.ok(find((node) => node.children && node.children[0] === '没有匹配项。'), 'and the panel says so instead of looking like the default')
+  press('Escape')
+  assert.equal(triggerOf('model').props['aria-expanded'], false, 'Escape closes the list')
+
+  // A pick that changes nothing writes nothing: the provider already stored is not
+  // a request to move its model back to the first entry.
+  edits.length = 0
+  mount = mountFor('workbuddy/pro')
+  triggerOf('provider').props.onClick()
+  filterBox().props.onChange({ target: { value: 'workbuddy' } })
+  press('Enter')
+  assert.deepEqual(edits, [], 'the provider it already had leaves the model alone')
+  triggerOf('model').props.onClick()
+  options()[1].props.onClick()
+  assert.deepEqual(edits, [], 'the model already stored is not written again')
+  triggerOf('model').props.onClick()
+  options()[0].props.onClick()
+  assert.deepEqual(edits, ['summaryModel=workbuddy/hy4flash-free'], 'a different model is the one write')
+
+  // A provider whose models could not be read is on screen, with the reason in
+  // the tooltip: a silently missing provider reads as a broken plugin.
+  const failed = find((node) => node.children && typeof node.children[0] === 'string' && /读不到/.test(node.children[0]))
+  assert.match(failed.children[0], /Acme/, 'the provider is named')
+  assert.match(failed.props.title, /acme: no credentials/, 'the reason rides the tooltip')
 })
 
 test('the kernel row reads its own version and offers the one action that changes it', () => {
