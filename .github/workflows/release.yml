@@ -138,7 +138,10 @@ jobs:
         with:
           # Trusted publishing needs npm 11.5.1 or later; node 24 ships it, node 22 does not.
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
+          # No registry-url on purpose: it makes setup-node write an .npmrc holding
+          # `_authToken=${NODE_AUTH_TOKEN}`, which is exactly the token we no longer
+          # keep. The default registry is already registry.npmjs.org, and the
+          # credential is the OIDC exchange below.
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
