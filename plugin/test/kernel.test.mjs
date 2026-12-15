@@ -49,7 +49,9 @@ function withStub(t, { timeoutMs }) {
 test('hello names the protocol and where the archive lives', async (t) => {
   const { dir, kernel } = fresh(t)
   const hello = await kernel.call('hello', {})
-  assert.match(hello.body.version, /^\d+\.\d+\.\d+$/)
+  // A prerelease build reports its suffix too (0.25.4-rc.1): lib/binary.mjs reads
+  // the kernel's own version string the same way, so the shape stays semver-wide.
+  assert.match(hello.body.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/)
   assert.equal(hello.body.proto, 1)
   assert.equal(String(hello.body.schema), '2')
   assert.equal(hello.body.archive.replace(/\\/g, '/'), dir.replace(/\\/g, '/'))
