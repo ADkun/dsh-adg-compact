@@ -22,7 +22,7 @@ updated: 2026-12-16
 
 ## 唯一的下不到，是「有包没 Release」
 
-npm 上有没有包、GitHub 上有没有 Release，是两件独立的事（发版顺序见 [npm-publish-precedes-release](../findings/npm-publish-precedes-release.md)）。Tag 在但 Release 没建成时，`downloadCore` 报 `no-release`：「release vX is not published yet」，提示条只会说装不上。反之 rc.1 是反方向的例子——那次在 npm publish 就红了（`dist/x.tgz` 少了 `./`），所以既没包也没 Release，今天两个端点上都是 404，不构成孤儿。
+npm 上有没有包、GitHub 上有没有 Release，是两件独立的事（2026-12-16 起发版次序改成**先建 Release、再发 npm**：反着的次序一失败就留下这种版本，理由与机检在 [releasing](../../docs/releasing.md)）。Tag 在但 Release 没建成时，`downloadCore` 报 `no-release`：「release vX is not published yet」，提示条只会说装不上。反之 rc.1 是反方向的例子——那次在 npm publish 就红了（`dist/x.tgz` 少了 `./`），所以既没包也没 Release，今天两个端点上都是 404，不构成孤儿。
 
 ## 看 UI 时的两个坑
 

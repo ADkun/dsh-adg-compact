@@ -8,3 +8,4 @@
 - confirmed · rc 只活在「按 Tag 精确取」那条路上：检查更新看不见它，内核下载看得见（已实测跑通 v0.25.4-rc.2） → [knowledge/release-channels-and-rc.md](knowledge/release-channels-and-rc.md)
 - confirmed · .agents\AGENTS.md 更新走全量不是路径没覆盖，是「diff 不划算」阈值（chars(diff)×2 ≥ 正文）挡的；2026-12-16 决定维持现状、不扩范围 → [knowledge/instruction-diff-cost-threshold.md](knowledge/instruction-diff-cost-threshold.md)
 - resolved · dsh-market 条目的 version 为空：没有 npm 包（已处置） → [findings/dsh-market-version-empty.md](findings/dsh-market-version-empty.md)
+- confirmed · 删掉被引用的 .md 之后必须跑 check-docs（死链报 ERROR 并 exit 1）；grep 默认跳过隐藏目录 → [knowledge/dead-links-and-hidden-greps.md](knowledge/dead-links-and-hidden-greps.md)
