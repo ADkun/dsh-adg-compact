@@ -19,6 +19,7 @@ node scripts/check-version.mjs vX.Y.Z               # 发布前：Cargo / packag
 node scripts/gen-icon.mjs --check                   # 图标：SVG / client.js 与表逐字一致，位图带 svg-sha256 戳，README 顶部那张必须是这份
 node scripts/check-readme-pair.mjs                  # README 中英两版：标题层级、各节条目与表格行、链接、行内命令一致
 node scripts/check-doc-claims.mjs                   # 治理文档：引用的用例标题须真实存在，三处用例数与源码一致
+node scripts/check-release-order.mjs                # 发版顺序：publish job 里先建 Release、后发 npm
 ```
 
 ## 关键红线
@@ -69,6 +70,7 @@ node scripts/check-doc-claims.mjs                   # 治理文档：引用的�
 | README 双语一致 | [机检] `node scripts/check-readme-pair.mjs` | exit 0（`README.en.md` 与 `README.md` 的标题层级、各节条目与表格行、相对链接、行内命令逐项对上；英文版除语言切换外没有中文；两版引同一枚矢量） |
 | 文档载体与用例数 | [机检] `node scripts/check-doc-claims.mjs` | exit 0（AGENTS/design/testing-guide 引用的 node 用例标题都真实存在；插件/内核/自检三处「N 通过」与源码相符） |
 | 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + 插件 tgz + npm 包 + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
+| 发版顺序 | [机检] `node scripts/check-release-order.mjs` | exit 0（publish job 里建 Release 的步骤排在 `npm publish` 之前；反了就会留下「npm 装得上、内核下不到」的版本） |
 | 变更后对抗评审 | [评] 零上下文子代理，按 `docs/testing-guide.md` 的判据逐条挑错 | 无阻断、无严重，一般/建议逐条处置或说明不改的理由 |
 | 冷启动三问 | [评] 只读本文件 60 秒：做什么 / 改 X 读哪份 / 怎么算没改坏 | 三问都答得出 |
 

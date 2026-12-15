@@ -59,7 +59,9 @@ last_reviewed: 2026-12-16
 | --- | --- | --- | --- |
 | verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix plugin`；`node --test "plugin/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），再把版本名那份 tgz `npm publish "./dist/…"` 上 npm（路径必须带 `./`，否则 npm 把它读成 GitHub 短名去 clone；正式版 `latest`、带 `-` 的预发布 `next`；凭据由 npm 受信发布者按 OIDC 签发，仓库里不存密钥），最后 `gh release create` / `upload` | 资产命名或权限问题（`contents: write` / `id-token: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份）；先 `gh release create` / `upload` 把资产挂上 Release，再把版本名那份 tgz `npm publish "./dist/…"` 上 npm（路径必须带 `./`，否则 npm 把它读成 GitHub 短名去 clone；正式版 `latest`、带 `-` 的预发布 `next`；凭据由 npm 受信发布者按 OIDC 签发，仓库里不存密钥） | 资产命名或权限问题（`contents: write` / `id-token: write`） |
+
+**Release 先、npm 后，这个次序是行为不是风格**：npm 上的版本收不回来，Release 可以重跑补齐。反着排，Release 那一步失败就留下一台「npm 装得上、内核却下不到」的版本——`downloadCore` 打 `/releases/tags/vX` 拿 404、报 `no-release`，用户没有绕路，只能等重跑。现在的次序把同样的失败降成「Release 已有资产、npm 还看不到新版」：市场探针与 `dsh plugin add` 晚几分钟，装上的机器内核照常可下。两步重跑都幂等（npm 先 `npm view` 预检、Release 存在则 `--clobber` 上传），所以 Re-run failed jobs 就能走到终态。`scripts/check-release-order.mjs` 在 verify 里盯着这两步的先后，改乱了当场红。
 
 插件用例只在 verify 跑一次（Linux）；Windows、Linux、macOS x86_64 各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。macOS arm64 在 Intel runner 上交叉编译，无法本机执行，改用 `lipo -archs` 确认产物真是 arm64。
 
@@ -152,6 +154,7 @@ last_reviewed: 2026-12-16
 | verify 报 `MISMATCH` | `node scripts/check-version.mjs vX.Y.Z` 的输出；缺的通常是 `--sync` 那一步 |
 | 某平台编译失败，其余绿 | 该死平台的 build job 日志；常见是缺系统库（`rusqlite` 用 bundled，`zstd` 自带源码）或 runner 镜像过期 |
 | Release 没有资产 | publish job：`gh release create` 的权限（`contents: write`）与资产路径 |
+| Release 建了、npm 上没有这个版本 | 现在的次序下 npm 那步失败的正常残缺：Release 资产齐全、内核可下，重跑 publish 即可（`npm view` 预检会照常跑） |
 | `npm publish` 报 `git ls-remote … Permission denied (publickey)` | 传给 npm 的 tgz 路径没带 `./`：`dist/x.tgz` 被读成 GitHub 短名（`user/repo`）去 clone。写成 `./dist/x.tgz` |
 | 刚发完 `npm view` 报 E404 / 看不到新版本 | 读侧副本比写入口晚几分钟；`npm view … --prefer-online`，或 `curl 'https://registry.npmjs.org/<包名>?write=true'` 看写入口 |
 | publish 重跑报 Release 已存在 | 已有兜底：存在则 `gh release upload --clobber`；若仍失败看 gh 鉴权与 tag 名 |

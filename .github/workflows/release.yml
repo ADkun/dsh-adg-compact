@@ -3,7 +3,7 @@
 #
 #   1. verify   one Linux runner: versions agree, kernel and plugin tests pass
 #   2. build    one native runner per target: build, selftest, upload the binary
-#   3. publish  one Linux runner: zip each binary, pack the plugin, npm publish, checksum, release
+#   3. publish  one Linux runner: zip each binary, pack the plugin, checksum, release, npm publish
 #
 # Why the zipping happens in one job: zip flags differ between Windows and Unix,
 # and one code path is easier to keep right than four.
@@ -55,6 +55,9 @@ jobs:
       # claims about this tree, and both go stale the moment a test is renamed or added.
       - name: The governance docs still cite real tests, and their counts still add up
         run: node scripts/check-doc-claims.mjs
+      # The Release has to exist before npm has the version; the publish job says why.
+      - name: The Release is created before npm publishes this version
+        run: node scripts/check-release-order.mjs
       - name: Install what the form tests need
         run: npm ci --prefix plugin --no-audit --no-fund
       - uses: dtolnay/rust-toolchain@stable
@@ -182,6 +185,27 @@ jobs:
           # and the versioned name in it covers exactly these bytes.
           cp dist/dsh-adg-compact-[0-9]*.tgz dist/dsh-adg-compact.tgz
           ls -l dist
+      # The Release is created before npm publishes, and that order is the point:
+      # a version on npm cannot be taken back. Published first, a failed Release
+      # would leave a version that installs but whose kernel cannot be downloaded
+      # - `downloadCore` asks /releases/tags/vX and gets `no-release`, and only a
+      # re-run of this workflow gets those machines out. In this order the same
+      # failure just delays npm and the marketplace by a minute.
+      - name: Publish the Release for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          args=(--title "$tag" --verify-tag --generate-notes)
+          case "$tag" in *-*) args+=(--prerelease) ;; esac
+          # Re-running a half-finished publish must not die on an existing Release.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.zip dist/*.tgz dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" dist/*.zip dist/*.tgz dist/SHA256SUMS.txt "${args[@]}"
+          fi
       # No NODE_AUTH_TOKEN on purpose: npm exchanges this job's OIDC token for a
       # short-lived publish credential, so there is no long-lived secret to leak.
       - name: Publish the plugin tarball to npm
@@ -201,18 +225,3 @@ jobs:
           # github shorthand (user/repo) and tries to clone it. The explicit ./ is the same
           # bytes, read as the tarball it is.
           npm publish "./dist/dsh-adg-compact-${version}.tgz" "${args[@]}"
-      - name: Publish the Release for this tag
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          args=(--title "$tag" --verify-tag --generate-notes)
-          case "$tag" in *-*) args+=(--prerelease) ;; esac
-          # Re-running a half-finished publish must not die on an existing Release.
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/*.zip dist/*.tgz dist/SHA256SUMS.txt --clobber
-          else
-            gh release create "$tag" dist/*.zip dist/*.tgz dist/SHA256SUMS.txt "${args[@]}"
-          fi
