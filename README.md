@@ -58,11 +58,14 @@
 
 | 方式 | 操作 |
 | --- | --- |
-| 市场 · 点击 | dsh-market 的插件页点「安装」——条目指向 Release 里的稳定名 `dsh-adg-compact.tgz`，与下面几条是同一份包 |
+| 市场 · 点击 | dsh-market 的插件页点「安装」：条目带 npm 名时装的是 npm 包 `dsh-adg-compact`，没带时用 Release 的稳定名 `dsh-adg-compact.tgz`——同一份内容 |
 | 设置页 · 远程 | 「插件 → 添加插件」，填 `https://github.com/ADkun/dsh-adg-compact#path:plugin` |
 | 设置页 · 本地 | 「插件 → 添加插件」，填 `package` 目录的绝对路径 |
-| 命令行 · 远程 | `dsh plugin add --profile <profile> 'github:ADkun/dsh-adg-compact#path:plugin'` |
-| 命令行 · 本地 | `dsh plugin add --profile <profile> link:<plugin 目录绝对路径>` |
+| 命令行 · npm | `dsh plugin --profile <profile> add dsh-adg-compact`——从 npm 装 CI 发布的那份；钉版本写 `dsh-adg-compact@<版本>`，要预发布写 `dsh-adg-compact@next` |
+| 命令行 · 远程 | `dsh plugin --profile <profile> add 'github:ADkun/dsh-adg-compact#path:plugin'` |
+| 命令行 · 本地 | `dsh plugin --profile <profile> add link:<plugin 目录绝对路径>` |
+
+`--profile` 要写在 `add` 前面：写成 `dsh plugin add --profile …` 会报 `required option '--profile' <name> not specified`，那是参数顺序，不是装不上。
 
 装完还要有内核：这份 npm/git 包里不带 `adgc`。缺内核时输入框上方会出现一条红色提示，点「安装」下载一次（约 3 MB，校验后落到 `~/.dsh/state/dsh-adg-compact/bin`），下一次调用工具即生效，不用重启 DSH；也可以到设置页「更新与内核」点「下载内核」。它不会自己下载。
 

@@ -58,11 +58,14 @@ The plugin entry is the `plugin/` directory (where `cordis.patch.yml` lives) —
 
 | Way | What to do |
 | --- | --- |
-| Marketplace · one click | On dsh-market's plugin page, click Install — the entry points at the stable release asset `dsh-adg-compact.tgz`, the same package as the rows below |
+| Marketplace · one click | On dsh-market's plugin page, click Install: an entry carrying an npm name installs the npm package `dsh-adg-compact`, one without it uses the stable release asset `dsh-adg-compact.tgz` — the same content either way |
 | Settings · remote | Plugins → Add plugin, then enter `https://github.com/ADkun/dsh-adg-compact#path:plugin` |
 | Settings · local | Plugins → Add plugin, then enter the absolute path of the `package` directory |
-| CLI · remote | `dsh plugin add --profile <profile> 'github:ADkun/dsh-adg-compact#path:plugin'` |
-| CLI · local | `dsh plugin add --profile <profile> link:<absolute path of the package directory>` |
+| CLI · npm | `dsh plugin --profile <profile> add dsh-adg-compact` — the package CI publishes; pin a version with `dsh-adg-compact@<version>`, or take a prerelease with `dsh-adg-compact@next` |
+| CLI · remote | `dsh plugin --profile <profile> add 'github:ADkun/dsh-adg-compact#path:plugin'` |
+| CLI · local | `dsh plugin --profile <profile> add link:<absolute path of the package directory>` |
+
+`--profile` goes before `add`: `dsh plugin add --profile …` fails with `required option '--profile' <name> not specified` — argument order, not a package that will not install.
 
 The plugin also needs a kernel. This npm/git package does not carry `adgc`. With no kernel, a red strip appears above the composer — click Install to fetch it once (about 3 MB, verified, then copied to `~/.dsh/state/dsh-adg-compact/bin`); the next tool call uses it, no DSH restart. Settings → Updates and kernel → Download kernel does the same. It never downloads on its own.
 
