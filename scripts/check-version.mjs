@@ -57,8 +57,8 @@ const packagePath = join(root, 'plugin', 'package.json')
 const pkg = JSON.parse(readFileSync(packagePath, 'utf8'))
 
 // package-lock.json carries the same version twice (the root `version` and
-// `packages[""].version`). There is no npm publish, but the package version must
-// still track the release, so --sync writes it and the check covers it too.
+// `packages[""].version`). npm publishes package.json's version as-is, so the
+// lock root must track it too: --sync writes it and the check covers it.
 const packageLockPath = join(root, 'plugin', 'package-lock.json')
 let lock
 try {

@@ -3,7 +3,7 @@
 #
 #   1. verify   one Linux runner: versions agree, kernel and plugin tests pass
 #   2. build    one native runner per target: build, selftest, upload the binary
-#   3. publish  one Linux runner: zip each binary, pack the plugin, checksum, release
+#   3. publish  one Linux runner: zip each binary, pack the plugin, npm publish, checksum, release
 #
 # Why the zipping happens in one job: zip flags differ between Windows and Unix,
 # and one code path is easier to keep right than four.
@@ -131,6 +131,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          # npm publish reads the token from NODE_AUTH_TOKEN and this registry.
+          registry-url: 'https://registry.npmjs.org'
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -171,6 +173,22 @@ jobs:
           # and the versioned name in it covers exactly these bytes.
           cp dist/dsh-adg-compact-[0-9]*.tgz dist/dsh-adg-compact.tgz
           ls -l dist
+      - name: Publish the plugin tarball to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          # Re-running a half-finished publish must not fail on what is already there.
+          # npm refuses to overwrite a version, so ask the registry before publishing.
+          if npm view "dsh-adg-compact@${version}" version >/dev/null 2>&1; then
+            echo "dsh-adg-compact@${version} is already on npm"
+            exit 0
+          fi
+          args=(--access public)
+          # A tag with a hyphen is a prerelease: it must not take over latest.
+          case "${GITHUB_REF_NAME}" in *-*) args+=(--tag next) ;; esac
+          npm publish "dist/dsh-adg-compact-${version}.tgz" "${args[@]}"
       - name: Publish the Release for this tag
         env:
           GH_TOKEN: ${{ github.token }}

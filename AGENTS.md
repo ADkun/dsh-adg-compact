@@ -4,6 +4,8 @@ DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成�
 
 阅读顺序（非施工步骤）：想懂它是什么 → `docs/design.md`；想知下一步做什么 → `docs/roadmap.md`；想知道怎么算没改坏 → `docs/testing-guide.md`；只想知道怎么装怎么用 → `README.md`；要发版或维护版本 → `docs/releasing.md`。
 
+工作记录与可复用资产索引：`.agents/AGENTS.md`。
+
 ## 命令
 
 ```sh
@@ -65,7 +67,7 @@ node scripts/check-doc-claims.mjs                   # 治理文档：引用的�
 | 图标一致性 | [机检] `node scripts/gen-icon.mjs --check` | exit 0（SVG 与 `client.js` 的 `MARK` 与表逐字一致，位图带 `svg-sha256` 戳且与表相符；README 的头一张图必须指向该 SVG（其后的图只许是 shields.io 徽章），树里除表里两个文件外没有第二份；图变了要 `--png` 重出位图） |
 | README 双语一致 | [机检] `node scripts/check-readme-pair.mjs` | exit 0（`README.en.md` 与 `README.md` 的标题层级、各节条目与表格行、相对链接、行内命令逐项对上；英文版除语言切换外没有中文；两版引同一枚矢量） |
 | 文档载体与用例数 | [机检] `node scripts/check-doc-claims.mjs` | exit 0（AGENTS/design/testing-guide 引用的 node 用例标题都真实存在；插件/内核/自检三处「N 通过」与源码相符） |
-| 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + 插件 tgz + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
+| 发布资产 | [机检] GitHub Actions 的 `release` 工作流 | 四平台 zip + 插件 tgz + npm 包 + `SHA256SUMS.txt` 挂在该 Tag 的 Release |
 | 变更后对抗评审 | [评] 零上下文子代理，按 `docs/testing-guide.md` 的判据逐条挑错 | 无阻断、无严重，一般/建议逐条处置或说明不改的理由 |
 | 冷启动三问 | [评] 只读本文件 60 秒：做什么 / 改 X 读哪份 / 怎么算没改坏 | 三问都答得出 |
 

@@ -1,8 +1,9 @@
 /**
  * What "check for update" and "download the kernel" mean.
  *
- * The plugin is not published to npm, so GitHub Releases is its only channel.
- * A release carries a kernel zip per platform plus SHA256SUMS.txt; from 0.2.0 it
+ * The plugin is also on npm (the market card reads its version from there), but
+ * GitHub Releases remains this updater's channel: it carries a kernel zip per
+ * platform plus SHA256SUMS.txt; from 0.2.0 it
  * also carries the plugin itself as the .tgz 'npm pack' produces. Everything
  * downloaded is checked against that checksum before it is used.
  *

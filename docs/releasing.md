@@ -2,12 +2,12 @@
 title: dsh-adg-compact 发布与维护
 owner: adg
 status: current
-last_reviewed: 2026-12-14
+last_reviewed: 2026-12-16
 ---
 
 # 发布与维护
 
-一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上。人只做三件事：改版本号、打 Tag、验收产出的四份内核 zip 与插件 tgz（版本名一份，市场指的那个稳定名一份，同一份字节）。
+一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上，并把同一份插件包发上 npm。人只做三件事：改版本号、打 Tag、验收产出的四份内核 zip、插件 tgz（版本名一份，市场指的那个稳定名一份，同一份字节）与 npm 上的同名同版本包。
 
 适用范围：发版、坏版本处置、依赖与平台维护。日常改动怎么验，见 [testing-guide](testing-guide.md)；插件是什么、怎么装，见 [README](../README.md)。
 
@@ -22,21 +22,23 @@ last_reviewed: 2026-12-14
 
 每个 `crates/*/Cargo.toml` 必须写 `version.workspace = true`——脚本会遍历 `crates/` 逐个检查，拒绝任何硬编码的 crate 版本。这样一次发布不可能发出两个版本号。
 
-插件**不发 npm 包**：没有 `npm publish` 这一步，`plugin/` 也不进 npm registry，只把 `dsh-adg-compact-<版本>.tgz` 挂在 Release 上给设置页自更新。但仓库里 `plugin/` 的版本仍随每次发版一起走——`package.json` 与 `package-lock.json` 的根版本都由 `--sync` 同时更新、由同一脚本校验；`package-lock.json` 自报的两个根版本（顶层 `version` 与 `packages[""].version`）会一起改，避免它悄悄停在旧版本。
+插件**发 npm 包** `dsh-adg-compact`（首个版本 0.25.3）：publish 阶段把 `npm pack ./plugin` 出的版本名那份 tgz 原样 `npm publish`——包里带 `LICENSE`，与挂 Release 的那份同一份字节。`plugin/package.json` 与 `plugin/package-lock.json` 的根版本仍随每次发版一起走：`node scripts/check-version.mjs --sync` 一并写、同一脚本校验（顶层 `version` 与 `packages[""].version` 两处一起改，避免它悄悄停在旧版本）。
 
-用户拿到它的入口有两个，同一份字节：**dsh-market 的条目**（它的 `tarball` 指向 `https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz`，一个不带版本号的稳定名，写一次就再不随版本改）与**设置页的自更新**（认版本名那份 tgz）。流水线因此每次多挂一份稳定名副本，但只把版本名那份算进 `SHA256SUMS.txt`。
+用户拿到它的入口有三个，同一份字节：**dsh-market 的条目**（见下）、**npm 包**（`dsh plugin --profile web add dsh-adg-compact`）与**设置页的自更新**（认版本名那份 tgz）。流水线仍每次多挂一份不带版本号的稳定名副本 `dsh-adg-compact.tgz`（`releases/latest/download/dsh-adg-compact.tgz`）：它是市场条目原先指向的地址，也是直装用的稳定地址；但只把版本名那份算进 `SHA256SUMS.txt`。
 
 条目本身在 `awesome-dsh-plugin/awesome-dsh-plugin`：一个 YAML 就是一个插件（`data/plugins/<owner>__<repo>--<子目录>.yml`），dsh-market 读的就是这份目录——改条目＝去那个仓库提 PR，本仓库里只有这份条目的底稿（`_tmp/`，不进版本控制）。**这条已经合并**：PR #22665 于 2026-12-13 并入该仓库 `main`（合并提交 `817e256`，只加一个文件 `data/plugins/ADkun__dsh-adg-compact--package.yml`），合并后的 YAML 与本仓库底稿逐字节相同、`tarball` 仍是浮动别名；拿 dsh-market 的 `sources.js` + `release-updates.js` 对着线上这份文件复探，解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`、版本 `0.21.2`、升级目标 `releases/download/v0.21.2/dsh-adg-compact.tgz`。
 
 **条目随子目录改指（PR #22748，待合入）**：插件包目录由 `package/` 改名 `plugin/`，这条目录也随之从 `data/plugins/ADkun__dsh-adg-compact--package.yml` 改名为 `…--plugin.yml`，`url`、`name`、`icon` 的末段一并由 `package` 换成 `plugin`。为什么子目录叫 `plugin` 不叫 `package`：dsh-market 的 `pluginName()` 从条目的 `#子目录` 取市场卡片标题——只有子目录名是 `dsh`、`plugin` 这类容器名时才回退成仓库名；`package` 不在这个集合里，目录名就被当成标题、在卡面上显示成 "package"。改叫 `plugin` 后标题就落回仓库名。
 
-稳定名换来的是「市场条目写一次、此后不必每版再来提 PR」，代价只有一处：**目录里这一条的 `version` 字段是空的，卡片上不显示版本号**（列表构建只从 npm 或钉死 tag 的 tarball 里取版本；不发 npm 的条目一律如此，不是本条目特有的缺陷）。
+**条目的版本号从 npm 来**：awesome-dsh-plugin 的 `scripts/probe-npm.mjs` 每晚读仓库里 `plugin/package.json` 的 `name`，到 npm registry 查同名包并核对 `repository` 回指本仓库，通过就写 `data/npm-map.json` 的 `npm` / `version`，构建时进 `plugins.json`。0.25.3 之前没有 npm 包，那条的 `npm` 与 `version` 都是 `null`，卡片上不显示版本号；发布后下一轮探针会写上 `dsh-adg-compact` / `0.25.3`。
 
-更新能力不受影响，但走的是另一条路：dsh-market 对「按 URL 装」的插件单独有一套判定（v1.88 的 `lib/release-updates.js`）——条目的 tarball 只要是 `releases/latest/download/<asset>.tgz` 这个**浮动**形状，它就 HEAD `github.com/<repo>/releases/latest`，从 302 的 Location 里取出 tag（要求形如 `v1.2.3`），读该 tag 下的 `plugin/package.json` 校验 `name` 对得上、`version` 与 tag 一致，再把升级目标换成 `releases/download/<tag>/<asset>` 与已装版本比较。v0.21.1 对着真实 Release 实测：别名条目解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`，版本判为 `0.21.1`。
+**npm 字段为空时**，更新能力不受影响，但走的是另一条路：dsh-market 对「按 URL 装」的插件单独有一套判定（v1.88 的 `lib/release-updates.js`）——条目的 tarball 只要是 `releases/latest/download/<asset>.tgz` 这个**浮动**形状，它就 HEAD `github.com/<repo>/releases/latest`，从 302 的 Location 里取出 tag（要求形如 `v1.2.3`），读该 tag 下的 `plugin/package.json` 校验 `name` 对得上、`version` 与 tag 一致，再把升级目标换成 `releases/download/<tag>/<asset>` 与已装版本比较。v0.21.1 对着真实 Release 实测：别名条目解出 `{repo: ADkun/dsh-adg-compact, asset: dsh-adg-compact.tgz, manifest: package/package.json}`，版本判为 `0.21.1`。
 
-所以稳定名不只是给人复制的地址：它同时是「市场认可的形状」和升级目标里的文件名。**别把条目改成钉死版本号**——钉死之后这套判定直接解不出（实测返回 `null`），市场从此不再检查这一条的更新，而卡片上那点版本号并不值得这个代价。
+**npm 字段为空时**，稳定名不只是给人复制的地址：它同时是「市场认可的形状」和升级目标里的文件名。**别把条目改成钉死版本号**——钉死之后这套判定直接解不出（实测返回 `null`），市场从此不再检查这一条的更新，而卡片上那点版本号并不值得这个代价。
 
-**同一个稳定名地址会被 pnpm 钉死在 lock 里**，这条是 v0.21.1 实测出来的，别再凭直觉写升级指引：`add` 同一个 URL、`update <包名>`、`add --force <URL>` 三种都不会重新解析（输出是「Lockfile is up to date, resolution step is skipped」），装着的仍是旧版本；只有 `remove` 之后重 `add` 才取到新的（0.21.0 → 0.21.1 ✓）。所以市场装法的老用户升级有两条路，都不靠 `add` 同一个地址：**设置页的「更新到 vX.Y.Z」**——它直接替换安装副本里的文件，实测把 0.21.0 换成 0.21.1，之后普通 `dsh plugin install` 报 already up to date、不会把它拉回去（pnpm 不校验已装文件的内容）；**在市场里点更新**——它换的是钉死 tag 的 URL，pnpm 看到新地址必然重新解析。命令行仍是 `remove` + `add` 两步。
+**npm 字段为空时**，同一个稳定名地址还会被 pnpm 钉死在 lock 里。这条是 v0.21.1 实测出来的，别再凭直觉写升级指引：`add` 同一个 URL、`update <包名>`、`add --force <URL>` 三种都不会重新解析（输出是「Lockfile is up to date, resolution step is skipped」），装着的仍是旧版本；只有 `remove` 之后重 `add` 才取到新的（0.21.0 → 0.21.1 ✓）。所以那时市场装法的老用户升级有两条路，都不靠 `add` 同一个地址：**设置页的「更新到 vX.Y.Z」**——它直接替换安装副本里的文件，实测把 0.21.0 换成 0.21.1，之后普通 `dsh plugin install` 报 already up to date、不会把它拉回去（pnpm 不校验已装文件的内容）；**在市场里点更新**——它换的是钉死 tag 的 URL，pnpm 看到新地址必然重新解析。命令行仍是 `remove` + `add` 两步。
+
+条目有 npm 字段后，dsh-market 的 `installTargetFor` 改走 npm 名（安装命令 `dsh plugin --profile web add dsh-adg-compact`），更新检查看 registry 的 latest；`catalogReleaseSourceOf` 见 `entry.npm` 非空直接返回 null，上面那条 URL 判定就此让位——所以 `npm publish` 必须每版都跑，`latest` 不能停在 0.25.3。
 
 ## 一次发布
 
@@ -46,9 +48,9 @@ last_reviewed: 2026-12-14
 3. **打 Tag 并推**：
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
-5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；插件 tgz 里有 `LICENSE`；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。
-6. **干净 profile 装一遍**：市场那条入口和设置页自更新不是同一条路——市场装的是稳定名那个 URL，只有这一步能证明它真能装上。
-   `dsh plugin --profile <新名字> add https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz` 应落在这次发布的版本号上，且不需要 `allowBuilds` 授权；再 `dsh --profile <新名字> --dump-config` 里 `dsh-adg-compact` 已挂载、`compaction-basic` 让位。已有 `link:` 的开发树不算数，那个 profile 留着当下一版的试验田就行。
+5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；插件 tgz 里有 `LICENSE`；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。npm 上 `npm view dsh-adg-compact dist-tags` 的 latest 与本次版本同号（预发布在 next），`npm view dsh-adg-compact repository.url` 回指本仓库。
+6. **干净 profile 装一遍**：市场条目现在认 npm 名（`dsh plugin --profile <新名字> add dsh-adg-compact`），稳定名 URL 与设置页自更新各走各的；只有这一步能证明市场那条真能装上。
+   `dsh plugin --profile <新名字> add dsh-adg-compact` 与 `dsh plugin --profile <新名字> add https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz` 都应落在这次发布的版本号上，且不需要 `allowBuilds` 授权；再 `dsh --profile <新名字> --dump-config` 里 `dsh-adg-compact` 已挂载、`compaction-basic` 让位。已有 `link:` 的开发树不算数，那个 profile 留着当下一版的试验田就行。
 7. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `plugin/bin/`），起一个 headless 会话折一次。
 
 ## CI 的三个阶段
@@ -57,11 +59,13 @@ last_reviewed: 2026-12-14
 | --- | --- | --- | --- |
 | verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix plugin`；`node --test "plugin/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），`gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），再把版本名那份 tgz `npm publish` 上 npm（正式版 `latest`、带 `-` 的预发布 `next`；`NODE_AUTH_TOKEN` 取仓库 secret `NPM_TOKEN`），最后 `gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
 
 插件用例只在 verify 跑一次（Linux）；Windows、Linux、macOS x86_64 各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。macOS arm64 在 Intel runner 上交叉编译，无法本机执行，改用 `lipo -archs` 确认产物真是 arm64。
 
 墙钟预期：正常约 8 分钟。GitHub 的 macOS arm64 runner 很紧缺，排队超过 15 分钟会被取消，所以 arm64 不排 arm runner，而在 Intel runner 上交叉编译；这是为交付稳定性做的取舍，不是省测试。
+
+`publish` 的 npm 一步认仓库 secret `NPM_TOKEN`（Settings → Secrets and variables → Actions，npm 账号的 token）——先在仓库里配好它，`npm publish` 才不会是 401。
 
 不放心可以先空跑：Actions → release → Run workflow（`workflow_dispatch`）只跑 verify，`build` / `publish` 带 `if: startsWith(github.ref, 'refs/tags/')` 会跳过，不会产出半套资产。
 
@@ -135,6 +139,7 @@ last_reviewed: 2026-12-14
 - **v0.24.0 已发布**（2026-12-14，指令注入 diff 化）：宿主在 AGENTS.md 这类文件改动后整份重发；本插件在 `agent/pre-step` 最外层（`prepend`）把 `content[].text` 的正文段换成相对上次注入的行级 diff，`source` 一字不动。正文归属由 `source.changes[].digest` 说（解框转义与原样两个候选、0..N 个尾部换行逐一比 sha1，没有 digest 的路径同样拒）；快照只认日志（bodies/pending 两级、每步无条件 drop、折叠按 `surfaceOp:replace` 的 `sourceEventSeqs` 求交且只摘被覆盖的路径）；认不出就整条原样放行，「九个退回全文的时机」与六条已知限制写进 `docs/design-instruction-diff.md`。两个新配置项 `instructionDiff`（默认 true）/ `instructionResyncEvery`（默认 0），设置页字段由 `scripts/gen-config-fields.mjs` 生成（24 键）。同版修 `check-doc-claims`：此前只读每条标签的第一行，命中的是命令区注释，插件/内核/自检三处用例数实际只查了一处；现在读所有「标签 + N 通过」的行，多值即报错。插件用例 320→359。开发树的真机（本机 web 会话）：改 AGENTS.md 一行后 seq 3060 收到全文 8965 字符，把它还原后 seq 3072 收到 diff 583 字符（hunk 尾挂 `## Quality Gates`），`source.changes[0].digest` 与当时磁盘上那份文件的 sha1 相同。四平台 zip + `dsh-adg-compact-0.24.0.tgz`（132,596 字节，digest `14a18dc5…`）+ 稳定名 `dsh-adg-compact.tgz`（同字节，`cmp` 一致）+ `SHA256SUMS.txt`（五份校验和全部 OK）齐全；Windows 发布版 `adgc --version` 报 0.24.0、`selftest` 14/14，Windows zip 的 sha256 `0b2a14d5…` 与 `SHA256SUMS.txt` 一致；干净 profile 用稳定名 URL 装出 0.24.0（不需要 `allowBuilds`），`--dump-config` 里 `compaction-basic` 已让位、`instructionDiff` 默认 true。
 - **v0.25.0 已发布**（2026-12-14，健康检查）：新增宿主契约健康检查（R30 / M-22）——期望清单单一来源 `plugin/lib/health.mjs`（`CONTRACTS` 5 工具 / 2 命令 / 3 事件 / 4 宿主 Remote / 5 客户端命名空间 / 3 宿主服务 / 接缝包 / 6 槽位 8 座位，`CHECKS` 13 项：宿主 9 + 浏览器 4）；五态 ok / degraded / failed / unknown / unverified（未触发的事件标「尚未验证」且不计入总态），只有 tools 与 kernel 能 failed；启动只跑内存 `light()`，设置页打开与「重新检查」跑 `full()`（`localStatus` + `--version` + sha256 + 异步 spawn 的 selftest），dock 每 30 秒只读快照；`adgcHealth` 的 `snapshot` / `findings` 两个 Remote 把浏览器那一半（座位 / Remote / 挂载 / 表单 / 词典）合入并覆盖写 `~/.dsh/state/dsh-adg-compact/health-report.md`（中文、本机绝对路径与宿主接口原名、不含会话内容、维护者与非维护者分流）；设置页底部 HealthCard 与输入框上方窄条 HealthDock（只在有核心项失效且不是内核时出现，叉掉停轮询）。真机踩到的根因写进 I60：健康检查此前把 selftest 跑在 `target/release/adgc.exe` 上——工作区内的可执行文件带工作区受限身份，写不了会话工作区之外（R6），归档候选也进不去，14 项挂 2 项；修复是 selftest 跑 `stageBinary` 的副本并带 `--archive`，报告里的路径、sha256 都取这份副本（该问题只在真机上出现，普通 node 进程测不出）。新增 `plugin/test/health.test.mjs` 21 例，`client.test` 加 6 例并改七处槽位断言，插件用例 359→386（文档机检三处数字同步）；新增 `docs/design-health.md`（I55–I60）与 `docs/testing-guide-health.md`（T-H01–T-H08），design / testing-guide 卡在行预算只留指针与 R30 / M-22。四平台 zip + `dsh-adg-compact-0.25.0.tgz`（158,236 字节，digest `13b2189e…`）+ 稳定名 `dsh-adg-compact.tgz`（同字节，`cmp` 一致）+ `SHA256SUMS.txt`（五份校验和全部 OK，与 GitHub asset `digest` 一致）齐全；Windows 发布版 `adgc --version` 报 0.25.0、`selftest` 14/14，Windows zip 的 sha256 `7d32efd2…` 与 `SHA256SUMS.txt` 一致；干净 profile `rel25` 用稳定名 URL 装出 0.25.0（不需要 `allowBuilds`），`--dump-config` 里 `compaction-basic` 已让位、`dsh-adg-compact` 已挂载。第 7 步（干净 profile 起 headless 折一次）与 v0.24.0 同因未跑（无可用模型凭据）；本版未动内核与折叠路径，R1 由本机 web 会话与既有留档覆盖。
 - **v0.25.3 已发布**（2026-12-15，指令 diff 的宿主名后缀修复）：0.3.0 起模型可切换执行主机后，宿主把段头渲染成 `AGENTS.md on host "local"`，而 `source.changes[].path` 仍是纯路径；插件原用整串段头路径对账，故判未知路径、整条放行，表现为每条注入静默退回全文。`instruction-diff.mjs` 的 `headOf()` 现先剥掉段尾 ` on host "<id>"` 再对账，下游 digest 校验、快照键、`seq→path` 映射继续用纯路径。插件用例 388 / 内核 95 / 自检 14；四平台 zip + 插件 `dsh-adg-compact-0.25.3.tgz` + `SHA256SUMS.txt` 齐全，稳定名与版本名 `cmp` 一致（158,878 字节），五份校验和与 asset `digest` 逐一相同，Windows 发布版 `adgc 0.25.3`、`selftest` 14/14；干净 profile 从市场稳定名 URL 装出 0.25.3（无需 `allowBuilds`），`--dump-config` 里 `compaction-basic` 已 `disabled: true`、`instructionDiff` 默认 true。第 7 步（headless 起会话折一次）同前无可用模型凭据未跑；本版未动内核折叠路径，R1 由既有留档覆盖。
+- **npm 首发（2026-12-16）**：`dsh-adg-compact@0.25.3` 上 npm——`npm view dsh-adg-compact version` 报 0.25.3、`dist-tags.latest` 同号、`repository.url` 回指本仓库；25 个文件、158,878 字节、shasum `dc9fe02e…`，含 `LICENSE`，与 `npm pack ./plugin` 的字节相同。此前目录的 `npm`/`version` 都是 null，卡片不显示版本号；发布后 awesome-dsh-plugin 的 nightly probe 会补上 `npm: dsh-adg-compact`、`version: 0.25.3` 并改走 npm 安装命令。
 - **未执行的一条**：一次发布的第 7 步（把 `binary` 指到解压出的绝对路径、起 headless 折一次）。那份干净 profile 没有可用的模型凭据，headless 起来后一直不返回，已中止；v0.24.0 没有动内核，R1 的真机折叠由本机 web 会话与开发树里的 headless 冒烟覆盖。
 - M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
