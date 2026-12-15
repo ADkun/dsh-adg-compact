@@ -48,7 +48,7 @@ last_reviewed: 2026-12-16
 3. **打 Tag 并推**：
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
-5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；插件 tgz 里有 `LICENSE`；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。npm 上 `npm view dsh-adg-compact dist-tags` 的 latest 与本次版本同号（预发布在 next），`npm view dsh-adg-compact repository.url` 回指本仓库。
+5. **验收 Release**：四份内核 zip、插件 `dsh-adg-compact-<版本>.tgz`、市场指向的稳定名 `dsh-adg-compact.tgz`（与版本名那份字节相同，`cmp` 一下）与 `SHA256SUMS.txt` 齐全；插件 tgz 里有 `LICENSE`；任取一份 zip 解压，`adgc selftest` 14 项全过；带 `-` 的 Tag 应被自动标成 Pre-release。npm 上 `npm view dsh-adg-compact dist-tags` 对得上：正式版的 latest 与本次版本同号，预发布则 next 是本次版本、latest 仍停在上一个正式版；`npm view dsh-adg-compact@<版本> repository.url` 回指本仓库。
 6. **干净 profile 装一遍**：市场条目现在认 npm 名（`dsh plugin --profile <新名字> add dsh-adg-compact`），稳定名 URL 与设置页自更新各走各的；只有这一步能证明市场那条真能装上。
    `dsh plugin --profile <新名字> add dsh-adg-compact` 与 `dsh plugin --profile <新名字> add https://github.com/ADkun/dsh-adg-compact/releases/latest/download/dsh-adg-compact.tgz` 都应落在这次发布的版本号上，且不需要 `allowBuilds` 授权；再 `dsh --profile <新名字> --dump-config` 里 `dsh-adg-compact` 已挂载、`compaction-basic` 让位。已有 `link:` 的开发树不算数，那个 profile 留着当下一版的试验田就行。
 7. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `plugin/bin/`），起一个 headless 会话折一次。
@@ -59,7 +59,7 @@ last_reviewed: 2026-12-16
 | --- | --- | --- | --- |
 | verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix plugin`；`node --test "plugin/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），再把版本名那份 tgz `npm publish` 上 npm（正式版 `latest`、带 `-` 的预发布 `next`；凭据由 npm 受信发布者签发，仓库里不存密钥），最后 `gh release create` / `upload` | 资产命名或权限问题（`contents: write` / `id-token: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），再把版本名那份 tgz `npm publish "./dist/…"` 上 npm（路径必须带 `./`，否则 npm 把它读成 GitHub 短名去 clone；正式版 `latest`、带 `-` 的预发布 `next`；凭据由 npm 受信发布者按 OIDC 签发，仓库里不存密钥），最后 `gh release create` / `upload` | 资产命名或权限问题（`contents: write` / `id-token: write`） |
 
 插件用例只在 verify 跑一次（Linux）；Windows、Linux、macOS x86_64 各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。macOS arm64 在 Intel runner 上交叉编译，无法本机执行，改用 `lipo -archs` 确认产物真是 arm64。
 
@@ -95,7 +95,7 @@ last_reviewed: 2026-12-16
 ## 版本号语义
 
 - 0.x 期间：有行为变化或破坏性改动 → 进 minor（`0.2.0`）；只修缺陷 → patch（`0.2.1`）。
-- 预发布：`v0.2.0-rc.1` 这种带横线的 Tag，CI 会自动标 Pre-release，不占「Latest」。`[workspace.package].version` 也要写成同一个 `0.2.0-rc.1`（含 `-rc.N`）再 `--sync`：Tag 与 Cargo 版本逐字比对，差一个后缀就是 MISMATCH。
+- 预发布：`v0.2.0-rc.1` 这种带横线的 Tag，CI 会自动标 Pre-release，不占「Latest」。`[workspace.package].version` 也要写成同一个 `0.2.0-rc.1`（含 `-rc.N`）再 `--sync`：Tag 与 Cargo 版本逐字比对，差一个后缀就是 MISMATCH。预发布也是「只验发布链、不动用户手里那版」的正规办法：`latest` 不动，dsh-market 卡片读的就是 latest，所以一次空版本不会推到卡片上。
 - 1.0 的判据写在 [roadmap](roadmap.md)：四个平台连续两次发布无需改动本工作流、M-4 在 Linux 与 macOS 各有留档、工具 schema / 配置键 / 归档块格式 / `adgcUpdate` 四方法契约稳定。
 
 ## 坏版本与回滚
@@ -140,6 +140,7 @@ last_reviewed: 2026-12-16
 - **v0.25.0 已发布**（2026-12-14，健康检查）：新增宿主契约健康检查（R30 / M-22）——期望清单单一来源 `plugin/lib/health.mjs`（`CONTRACTS` 5 工具 / 2 命令 / 3 事件 / 4 宿主 Remote / 5 客户端命名空间 / 3 宿主服务 / 接缝包 / 6 槽位 8 座位，`CHECKS` 13 项：宿主 9 + 浏览器 4）；五态 ok / degraded / failed / unknown / unverified（未触发的事件标「尚未验证」且不计入总态），只有 tools 与 kernel 能 failed；启动只跑内存 `light()`，设置页打开与「重新检查」跑 `full()`（`localStatus` + `--version` + sha256 + 异步 spawn 的 selftest），dock 每 30 秒只读快照；`adgcHealth` 的 `snapshot` / `findings` 两个 Remote 把浏览器那一半（座位 / Remote / 挂载 / 表单 / 词典）合入并覆盖写 `~/.dsh/state/dsh-adg-compact/health-report.md`（中文、本机绝对路径与宿主接口原名、不含会话内容、维护者与非维护者分流）；设置页底部 HealthCard 与输入框上方窄条 HealthDock（只在有核心项失效且不是内核时出现，叉掉停轮询）。真机踩到的根因写进 I60：健康检查此前把 selftest 跑在 `target/release/adgc.exe` 上——工作区内的可执行文件带工作区受限身份，写不了会话工作区之外（R6），归档候选也进不去，14 项挂 2 项；修复是 selftest 跑 `stageBinary` 的副本并带 `--archive`，报告里的路径、sha256 都取这份副本（该问题只在真机上出现，普通 node 进程测不出）。新增 `plugin/test/health.test.mjs` 21 例，`client.test` 加 6 例并改七处槽位断言，插件用例 359→386（文档机检三处数字同步）；新增 `docs/design-health.md`（I55–I60）与 `docs/testing-guide-health.md`（T-H01–T-H08），design / testing-guide 卡在行预算只留指针与 R30 / M-22。四平台 zip + `dsh-adg-compact-0.25.0.tgz`（158,236 字节，digest `13b2189e…`）+ 稳定名 `dsh-adg-compact.tgz`（同字节，`cmp` 一致）+ `SHA256SUMS.txt`（五份校验和全部 OK，与 GitHub asset `digest` 一致）齐全；Windows 发布版 `adgc --version` 报 0.25.0、`selftest` 14/14，Windows zip 的 sha256 `7d32efd2…` 与 `SHA256SUMS.txt` 一致；干净 profile `rel25` 用稳定名 URL 装出 0.25.0（不需要 `allowBuilds`），`--dump-config` 里 `compaction-basic` 已让位、`dsh-adg-compact` 已挂载。第 7 步（干净 profile 起 headless 折一次）与 v0.24.0 同因未跑（无可用模型凭据）；本版未动内核与折叠路径，R1 由本机 web 会话与既有留档覆盖。
 - **v0.25.3 已发布**（2026-12-15，指令 diff 的宿主名后缀修复）：0.3.0 起模型可切换执行主机后，宿主把段头渲染成 `AGENTS.md on host "local"`，而 `source.changes[].path` 仍是纯路径；插件原用整串段头路径对账，故判未知路径、整条放行，表现为每条注入静默退回全文。`instruction-diff.mjs` 的 `headOf()` 现先剥掉段尾 ` on host "<id>"` 再对账，下游 digest 校验、快照键、`seq→path` 映射继续用纯路径。插件用例 388 / 内核 95 / 自检 14；四平台 zip + 插件 `dsh-adg-compact-0.25.3.tgz` + `SHA256SUMS.txt` 齐全，稳定名与版本名 `cmp` 一致（158,878 字节），五份校验和与 asset `digest` 逐一相同，Windows 发布版 `adgc 0.25.3`、`selftest` 14/14；干净 profile 从市场稳定名 URL 装出 0.25.3（无需 `allowBuilds`），`--dump-config` 里 `compaction-basic` 已 `disabled: true`、`instructionDiff` 默认 true。第 7 步（headless 起会话折一次）同前无可用模型凭据未跑；本版未动内核折叠路径，R1 由既有留档覆盖。
 - **npm 首发（2026-12-16）**：`dsh-adg-compact@0.25.3` 上 npm——`npm view dsh-adg-compact version` 报 0.25.3、`dist-tags.latest` 同号、`repository.url` 回指本仓库；25 个文件、158,878 字节、shasum `dc9fe02e…`，含 `LICENSE`，与 `npm pack ./plugin` 的字节相同。此前目录的 `npm`/`version` 都是 null，卡片不显示版本号；发布后 awesome-dsh-plugin 的 nightly probe 会补上 `npm: dsh-adg-compact`、`version: 0.25.3` 并改走 npm 安装命令。
+- **v0.25.4-rc.2 预发布（2026-12-16，受信发布第一次真跑）**：这一版没有运行时代码变化，只为把 npm 受信发布（OIDC）跑通。`v0.25.4-rc.1` 先红在 `npm publish`：脚本传的是 `dist/dsh-adg-compact-<版本>.tgz`，npm 把它读成 GitHub 短名（`user/repo`）去 `git ls-remote`，加 `./` 指明是包文件后通过；同版把 `kernel.test` 里 hello 版本的断言从严格 `X.Y.Z` 放宽成允许 `-rc.N`（`lib/binary.mjs` 本来就这么读，Tag 与 Cargo 版本仍逐字比对）。产物：四平台 zip + `dsh-adg-compact-0.25.4-rc.2.tgz`（158,918 字节，sha256 `629d0fbe…`）+ 稳定名副本 + `SHA256SUMS.txt`，Release 标 Pre-release、不占 Latest；npm 上 `next` = 0.25.4-rc.2（25 个文件、解包 510,552 字节、`dist.shasum` `9d5e08b2…` 与挂在 Release 的那份 tgz 的 sha1 逐位相同、带 SLSA provenance），`latest` 仍是 0.25.3——市场卡片因此不动。verify 里插件 388 例、内核 95 例、`selftest` 14 项全过。
 - **未执行的一条**：一次发布的第 7 步（把 `binary` 指到解压出的绝对路径、起 headless 折一次）。那份干净 profile 没有可用的模型凭据，headless 起来后一直不返回，已中止；v0.24.0 没有动内核，R1 的真机折叠由本机 web 会话与开发树里的 headless 冒烟覆盖。
 - M-4（受限会话下能折）仍只有 Windows 真机记录；Linux / macOS 的留档补上之前，[roadmap](roadmap.md) 的 1.0 判据 ② 不算满足。
 - 许可证已就位：MIT，`LICENSE` 在仓库根，与 `Cargo.toml` 的 `license = "MIT"` 一致。
@@ -151,6 +152,8 @@ last_reviewed: 2026-12-16
 | verify 报 `MISMATCH` | `node scripts/check-version.mjs vX.Y.Z` 的输出；缺的通常是 `--sync` 那一步 |
 | 某平台编译失败，其余绿 | 该死平台的 build job 日志；常见是缺系统库（`rusqlite` 用 bundled，`zstd` 自带源码）或 runner 镜像过期 |
 | Release 没有资产 | publish job：`gh release create` 的权限（`contents: write`）与资产路径 |
+| `npm publish` 报 `git ls-remote … Permission denied (publickey)` | 传给 npm 的 tgz 路径没带 `./`：`dist/x.tgz` 被读成 GitHub 短名（`user/repo`）去 clone。写成 `./dist/x.tgz` |
+| 刚发完 `npm view` 报 E404 / 看不到新版本 | 读侧副本比写入口晚几分钟；`npm view … --prefer-online`，或 `curl 'https://registry.npmjs.org/<包名>?write=true'` 看写入口 |
 | publish 重跑报 Release 已存在 | 已有兜底：存在则 `gh release upload --clobber`；若仍失败看 gh 鉴权与 tag 名 |
 | verify 卡在 `npm ci --prefix plugin` | registry 可达性与鉴权；版本锁在 `package-lock.json`，不要手改 |
 | 本地 Windows 构建报 LNK1104 | 只影响本地：把 `TMP` / `TEMP` 指进 `_tmp/`，CI 不需要 |
