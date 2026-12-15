@@ -197,7 +197,10 @@ jobs:
           args=(--access public)
           # A tag with a hyphen is a prerelease: it must not take over latest.
           case "${GITHUB_REF_NAME}" in *-*) args+=(--tag next) ;; esac
-          npm publish "dist/dsh-adg-compact-${version}.tgz" "${args[@]}"
+          # ./ matters: a bare `dist/x.tgz` is not read as a file spec - npm takes it for a
+          # github shorthand (user/repo) and tries to clone it. The explicit ./ is the same
+          # bytes, read as the tarball it is.
+          npm publish "./dist/dsh-adg-compact-${version}.tgz" "${args[@]}"
       - name: Publish the Release for this tag
         env:
           GH_TOKEN: ${{ github.token }}
