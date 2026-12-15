@@ -33,6 +33,11 @@ const rendered = (path, content) => {
 const baseline = (path, content) => 'Instructions from: ' + path + '\n\n' + rendered(path, content)
 const added = (path, content) => 'Additional instructions from: ' + path + '\n\n' + ADDED_SENTENCE + '\n\n' + rendered(path, content)
 const changed = (path, content) => 'Updated instructions from: ' + path + '\n\n' + CHANGED_SENTENCE + '\n\n' + rendered(path, content)
+// As 0.3.0 renders while the model can switch execution hosts: the heading names the host,
+// but the source still keys the change by the plain display path - so the digest it carries
+// is the file's, recorded here under the plain path the change list uses.
+const hostBaseline = (path, content) => 'Instructions from: ' + path + ' on host "local"\n\n' + rendered(path, content)
+const hostChanged = (path, content) => 'Updated instructions from: ' + path + ' on host "local"\n\n' + CHANGED_SENTENCE + '\n\n' + rendered(path, content)
 // A removal carries no content, and the host gives it no digest either.
 const removed = (path) => {
   contents.delete(path)
@@ -161,6 +166,18 @@ test('blank lines at the end of a body belong to the join, not to the body', () 
   assert.equal(split.sections[1].path, 'B.md')
 })
 
+test('a heading that names the execution host is still that file: the host suffix is presentation', () => {
+  // 0.3.0 appends ` on host "<id>"` to a heading while the model can switch hosts, but
+  // source.changes[].path stays the plain display path. The parser must meet it there, or
+  // every injection reads as an unknown path and silently falls back to a full send.
+  const split = splitSections(join(hostBaseline('AGENTS.md', 'x'), hostChanged('docs/CLAUDE.md', 'y')))
+  assert.equal(split.ok, true)
+  assert.deepEqual(
+    split.sections.map((s) => [s.kind, s.path]),
+    [['baseline', 'AGENTS.md'], ['updated', 'docs/CLAUDE.md']],
+  )
+})
+
 // ---------------------------------------------------------------- the diff
 
 test('one changed line becomes one hunk with three lines of context and its section', () => {
@@ -215,6 +232,19 @@ test('the first send of a file is whole, and the next change to it is a diff', (
   assert.ok(shown.includes('+这一行改了。'), 'and the new one as added')
   assert.ok(shown.includes('@@ '), 'a hunk header places it')
   assert.ok(shown.length * 2 < v2.length, 'and the send is smaller than the body')
+})
+
+test('a host-qualified change is still sent as a diff, never silently spread whole', () => {
+  const { diff } = mountDiff()
+  const session = {}
+  const v1 = doc()
+  const v2 = doc((body) => { body[10] = '这一行改了。' })
+  assert.equal(step(diff, session, frame(hostBaseline('AGENTS.md', v1)), ['AGENTS.md']), frame(hostBaseline('AGENTS.md', v1)), 'the first sight of the file is whole')
+  const shown = step(diff, session, frame(hostChanged('AGENTS.md', v2)), ['AGENTS.md'])
+  assert.ok(shown.includes(DIFF_SENTENCE), 'the change goes out as a diff')
+  assert.ok(shown.includes('-第 0 节的第 6 行'), 'the replaced line is shown as removed')
+  assert.ok(shown.includes('+这一行改了。'), 'and the new one as added')
+  assert.ok(shown.includes('Updated instructions from: AGENTS.md on host "local"'), 'the host-named heading is left exactly as the host wrote it')
 })
 
 test('a diff never pays for itself on a small file: the body goes whole', () => {

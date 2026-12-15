@@ -73,10 +73,22 @@ const HEADS = [
   ['Instructions removed: ', { kind: 'removed', body: 3, guidance: (line) => line === REMOVED_SENTENCE }],
 ]
 
+/**
+ * The host-naming suffix DSH appends to a heading path while the model can switch execution
+ * hosts (0.3.0): `AGENTS.md on host "local"`. `source.changes[].path` always carries the
+ * plain display path, so the suffix is presentation: left on, the path never matches the
+ * change list and every injection silently falls back to a full send. Instruction files carry
+ * fixed names (AGENTS.md, CLAUDE.md) and Windows forbids a double quote in a path, so a
+ * trailing ` on host "<json string>"` is this decoration and not a file name; and even a
+ * pathological POSIX name could only cost a whole send, never a wrong diff - the host digest
+ * still has to prove the body before anything is diffed.
+ */
+const HOST_SUFFIX = / on host "(?:[^"\\]|\\.)*"$/
+
 /** The head a line announces, or null when it is body text. */
 function headOf(line) {
   for (const [prefix, shape] of HEADS) {
-    if (line.startsWith(prefix)) return { path: line.slice(prefix.length), shape }
+    if (line.startsWith(prefix)) return { path: line.slice(prefix.length).replace(HOST_SUFFIX, ''), shape }
   }
   return null
 }

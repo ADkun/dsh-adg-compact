@@ -42,6 +42,7 @@ last_reviewed: 2026-12-14
 - 四个段头各有自己的形状：`Instructions from:` 后面直接是正文；`Additional instructions from:` 与 `Updated instructions from:` 是一句引导夹在两个空行之间；`Instructions removed:` 只有一句、没有正文。任何一处对不上就不改写。
 - 段头的位置也是形状的一部分：它必须在框顶（紧跟 `<system-reminder>`）或前一行为空行，且在代码围栏之外。正文里一段照抄本格式的引用正好满足「有前导空行」，这一条挡不住它——挡它的是下面的 `duplicate`、成员校验与 `digest`。
 - 同一份文件在一个框里出现两次即拒（`duplicate`）：宿主一份文件只渲染一节，两节同名意味着正文里有一行被读成了段头。放过去会把消息切成两段，快照落成碎片，此后每一次都静默退回全文。
+- 段头给的路径可能带宿主名后缀：0.3.0 起，模型可切换执行主机时段头渲染成 `AGENTS.md on host "local"`，而 `source.changes[].path` 只有纯显示路径。所以成员校验与算 diff 之前先把 ` on host "<id>"` 去掉——带后缀的正文仍是同一份文件，去掉后缀才认得出来；指令文件名固定、Windows 路径不含双引号，故这个后缀不会与真实文件名混淆，而即便 POSIX 上出现极端含引号的文件名，digest 那道闸也只会让它整份发出、绝不发出错的 diff。不去掉，每条注入都会读成「未知路径」而静默退回全文。
 - 再叠一道成员校验：每条段头写出的 path 必须出现在 `source.changes` 里。正文里若有哪一行长得像段头，它写出的 path 不在账上，这条消息就整条放过。（不比数量：`changes` 里还带着只存在于账上、正文里没有的移除项。）
 - 正文必须与 `changes` 给出的 `digest` 相符（见上一节）：没有 `digest`、或对不上，都整条放过。
 - 含 `Workspace instruction budget ` 的消息一律不碰：预算省略与截断都改过正文，我们算不清改了多少。
