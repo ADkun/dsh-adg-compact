@@ -124,14 +124,20 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
+    # npm trusts this repository and this workflow file instead of a stored token:
+    # `id-token: write` is what lets the job ask npm for a one-minute publish
+    # credential (trusted publishing). `contents: write` is for the Release below.
+    permissions:
+      contents: write
+      id-token: write
     steps:
       # Checkout first: checkout defaults to clean:true and would delete the
       # downloaded artifacts if it ran after the download step.
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-          # npm publish reads the token from NODE_AUTH_TOKEN and this registry.
+          # Trusted publishing needs npm 11.5.1 or later; node 24 ships it, node 22 does not.
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
       - uses: actions/download-artifact@v4
         with:
@@ -173,9 +179,9 @@ jobs:
           # and the versioned name in it covers exactly these bytes.
           cp dist/dsh-adg-compact-[0-9]*.tgz dist/dsh-adg-compact.tgz
           ls -l dist
+      # No NODE_AUTH_TOKEN on purpose: npm exchanges this job's OIDC token for a
+      # short-lived publish credential, so there is no long-lived secret to leak.
       - name: Publish the plugin tarball to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"

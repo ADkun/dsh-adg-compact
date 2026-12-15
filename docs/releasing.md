@@ -59,13 +59,13 @@ last_reviewed: 2026-12-16
 | --- | --- | --- | --- |
 | verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix plugin`；`node --test "plugin/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），再把版本名那份 tgz `npm publish` 上 npm（正式版 `latest`、带 `-` 的预发布 `next`；`NODE_AUTH_TOKEN` 取仓库 secret `NPM_TOKEN`），最后 `gh release create` / `upload` | 资产命名或权限问题（`contents: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份），再把版本名那份 tgz `npm publish` 上 npm（正式版 `latest`、带 `-` 的预发布 `next`；凭据由 npm 受信发布者签发，仓库里不存密钥），最后 `gh release create` / `upload` | 资产命名或权限问题（`contents: write` / `id-token: write`） |
 
 插件用例只在 verify 跑一次（Linux）；Windows、Linux、macOS x86_64 各跑 `selftest` 作为本机烟测——它是 14 条端到端不变量，不依赖 Node。macOS arm64 在 Intel runner 上交叉编译，无法本机执行，改用 `lipo -archs` 确认产物真是 arm64。
 
 墙钟预期：正常约 8 分钟。GitHub 的 macOS arm64 runner 很紧缺，排队超过 15 分钟会被取消，所以 arm64 不排 arm runner，而在 Intel runner 上交叉编译；这是为交付稳定性做的取舍，不是省测试。
 
-`publish` 的 npm 一步认仓库 secret `NPM_TOKEN`（Settings → Secrets and variables → Actions，npm 账号的 token）——先在仓库里配好它，`npm publish` 才不会是 401。
+`publish` 的 npm 一步不存任何密钥：npm 上给包 `dsh-adg-compact` 建了**受信发布者**（GitHub Actions · `ADkun/dsh-adg-compact` · `release.yml` · 勾了允许 `npm publish`），job 的 `id-token: write` 让它用 OIDC 换一张只活一分钟的发布凭据。npm 账号已开两步验证（Windows Hello 安全密钥）；发布这一步用 node 24，因为受信发布要 npm ≥ 11.5.1，node 22 自带的 npm 还不够。改了 workflow 文件名就等于改了信任对象——npm 包设置里那一项要同步改，否则下一次发布认不上。
 
 不放心可以先空跑：Actions → release → Run workflow（`workflow_dispatch`）只跑 verify，`build` / `publish` 带 `if: startsWith(github.ref, 'refs/tags/')` 会跳过，不会产出半套资产。
 
