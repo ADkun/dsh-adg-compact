@@ -9,3 +9,4 @@
 - confirmed · .agents\AGENTS.md 更新走全量不是路径没覆盖，是「diff 不划算」阈值（chars(diff)×2 ≥ 正文）挡的；2026-12-16 决定维持现状、不扩范围 → [knowledge/instruction-diff-cost-threshold.md](knowledge/instruction-diff-cost-threshold.md)
 - resolved · dsh-market 条目的 version 为空：没有 npm 包（已处置） → [findings/dsh-market-version-empty.md](findings/dsh-market-version-empty.md)
 - confirmed · 删掉被引用的 .md 之后必须跑 check-docs（死链报 ERROR 并 exit 1）；grep 默认跳过隐藏目录 → [knowledge/dead-links-and-hidden-greps.md](knowledge/dead-links-and-hidden-greps.md)
+- confirmed · 「闲置预热折叠」已实现并全量验证：idleFoldMode 三选一（off/warm/cold）、英文合成 user 消息 agent.followup、缓存 usage 三桶算术与 20 点双阈值警告；预热轮 fold 成功后 concludeTurn 硬停、按 message.id 认轮；警告条 dismiss 的 wire 必须是 `sessionId`、宽度走 composer 卡 → [knowledge/idle-preheat-fold.md](knowledge/idle-preheat-fold.md)

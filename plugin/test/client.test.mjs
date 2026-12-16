@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 import { Config, name as pluginName } from '../index.js'
+import { CONFIG_KEYS } from '../lib/config.mjs'
 import { CHECKS, CONTRACTS, seatKey } from '../lib/health.mjs'
+import { createIdleWarnings, registerIdleService } from '../lib/idle-warning.mjs'
 
 const pkg = fileURLToPath(new URL('..', import.meta.url))
 const source = readFileSync(join(pkg, 'client.js'), 'utf8')
@@ -82,7 +84,9 @@ test('the form shows every setting the plugin reads, and no key it would ignore'
   const client = loadClient()
   // The array comes from another realm, so compare its contents as text.
   const shown = client.FIELDS.map((field) => field.key).sort()
-  assert.equal(shown.join(','), Object.keys(Config.dict).sort().join(','))
+  const visible = CONFIG_KEYS.filter((k) => !k.legacy).map((k) => k.key).sort()
+  assert.equal(shown.join(','), visible.join(','))
+  assert.equal(Object.keys(Config.dict).length, CONFIG_KEYS.length)
 })
 
 test('every field it shows says what it does, in both languages', () => {
@@ -124,8 +128,17 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   assert.match(en.summaryEffortHint, /lowest level/)
   assert.match(zh.summaryModelHint, /回退/)
   assert.match(en.summaryModelHint, /fallback/)
-  assert.match(zh.coldCompactAfterMinutesHint, /估计/)
-  assert.match(en.coldCompactAfterMinutesHint, /estimate/)
+  assert.match(zh.idleWarnWarm, /还没过期/)
+  assert.match(en.idleWarnWarm, /not expired/)
+  assert.match(zh.idleWarnCold, /已经过期/)
+  assert.match(en.idleWarnCold, /already expired/)
+  assert.doesNotMatch(zh.idleWarnWarm, /避免过早触发折叠/)
+  assert.match(zh.idleFoldAfterMinutesHint, /最小 1/)
+  assert.equal(zh.idleFoldMode_off, '关')
+  assert.equal(zh.idleFoldMode_warm, '闲置预热折叠')
+  assert.equal(zh.idleFoldMode_cold, '闲置唤醒冷折叠')
+  assert.equal(en.idleFoldMode_warm, 'Idle pre-warm fold')
+  assert.equal(en.idleFoldMode_cold, 'Idle wake cold fold')
   // "Enter 0 to turn it off" was offered on fields whose floor is 100, 200 or 1000:
   // obeying it earned a second refusal. One sentence per kind of field.
   assert.match(zh.numberRequiredOff, /填 0/)
@@ -150,7 +163,7 @@ test('it lands in every place the UI can show it', () => {
   const names = registered.map((entry) => entry.meta.name).sort()
   // Three of these are the composer's input dock: the kernel line, the health row
   // and the fold banner are separate rows with separate lifetimes.
-  assert.deepEqual(names, ['conversation.composer.dock', 'conversation.input.dock', 'conversation.input.dock', 'conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
+  assert.deepEqual(names, ['conversation.composer.dock', 'conversation.input.dock', 'conversation.input.dock', 'conversation.input.dock', 'conversation.input.dock', 'plugins.bundle.config', 'plugins.row.config', 'settings.section', 'settings.section.icon'])
   const section = registered.find((entry) => entry.meta.name === 'settings.section')
   assert.equal(section.meta.id, client.NS)
   assert.equal(typeof section.component, 'function')
@@ -172,6 +185,12 @@ test('it lands in every place the UI can show it', () => {
   assert.equal(health.meta.order, 6)
   assert.equal(health.meta.locale, client.NS)
   assert.equal(typeof health.component, 'function')
+  // The idle warning sits just below health and above the fold banner: it is
+  // about a fold that missed its cache, not about a fold in flight.
+  const idleWarning = docks.find((entry) => entry.meta.id === 'adgc-idle-warning')
+  assert.equal(idleWarning.meta.order, 7)
+  assert.equal(idleWarning.meta.locale, client.NS)
+  assert.equal(typeof idleWarning.component, 'function')
   // The ledger strip sits in the statistics row under the composer card, after
   // the shipped usage pill (order 1) and before the context ring, which the bar
   // renders after the whole list.
@@ -665,7 +684,7 @@ test('one mounted contribution carries every Host-service call this plugin answe
   const client = loadClient()
   const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss')
   for (const descriptor of contribution.descriptors) {
     assert.equal(descriptor.invocation.kind, 'direct')
     // A src-json result is what a plain-JavaScript source service publishes;
@@ -673,9 +692,9 @@ test('one mounted contribution carries every Host-service call this plugin answe
     assert.equal(descriptor.result.mode, 'src-json')
     assert.equal(descriptor.service, descriptor.namespace)
   }
-  // Every method but cleanup and the health re-check is a zero-argument call:
-  // cleanup takes one number, the re-check one JSON string of the browser's half.
-  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup' && entry.method !== 'refresh')) {
+  // Every method but cleanup, the health re-check and the idle-dismiss is a zero-argument call:
+  // cleanup takes one number, the re-check one JSON string, the dismiss one session id.
+  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup' && entry.namespace !== 'adgcIdle' && entry.method !== 'refresh')) {
     assert.equal([...descriptor.parameters].length, 0)
   }
   const healthMethods = contribution.descriptors.filter((entry) => entry.namespace === 'adgcHealth')
@@ -695,9 +714,24 @@ test('one mounted contribution carries every Host-service call this plugin answe
   const update = contribution.descriptors.filter((entry) => entry.namespace === 'adgcUpdate')
   const news = contribution.descriptors.filter((entry) => entry.namespace === 'adgcNews')
   const ledger = contribution.descriptors.filter((entry) => entry.namespace === 'adgcStats')
+  const idle = contribution.descriptors.filter((entry) => entry.namespace === 'adgcIdle')
   assert.equal(update.length, 4)
   assert.equal(news.length, 1)
   assert.equal(ledger.length, 1)
+  assert.deepEqual([...idle.map((entry) => entry.method)], ['latest', 'dismiss'])
+  assert.equal(idle[0].parameters.length, 0)
+  assert.equal(JSON.stringify(idle[1].parameters.map((parameter) => ({ name: parameter.name, wire: parameter.wire }))), JSON.stringify([{ name: 'sessionId', wire: 'sessionId' }]))
+  // The Host-side implementation's first parameter and the client wire field must
+  // agree: sending `session` while the Host expects `sessionId` fails
+  // gateway/arguments-invalid and leaves the warning's × looking dead.
+  const provided = {}
+  registerIdleService({ provide: (key, service) => { provided[key] = service; return () => {} } }, { warnings: createIdleWarnings(), log: () => {} })
+  const source = Function.prototype.toString.call(provided.adgcIdle.dismiss)
+  const open = source.indexOf('(')
+  const close = source.indexOf(')', open + 1)
+  const hostFields = source.slice(open + 1, close).split(',').map((part) => part.trim()).filter(Boolean)
+  assert.deepEqual(hostFields, ['sessionId'])
+  assert.equal(idle[1].parameters[0].wire, hostFields[0])
 })
 
 
@@ -850,7 +884,7 @@ test('the restore button asks twice, then fills the form with the defaults; save
   for (const f of client.FIELDS) {
     if (f.kind === 'model' || f.kind === 'effort') continue
     const input = inputWith(f.key)
-    if (f.kind === 'bool') assert.equal(input.props.checked, true, f.key + ' shows its default')
+    if (f.kind === 'bool') assert.equal(input.props.checked, f.default, f.key + ' shows its default')
     else assert.equal(input.props.value, String(f.default), f.key + ' shows its display-unit default')
   }
   assert.match(text(), /restoreDone/, 'a dirty form is told to press Save')
@@ -2012,4 +2046,155 @@ test('the health row speaks only for core failures the kernel row does not alrea
   clock.advance(client.HEALTH_POLL_MS * 3)
   await flush()
   assert.equal(counts.snapshot, before, 'a closed row keeps no timer alive')
+})
+
+test('the idle fold setting is one ordered three-way choice with shared optional minutes', () => {
+  const client = loadClient()
+  const field = (key) => client.FIELDS.find((entry) => entry.key === key)
+  const mode = field('idleFoldMode')
+  assert.equal(mode.kind, 'choice')
+  assert.deepEqual([...mode.options], ['off', 'warm', 'cold'], 'the order is fixed: off, warm, cold')
+  assert.equal(mode.default, 'off')
+  const minutes = field('idleFoldAfterMinutes')
+  assert.equal(minutes.kind, 'number')
+  assert.equal(minutes.min, 1)
+  assert.equal(minutes.optional, true)
+  assert.equal(minutes.default, '', 'no default: the box starts empty, not zero')
+  assert.equal(field('idleFoldIncludeSubagents').default, false)
+  assert.equal(client.FIELDS.some((entry) => entry.key === 'coldCompactAfterMinutes'), false, 'the old key is not a visible field')
+  const order = client.FIELDS.map((entry) => entry.key)
+  assert.ok(order.indexOf('idleFoldMode') < order.indexOf('idleFoldAfterMinutes') && order.indexOf('idleFoldAfterMinutes') < order.indexOf('idleFoldIncludeSubagents'))
+  assert.ok(order.indexOf('idleFoldIncludeSubagents') < order.indexOf('summaryModel') && order.indexOf('summaryModel') < order.indexOf('summaryEffort'))
+})
+
+test('the idle mode chooses its warning; the other two choices show none of it', () => {
+  const { client, render } = loadWithHooks()
+  const { ctx, registered } = fakeContext()
+  const stored = Object.fromEntries(client.FIELDS.map((f) => [f.key, f.kind === 'percent' ? Number(f.default) / 100 : f.kind === 'number' ? Number(f.default) : f.default]))
+  delete stored.idleFoldMode // noSchemaDefault: a validated snapshot omits the key
+  let snapshotValue = Object.assign({}, stored)
+  ctx.configForms = { get: (ns) => ({ ns, getSnapshot: () => ({ status: 'ready', value: snapshotValue, writable: true, revision: 4 }), subscribe: () => () => {}, mutate: async () => true }), whileServed: (namespaces, fn) => fn() }
+  client.apply(ctx)
+  const section = registered.find((entry) => entry.meta.name === 'settings.section')
+  const props = Object.assign({ t: (key) => key }, section.meta.inject())
+  const walk = (node, hit) => { if (!node) return null; if (Array.isArray(node)) { for (const c of node) { const g = walk(c, hit); if (g) return g } return null } if (typeof node !== 'object' || !node.type) return null; if (hit(node)) return node; return typeof node.type === 'function' ? walk(node.type(node.props || {}), hit) : walk(node.children, hit) }
+  const mount = render(section.component, props)
+  const hasHint = (needle) => { mount.rerender(); const seen = (node) => { if (!node) return false; if (Array.isArray(node)) return node.some(seen); if (typeof node !== 'object' || !node.type) return false; if (node.props && node.props.text === needle) return true; return seen(typeof node.type === 'function' ? node.type(node.props || {}) : node.children); }; return seen(mount.tree); }
+  const select = (key) => { mount.rerender(); return walk(mount.tree, (node) => node.props && node.props.id === 'dsh-adg-compact-' + key) }
+  assert.equal(select('idleFoldMode').props.value, 'off', 'an omitted noSchemaDefault field still shows its descriptor default')
+  assert.equal(hasHint('idleWarnWarm'), false)
+  assert.equal(hasHint('idleWarnCold'), false)
+  select('idleFoldMode').props.onChange({ target: { value: 'warm' } })
+  assert.equal(hasHint('idleWarnWarm'), true)
+  assert.equal(hasHint('idleWarnCold'), false)
+  select('idleFoldMode').props.onChange({ target: { value: 'cold' } })
+  assert.equal(hasHint('idleWarnCold'), true)
+  assert.equal(hasHint('idleWarnWarm'), false)
+  select('idleFoldMode').props.onChange({ target: { value: 'off' } })
+  assert.equal(hasHint('idleWarnWarm'), false)
+  assert.equal(hasHint('idleWarnCold'), false)
+})
+
+test('a snapshot missing idleFoldMode also shows a legacy cold value, not off', () => {
+  const { client, render } = loadWithHooks()
+  const { ctx, registered } = fakeContext()
+  const stored = Object.fromEntries(client.FIELDS.map((f) => [f.key, f.kind === 'percent' ? Number(f.default) / 100 : f.kind === 'number' ? Number(f.default) : f.default]))
+  delete stored.idleFoldMode
+  delete stored.softGrowthRatio // a missing percent snapshot must not be norm()ed twice
+  stored.coldCompactAfterMinutes = 15
+  ctx.configForms = { get: (ns) => ({ ns, getSnapshot: () => ({ status: 'ready', value: stored, writable: true, revision: 6 }), subscribe: () => () => {}, mutate: async () => true }), whileServed: (namespaces, fn) => fn() }
+  client.apply(ctx)
+  const section = registered.find((entry) => entry.meta.name === 'settings.section')
+  const mount = render(section.component, Object.assign({ t: (key) => key }, section.meta.inject()))
+  const walk = (node, hit) => { if (!node) return null; if (Array.isArray(node)) { for (const c of node) { const g = walk(c, hit); if (g) return g } return null } if (typeof node !== 'object' || !node.type) return null; if (hit(node)) return node; return typeof node.type === 'function' ? walk(node.type(node.props || {}), hit) : walk(node.children, hit) }
+  const field = (key) => { mount.rerender(); return walk(mount.tree, (node) => node.props && node.props.id === 'dsh-adg-compact-' + key) }
+  assert.equal(field('idleFoldMode').props.value, 'cold')
+  assert.equal(field('idleFoldAfterMinutes').props.value, '15')
+  assert.equal(field('softGrowthRatio').props.value, '10', 'the descriptor default is display units, not a stored share')
+  assert.match(JSON.stringify(mount.tree), /idleWarnCold/, 'the legacy cold value shows the cold warning hint')
+})
+
+test('a non-off idle mode refuses to save while its idle time is empty, then writes both', async () => {
+  const { client, render } = loadWithHooks()
+  const { ctx, registered } = fakeContext()
+  const mutations = []
+  const stored = Object.fromEntries(client.FIELDS.map((f) => [f.key, f.kind === 'percent' ? Number(f.default) / 100 : f.kind === 'number' ? Number(f.default) : f.default]))
+  const snapshotValue = Object.assign({}, stored)
+  ctx.configForms = { get: (ns) => ({ ns, getSnapshot: () => ({ status: 'ready', value: snapshotValue, writable: true, revision: 5 }), subscribe: () => () => {}, mutate: async (ops, revision) => { mutations.push({ ops, revision }); return true } }), whileServed: (namespaces, fn) => fn() }
+  client.apply(ctx)
+  const section = registered.find((entry) => entry.meta.name === 'settings.section')
+  const props = Object.assign({ t: (key) => key }, section.meta.inject())
+  const walk = (node, hit) => { if (!node) return null; if (Array.isArray(node)) { for (const c of node) { const g = walk(c, hit); if (g) return g } return null } if (typeof node !== 'object' || !node.type) return null; if (hit(node)) return node; return typeof node.type === 'function' ? walk(node.type(node.props || {}), hit) : walk(node.children, hit) }
+  const mount = render(section.component, props)
+  const input = (key) => { mount.rerender(); return walk(mount.tree, (node) => node.props && node.props.id === 'dsh-adg-compact-' + key) }
+  const button = (label) => { mount.rerender(); return walk(mount.tree, (node) => node.type === 'button' && node.children && node.children[0] === label) }
+  input('idleFoldMode').props.onChange({ target: { value: 'warm' } })
+  assert.equal(input('idleFoldAfterMinutes').props.value, '', 'empty, not zero')
+  button('save').props.onClick()
+  await flush()
+  assert.equal(mutations.length, 0, 'saving is refused before a request')
+  assert.match(renderToText(mount.tree).join(''), /idleFoldMinutesRequired/)
+  input('idleFoldAfterMinutes').props.onChange({ target: { value: '0' } })
+  button('save').props.onClick()
+  await flush()
+  assert.equal(mutations.length, 0, 'a typed 0 is below the floor, not the unset sentinel')
+  assert.match(renderToText(mount.tree).join(''), /invalidNumber/)
+  input('idleFoldAfterMinutes').props.onChange({ target: { value: '15' } })
+  button('save').props.onClick()
+  await flush()
+  assert.equal(mutations.length, 1)
+  const ops = Object.fromEntries(mutations[0].ops.map((op) => [op.path[0], op.value]))
+  assert.equal(ops.idleFoldMode, 'warm')
+  assert.equal(ops.idleFoldAfterMinutes, 15)
+})
+
+test('the idle warning view reads one record, excludes a dismissed one, and ignores another session', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const t = (key) => ctx.dictionaries.zh[key]
+  const record = { actual: 20, expected: 88, mean5: 90, dismissed: false }
+  const view = client.idleWarningView(record, t)
+  assert.equal(view.text, ctx.dictionaries.zh.idleWarning)
+  assert.match(view.title, /20/)
+  assert.match(view.title, /88/)
+  assert.match(view.title, /90/)
+  assert.equal(client.idleWarningView({ dismissed: true }, t), null)
+  assert.equal(client.idleWarningView(null, t), null)
+  const table = { sessions: { a: record, b: { dismissed: true } } }
+  assert.ok(client.idleWarningOf(table, 'a'))
+  assert.equal(client.idleWarningOf(table, 'b'), null)
+  assert.equal(client.idleWarningOf(table, 'c'), null)
+  assert.equal(client.idleTableOf({ ok: true, value: table }), table)
+  assert.equal(client.idleTableOf({ ok: false }), null)
+})
+
+test('the idle warning dock shows this session only and only its button hides it; time alone does not', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const table = { sessions: { a: { actual: 20, expected: 88, mean5: 90, dismissed: false } } }
+  const dismissed = []
+  const props = { t: (key) => key, sessionId: 'a', useSession: () => false, latest: async () => table, dismiss: async (id) => { dismissed.push(id); return true } }
+  const mount = render(client.IdleWarningDock, props)
+  await flush()
+  const findRow = (node) => { if (!node) return null; if (Array.isArray(node)) { for (const c of node) { const g = findRow(c); if (g) return g } return null } if (typeof node !== 'object' || !node.type) return null; if (node.props && node.props['data-adgc-idle-warning'] !== undefined) return node; return typeof node.type === 'function' ? findRow(node.type(node.props || {})) : findRow(node.children) }
+  const row = findRow(mount.tree)
+  assert.ok(row, 'the warning row is drawn for its own session')
+  assert.match(renderToText(row).join(''), /idleWarning/)
+  // The same composer-width idiom as the fold toast: a block child would stretch
+  // across the whole composer stack and read as a full-width banner.
+  assert.match(String(row.props.style.width), /dsh-composer-side-clearance/)
+  assert.match(String(row.props.style.maxWidth), /dsh-composer-card-max-width/)
+  assert.equal(row.props.style.margin, '0 auto')
+  clock.advance(24 * 60 * 60 * 1000)
+  await flush()
+  assert.ok(findRow(mount.tree), 'no timeout hides a warning - only its × does')
+  const button = (function find(n) { if (!n) return null; if (Array.isArray(n)) { for (const c of n) { const g = find(c); if (g) return g } return null } if (typeof n !== 'object' || !n.type) return null; if (n.type === 'button' && n.props && n.props['aria-label'] === 'idleWarningDismiss') return n; return typeof n.type === 'function' ? find(n.type(n.props || {})) : find(n.children) })(mount.tree)
+  assert.ok(button, 'the × exists')
+  await button.props.onClick()
+  await flush()
+  assert.deepEqual(dismissed, ['a'])
+  mount.rerender()
+  assert.equal(findRow(mount.tree), null, 'clicking × hides it')
+  props.sessionId = 'b'; mount.rerender(); await flush()
+  assert.equal(findRow(mount.tree), null, 'another session never sees this session warning')
 })

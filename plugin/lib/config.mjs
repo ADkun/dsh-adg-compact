@@ -9,11 +9,12 @@
  *
  * A key's shape:
  *   key      the config name
- *   kind     bool | number | percent | text | list | model | effort
+ *   kind     bool | number | percent | choice | text | list | model | effort
  *              bool     a true/false switch
  *              number   an integer >= min (floored)
  *              percent  a share stored 0..1; schema bounds [min,max]; the form shows
  *                       it x100 with floor min*100
+ *              choice   one of `options` (a list of strings; order is the menu order)
  *              text     a trimmed string, empty when unset
  *              list     a raw string (comma-separated), kept verbatim
  *              model    a provider/model string (a model picker in the form)
@@ -21,6 +22,13 @@
  *   default  the value when the key is unset or the value is out of range
  *   min/max  bounds for number/percent (storage units)
  *   group    the settings group it shows under; null = the standalone top toggle
+ *   optional a number with no default: 0 means unset, the form shows it empty and
+ *            refuses to save it empty while a mode that needs it is selected
+ *   options  the choices a `choice` field offers, in the order the form shows them
+ *   legacy   an old key kept for reading/migration only; never shown in the form
+ *   noSchemaDefault  the schema must not materialise this key's default: a
+ *            missing value has to stay missing so buildConfig can read a legacy
+ *            key instead. DEFAULTS / the form still use its default.
  */
 
 export const CONFIG_KEYS = [
@@ -43,19 +51,22 @@ export const CONFIG_KEYS = [
   { key: 'slimSkipTools', kind: 'list', default: '', group: 'slimming' },
   { key: 'slimSpillSkipTools', kind: 'list', default: 'read, glob', group: 'slimming' },
   { key: 'contextLines', kind: 'number', default: 5, min: 0, group: 'slimming' },
-  { key: 'coldCompactAfterMinutes', kind: 'number', default: 0, min: 0, group: 'cold' },
-  { key: 'summaryModel', kind: 'model', default: '', group: 'cold' },
-  { key: 'summaryEffort', kind: 'effort', default: '', group: 'cold' },
+  { key: 'idleFoldMode', kind: 'choice', options: ['off', 'warm', 'cold'], default: 'off', group: 'idle', noSchemaDefault: true },
+  { key: 'idleFoldAfterMinutes', kind: 'number', default: 0, min: 1, optional: true, group: 'idle' },
+  { key: 'idleFoldIncludeSubagents', kind: 'bool', default: false, group: 'idle' },
+  { key: 'summaryModel', kind: 'model', default: '', group: 'idle' },
+  { key: 'summaryEffort', kind: 'effort', default: '', group: 'idle' },
+  { key: 'coldCompactAfterMinutes', kind: 'number', default: 0, min: 0, group: 'idle', legacy: true },
   { key: 'binary', kind: 'text', default: '', group: 'storage' },
   { key: 'archive', kind: 'text', default: '', group: 'storage' },
 ]
 
 export const DEFAULTS = Object.fromEntries(CONFIG_KEYS.map((k) => [k.key, k.default]))
 
-const GROUP_ORDER = ['folding', 'slimming', 'cold', 'storage', 'advanced']
-const CLIENT_KIND = { bool: 'bool', number: 'number', percent: 'percent', text: 'text', list: 'text', model: 'model', effort: 'effort' }
+const GROUP_ORDER = ['folding', 'slimming', 'idle', 'storage', 'advanced']
+const CLIENT_KIND = { bool: 'bool', number: 'number', percent: 'percent', choice: 'choice', text: 'text', list: 'text', model: 'model', effort: 'effort' }
 /** The form's display-unit default: a share shows x100, a bool stays boolean, the rest as text. */
-const displayDefault = (k) => (k.kind === 'percent' ? String(Math.round(k.default * 10000) / 100) : k.kind === 'bool' ? k.default : String(k.default))
+const displayDefault = (k) => (k.kind === 'percent' ? String(Math.round(k.default * 10000) / 100) : k.optional ? '' : k.kind === 'bool' ? k.default : String(k.default))
 
 /** The schemastery schema, built from the descriptor. */
 export function buildSchema(z) {
@@ -65,8 +76,13 @@ export function buildSchema(z) {
     if (k.kind === 'bool') t = z.boolean()
     else if (k.kind === 'number') t = z.number().min(k.min)
     else if (k.kind === 'percent') t = z.number().min(k.min).max(k.max)
+    else if (k.kind === 'choice') t = z.union([...k.options])
     else t = z.string() // text, list, model, effort
-    shape[k.key] = t.default(k.default).volatile()
+    // A schemastery .default() turns a missing key into a live getter reading the
+    // default. For idleFoldMode that would make a value that was never chosen look
+    // like an explicit 'off', hiding a legacy coldCompactAfterMinutes > 0. Leave
+    // the key absent from the validated object; buildConfig still answers 'off'.
+    shape[k.key] = k.optional || k.noSchemaDefault ? t.volatile() : t.default(k.default).volatile()
   }
   return z.object(shape)
 }
@@ -109,9 +125,27 @@ export function buildConfig(raw) {
       default: return text(v, '')
     }
   }
+  // The new idle-folding knobs read the old single number as a migration in
+  // place: coldCompactAfterMinutes > 0 is the old spelling of the cold mode
+  // and its minutes. An explicitly chosen mode always wins; a cleared number
+  // comes back as 0, which the caller reads as unset.
+  const idleMode = () => {
+    const raw = typeof pick('idleFoldMode') === 'string' ? pick('idleFoldMode').trim().toLowerCase() : ''
+    if (['off', 'warm', 'cold'].includes(raw)) return raw
+    return count(pick('coldCompactAfterMinutes'), 0, 1) > 0 ? 'cold' : 'off'
+  }
+  const idleMinutes = () => {
+    const own = count(pick('idleFoldAfterMinutes'), 0, 1)
+    if (own >= 1) return own
+    return count(pick('coldCompactAfterMinutes'), 0, 0)
+  }
   const live = (read) => ({ enumerable: true, get: read })
   const props = {}
-  for (const k of CONFIG_KEYS) props[k.key] = live(() => coerce(k))
+  for (const k of CONFIG_KEYS) {
+    if (k.key === 'idleFoldMode') props[k.key] = live(idleMode)
+    else if (k.key === 'idleFoldAfterMinutes') props[k.key] = live(idleMinutes)
+    else props[k.key] = live(() => coerce(k))
+  }
   return Object.defineProperties({}, props)
 }
 
@@ -119,10 +153,12 @@ export function buildConfig(raw) {
 export function clientGroups() {
   return GROUP_ORDER.map((label) => ({
     label,
-    fields: CONFIG_KEYS.filter((k) => k.group === label).map((k) => {
+    fields: CONFIG_KEYS.filter((k) => k.group === label && !k.legacy).map((k) => {
       const f = { key: k.key, kind: CLIENT_KIND[k.kind], default: displayDefault(k) }
       if (k.kind === 'number') f.min = k.min
       if (k.kind === 'percent') f.min = Math.round(k.min * 100)
+      if (k.kind === 'choice') f.options = [...k.options]
+      if (k.optional) f.optional = true
       return f
     }),
   }))
@@ -146,6 +182,8 @@ export function clientBlockSource() {
     for (const f of group.fields) {
       let s = '          { key: "' + f.key + '", kind: "' + f.kind + '", default: ' + JSON.stringify(f.default)
       if (f.min !== undefined) s += ', min: ' + f.min
+      if (f.options) s += ', options: ' + JSON.stringify(f.options)
+      if (f.optional) s += ', optional: true'
       s += ' },'
       lines.push(s)
     }

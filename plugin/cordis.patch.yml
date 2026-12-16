@@ -8,6 +8,7 @@
 # instructionDiff 开着 = 指令文件改了只发改动（行级 diff），改一次塞一次全文的日子到此为止；
 # instructionResyncEvery 是每发几次 diff 补一次全文，0 = 一直发 diff。
 # forceFoldAt 是窗口占比：用量到这一步就不再问模型，插件自己折一次（先归档，仍可 unfold）。默认 0.8——小窗口留两成余量，硬顶太迟挡不住溢出。
+# idleFoldMode: off | warm | cold；warm 闲置时用主会话模型预热折叠，cold 唤醒时用便宜模型冷折。选了模式还得填 idleFoldAfterMinutes（无默认）。
 - insert:
     - id: dsh-adg-compact
       name: dsh-adg-compact
@@ -24,7 +25,8 @@
         slimThresholdTokens: 4096
         slimSkipTools: ''
         slimSpillSkipTools: 'read, glob'
-        coldCompactAfterMinutes: 0
+        idleFoldMode: off
+        idleFoldIncludeSubagents: false
         contextLines: 5
         summaryModel: ''
         summaryEffort: ''

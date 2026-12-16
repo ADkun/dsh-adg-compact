@@ -643,3 +643,13 @@ export function detectLanguage(text) {
 export function newCompactionId() {
   return 'adgc-' + randomUUID().replace(/-/g, '').slice(0, 20)
 }
+
+/**
+ * The one English user message the idle-preheat timer puts into a quiet session.
+ * It says one thing: call the fold tool once, with a focus of the model's own,
+ * and do nothing else. No idle time or cache preface - the working model does
+ * not need them.
+ */
+export function renderIdlePreheat() {
+  return 'call the fold tool once now with a focus you choose, and do nothing else.'
+}

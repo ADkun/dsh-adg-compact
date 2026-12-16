@@ -93,6 +93,8 @@ test('the growth baseline and the ledger are two slots, listed one slot at a tim
   const { kernel } = fresh(t)
   await kernel.call('state.put', { session: 'sess-a' }, Buffer.from('{"tokens":100}'))
   await kernel.call('state.put', { session: 'sess-a', slot: 'stats' }, Buffer.from('{"folds":2,"foldSaved":9000}'))
+  await kernel.call('state.put', { session: 'sess-a', slot: 'idle' }, Buffer.from('{"actual":20}'))
+  assert.equal((await kernel.call('state.get', { session: 'sess-a', slot: 'idle' })).body.value, '{"actual":20}')
   // No slot still means growth: every archive written before the ledger existed
   // stores growth there, and a caller that never learned about slots keeps working.
   assert.equal((await kernel.call('state.get', { session: 'sess-a' })).body.value, '{"tokens":100}')
@@ -111,6 +113,7 @@ test('the growth baseline and the ledger are two slots, listed one slot at a tim
   assert.equal(ledger.body.items.find((item) => item.session === 'sess-a').value, '{"folds":2,"foldSaved":9000}')
   const growth = await kernel.call('state.list', {})
   assert.deepEqual(growth.body.items.map((item) => item.session), ['sess-a'])
+  assert.deepEqual((await kernel.call('state.list', { slot: 'idle' })).body.items.map((item) => item.session), ['sess-a'])
 
   // An unknown slot is a named refusal, never an empty answer.
   await assert.rejects(() => kernel.call('state.list', { slot: 'everything' }), (error) => error.code === 'bad_request')
