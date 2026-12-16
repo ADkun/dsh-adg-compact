@@ -3,6 +3,7 @@ kind: decision
 status: confirmed
 sources: "npm registry dsh-adg-compact；npmjs.com 包设置（Trusted Publisher 已建，2026-12-16）；docs/npm 受信发布文档；.github/workflows/release.yml；docs/releasing.md"
 updated: 2026-12-16
+topic: release
 ---
 
 dsh-adg-compact 从 0.25.3 起发 npm 包：包名 `dsh-adg-compact`，首个版本 0.25.3（2026-12-16 由本机已登录的 npm 账号 adkun 发布）。这是 dsh-market 卡片显示版本号的前置条件。

@@ -3,6 +3,7 @@ kind: knowledge
 status: confirmed
 sources: "~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs（LINK 报 ERROR、汇总后 exit 1；UNCLASSIFIED 只是 WARN）；2026-12-16 实例：删掉 .agents/findings/npm-publish-precedes-release.md 后 .agents/knowledge/release-channels-and-rc.md 留死链，commit+push 之后才被 check-docs 抓到"
 updated: 2026-12-16
+topic: tool-limit
 ---
 
 一句话：删掉一份被引用的 .md 之后，唯一抓得住的是 `check-docs`；而 grep 工具默认跳过 `.` 开头的目录，`.agents/` 里的引用搜不到。

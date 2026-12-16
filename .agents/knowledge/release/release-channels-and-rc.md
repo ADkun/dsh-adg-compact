@@ -3,6 +3,7 @@ kind: knowledge
 status: confirmed
 sources: "plugin/lib/update.mjs 的 fetchRelease / checkUpdate / downloadCore；plugin/lib/net.mjs 的 extractZipEntry；.github/workflows/release.yml 的 publish job；GitHub REST（/releases/latest 只返回非预发布、非草稿；/releases/tags/<tag> 精确取）；registry.npmjs.org 的版本端点；2026-12-16 本机实测"
 updated: 2026-12-16
+topic: release
 ---
 
 一句话：rc 只活在「按 Tag 精确取」这条路上 —— 「检查更新」看不见它，内核下载却看得见，**前提是那个 Tag 底下真有 Release**。

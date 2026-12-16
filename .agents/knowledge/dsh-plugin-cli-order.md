@@ -3,6 +3,7 @@ kind: knowledge
 status: confirmed
 sources: "dsh CLI 实测（2026-12-16，profile npmprobe / npmprobe2 / npmprobe3）；README.md 安装表；docs/releasing.md 第 6 步"
 updated: 2026-12-16
+topic: plugin-cli
 ---
 
 `dsh plugin` 的 `--profile` 是**子命令的选项**，必须写在 `add` 之前：`dsh plugin --profile web add <包>`。写成 `dsh plugin add --profile web <包>`（甚至 `dsh plugin add --help`）一律报 `required option '--profile' <name> not specified`——那个报错说的是参数顺序，不是包装不上。

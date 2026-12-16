@@ -5,6 +5,7 @@ sources:
   - 2026-12-16 本机实测：`dsh web --no-open --port 3099` 的 stdout 里那行 `dsh web: http://…/?token=…` 就是带 token 的入口
   - 2026-12-16 实测：token 进得去、路径 `/settings` 被 403 挡回，之后同一标签的 `/` 也 403；用户自己那台 3080 的标签不受影响
 updated: 2026-12-16
+topic: verification
 ---
 
 # 客户端改动怎么在真机 GUI 里验收（不碰用户正在用的那台）

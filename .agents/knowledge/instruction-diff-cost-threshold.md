@@ -3,6 +3,7 @@ kind: knowledge
 status: confirmed
 sources: "plugin/lib/instruction-diff.mjs 的 diffFor（chars(diff.text) * 2 >= chars(section.body)）；docs/design-instruction-diff.md「退回全文的九个时机」第 9 条；~/.dsh/sessions/--D-dsh-plugins-compaction-dsh-adg-compact--/session-f8334eda-a56e-4e57-acb4-4bc83dd41dcd/session.v4.jsonl.zstd 的 user/message（seq 422 / 1211 / 1514 / 1647，2026-12-16）；用户决定 2026-12-16"
 updated: 2026-12-16
+topic: prompt-cost
 ---
 
 一句话：`.agents\AGENTS.md` 的更新整份发出，**不是路径没被覆盖**（ instruction diff 没有路径名单），是被「diff 不划算」的阈值挡下 —— `chars(diff.text) * 2 >= chars(section.body)`。

@@ -3,6 +3,7 @@ kind: knowledge
 status: confirmed
 sources: "dsh-market 1.88.3 lib/catalogs.js + lib/sources.js（读 https://awesome-dsh-plugin.com/plugins.json）；awesome-dsh-plugin scripts/probe-npm.mjs + .github/workflows/build-site.yml；线上 plugins.json 与 registry.npmjs.org/dsh-adg-compact（2026-12-16 01:24）"
 updated: 2026-12-16
+topic: dsh-market
 ---
 
 dsh-market 插件卡片的 `version` 来自目录条目的 `npm` / `version` 字段，源头是 awesome-dsh-plugin 的 npm 探针：读仓库 `plugin/package.json` 的 `name`，到 npm registry 查同名包并核对 `repository` 回指本仓库，写 `data/npm-map.json`（`npm`、`version`、`publishedAt`、`enginesDsh`），build-site 再写进 `plugins.json`。

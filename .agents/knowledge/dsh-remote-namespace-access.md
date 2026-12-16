@@ -7,6 +7,7 @@ sources:
   - 宿主 0.3.0-rc.2：docs/api-gateway.zh.md（Direct 与作用域调用出现在 ctx.remote.<namespace>）
   - 本仓 docs/design-model-picker.md（R31 的细则）与 client.test 的「the catalog is read from the namespace this Host has, and only that one」
 updated: 2026-12-16
+topic: remote-access
 ---
 
 # 插件客户端怎么读宿主的 Remote namespace
