@@ -29,7 +29,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
-import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderIdlePreheat, renderNote, spanText, turnState } from './lib/fold.mjs'
 import { foldVerdict } from './lib/plan.mjs'
 import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
@@ -41,6 +41,8 @@ import { UPDATE_SERVICE_KEY, registerUpdateService } from './lib/update-service.
 import { NEWS_SERVICE_KEY, createFoldNews, registerNewsService } from './lib/news-service.mjs'
 import { STATS_SERVICE_KEY, createSessionStats, createSlotGate, registerStatsService } from './lib/stats-service.mjs'
 import { CLEANUP_SERVICE_KEY, createCleanupService, registerCleanupService, scanLiveSessionIds } from './lib/cleanup-service.mjs'
+import { createIdleFold } from './lib/idle-fold.mjs'
+import { IDLE_SERVICE_KEY, createIdleWarnings, registerIdleService } from './lib/idle-warning.mjs'
 import { createCompactionEngine, loadCompactionSeam } from './lib/compaction-engine.mjs'
 import { createHealth } from './lib/health.mjs'
 import { registerHealthService } from './lib/health-service.mjs'
@@ -370,6 +372,18 @@ export async function apply(ctx, config) {
     onResult: (ok, error) => health.remote(STATS_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
   }), NS + ': stats service')
 
+  // The idle-preheat cache warning: persistent per Session, absent until a warm
+  // preheat fold reads a cache rate far below its own expectation.
+  const idleWarnings = createIdleWarnings({
+    loadAll: () => loadAllIdleWarnings({ kernel, log }),
+    save: (id, record) => writeIdleWarning(kernel, id, record, log),
+  })
+  ctx.effect(() => registerIdleService(ctx, {
+    warnings: idleWarnings,
+    log,
+    onResult: (ok, error) => health.remote(IDLE_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+  }), NS + ': idle warning service')
+
   // The cleanup panel. One action does two jobs: it drops tool-output spill older
   // than N days, and it purges the whole archive of a session that no longer
   // exists on this machine (a third-party plugin can delete a session's local log;
@@ -433,7 +447,34 @@ export async function apply(ctx, config) {
     log,
   })
 
-  const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats }
+  // Idle preheat: one timer per quiet session. Its welcome message is the only
+  // synthetic user message the plugin sends; its fold usage is what the cache
+  // warning is judged from.
+  const findAgent = (session) => {
+    try {
+      const agents = ctx.get('agents')
+      if (!agents) return undefined
+      if (typeof agents.get === 'function') {
+        const found = agents.get(session && session.id)
+        if (found) return found
+      }
+      if (typeof agents.list === 'function') {
+        return agents.list().find((agent) => agent && agent.session === session)
+      }
+    } catch { /* an absent host seam is handled by expire() */ }
+    return undefined
+  }
+  const idleFold = createIdleFold({
+    cfg,
+    log,
+    tokenCount: (session) => currentTokens(meter(), session),
+    findAgent,
+    makePreheatMessage: () => userMessage({ text: renderIdlePreheat(), source: { kind: NS, form: 'idle-preheat' } }),
+    onWarning: (session, verdict) => idleWarnings.warn(session, verdict),
+  })
+  ctx.effect(() => () => idleFold.dispose(), NS + ': idle fold timers')
+
+  const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats, idleFold }
   // Each registration is recorded for the health check before its error (if any)
   // goes on to the platform: a host that stops accepting a tool must not be silent.
   const registerTracked = (tool) => {
@@ -486,6 +527,14 @@ export async function apply(ctx, config) {
     // One touch per event: this listener sees every pre-step the same way the
     // prepended one above does, so counting here is enough.
     health.touch('agent/pre-step')
+    if (payload && payload.agent) {
+      idleFold.learnAgent(payload.agent)
+      const preheatSession = payload.agent.session
+      idleFold.confirmPreheat(preheatSession, payload.turn, payload.messages)
+      // A spent preheat attempt (its fold threw) must die before another model
+      // call: reject the next step, so the model cannot resume the old task.
+      if (idleFold.preheatSpent(preheatSession, payload.turn)) return { kind: 'reject' }
+    }
     const decision = await next()
     if (decision.kind !== 'enter' || !payload || !payload.agent) return decision
     const session = payload.agent.session
@@ -520,8 +569,24 @@ export async function apply(ctx, config) {
   // next change to that file is sent whole instead of as a diff.
   ctx.on('session/event', (session, event) => {
     health.touch('session/event')
+    idleFold.observe(session, event)
     return instructions.observe(session, event)
   })
+  // Opening a session (resume) is also when its Agent is made: the one-shot
+  // startup list below cannot see sessions that were not live yet.
+  ctx.on('agent/created', (payload) => {
+    if (!payload || !payload.agent) return
+    try { idleFold.reconcile([payload.agent]) } catch (error) { log('idle preheat reconcile skipped: ' + message(error)) }
+  })
+
+  // A reload lost every timer but not the log: re-arm each live idle session from
+  // its last turn/end. Already-overdue periods are let go rather than caught up.
+  try {
+    const agents = ctx.get('agents')
+    if (agents && typeof agents.list === 'function') idleFold.reconcile(agents.list())
+  } catch (error) {
+    log('idle preheat reconcile skipped: ' + message(error))
+  }
 
   // The official compaction seam, last and optional: a thin adapter that puts
   // this same fold path behind ctx.compaction, so the host and external
@@ -700,10 +765,19 @@ function registerTool(ctx, tool) {
  */
 async function runFold(deps, session, focus, signal, extra) {
   const { cfg, kernel, meter, llm, log, reminder, news, stats } = deps
-  const result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats, ...(extra || {}) })
+  let result
+  try {
+    result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats, ...(extra || {}) })
+  } catch (error) {
+    if (deps.idleFold) deps.idleFold.afterFoldError(session, error)
+    throw error
+  }
   // Any fold re-anchors the growth baseline and clears the soft-reminder state: the
   // reminder module's one reset path.
   if (result.status === 'folded') await reminder.reset(session)
+  if (deps.idleFold) {
+    try { await deps.idleFold.afterFold(session, result) } catch (error) { log('idle preheat report skipped: ' + message(error)) }
+  }
   return result
 }
 
@@ -754,7 +828,12 @@ function foldTool(deps) {
       const focus = args && typeof args.focus === 'string' ? args.focus : undefined
       // The boundary (registerTool → projectDeclared) keeps the internal transaction
       // record foldSpan returns for the compaction engine out of the tool's value.
-      return runFold(deps, session, focus, exec.signal)
+      const result = await runFold(deps, session, focus, exec.signal)
+      // The idle preheat turn exists only to call fold once. Its job is over once
+      // this result is committed: the Host's data bit ends the turn here (no next
+      // model call) instead of asking a prompt to talk the model out of working).
+      if (deps.idleFold && deps.idleFold.isPreheatTurn(session) && typeof exec.concludeTurn === 'function') exec.concludeTurn()
+      return result
     },
   }
 }
@@ -949,6 +1028,12 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
       describeUsage(summary.usage))
     const note = summary.text.trim()
     if (!note) throw stageError(new Error('the summariser returned nothing; the conversation was not changed'), 'summary')
+    // The trailing ask is the only part of a warm request that was not already
+    // cached: its size is what separates the expected cache share from 100%.
+    let promptTokens = null
+    if (summary.warm && meter && typeof meter.estimateMessage === 'function') {
+      try { promptTokens = Number(meter.estimateMessage(trailingAsk(rules, directive))) || null } catch { promptTokens = null }
+    }
 
     // 2. Archive, once the note is known to exist. Doing it earlier would leave an
     // orphan block behind every refused or truncated summary.
@@ -1118,6 +1203,11 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
       shadowedSeqs,
       shadowedTokenCount: shadowedHeuristic,
       summary: [{ type: 'text', text: note }],
+      // Internal only (projectDeclared keeps them out of the tool value): what the
+      // idle-preheat cache check needs to judge this fold's own request.
+      usage: summary.usage || null,
+      warm: summary.warm === true,
+      promptTokens,
     }
   } catch (error) {
     // It waited, then did not land: the conversation is exactly as it was.
@@ -1906,6 +1996,38 @@ async function writeStats(kernel, session, record, log) {
   }
 }
 
+// ------------------------------------------------- idle-fold warning state
+// The warning is session-persistent through its own `idle` state slot: unlike the
+// fold news (memory only), only the reader's × may make it go away and it must
+// come back after a reload. The slot is separate from growth and stats so a
+// write of one can never clobber the others.
+
+async function loadAllIdleWarnings({ kernel, log }) {
+  try {
+    const reply = await call(kernel, 'state.list', { slot: 'idle' })
+    const items = reply && reply.body && Array.isArray(reply.body.items) ? reply.body.items : []
+    const out = []
+    for (const item of items) {
+      if (!item || typeof item.session !== 'string' || typeof item.value !== 'string') continue
+      try { out.push({ session: item.session, record: JSON.parse(item.value) }) } catch { /* a bad row is skipped */ }
+    }
+    return out
+  } catch (error) {
+    log('idle warning read skipped: ' + message(error))
+    return []
+  }
+}
+
+async function writeIdleWarning(kernel, id, record, log) {
+  try {
+    await call(kernel, 'state.put', { session: id, slot: 'idle' }, Buffer.from(JSON.stringify(record), 'utf8'))
+    return true
+  } catch (error) {
+    log('idle warning write skipped: ' + message(error))
+    return false
+  }
+}
+
 /**
  * Whether this kernel knows the ledger's slot - asked once per kernel process.
  *
@@ -2016,8 +2138,9 @@ function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats 
   const running = new WeakSet()
   return async function coldFold(session, payload) {
     if (!cfg.enabled || !session || !payload) return false
+    if (String(cfg.idleFoldMode || 'off') !== 'cold') return false
     if (Number(payload.step) !== 1) return false
-    const minutes = Number(cfg.coldCompactAfterMinutes) || 0
+    const minutes = Number(cfg.idleFoldAfterMinutes) || 0
     if (minutes <= 0) return false
     const idle = idleMinutes(session)
     if (process.env.ADGC_DEBUG) {

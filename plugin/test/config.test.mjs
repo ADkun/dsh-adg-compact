@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { CONFIG_KEYS, DEFAULTS, buildSchema, buildConfig, clientBlockSource, clientFields, clientGroups } from '../lib/config.mjs'
 
@@ -22,7 +23,7 @@ test('the client form block is generated from the descriptor (no hand drift)', (
 })
 
 test('DEFAULTS is derived one value per key', () => {
-  assert.equal(CONFIG_KEYS.length, 24)
+  assert.equal(CONFIG_KEYS.length, 27)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
   assert.equal(DEFAULTS.softGrowthRatio, 0.1)
   assert.equal(DEFAULTS.softGrowthCeiling, 100000)
@@ -31,11 +32,15 @@ test('DEFAULTS is derived one value per key', () => {
   assert.equal(DEFAULTS.halfForcedRatio, 0)
   assert.equal(DEFAULTS.halfForcedCeiling, 0)
   assert.equal(DEFAULTS.slimSkipTools, '')
+  assert.equal(DEFAULTS.idleFoldMode, 'off')
+  assert.equal(DEFAULTS.idleFoldAfterMinutes, 0)
+  assert.equal(DEFAULTS.idleFoldIncludeSubagents, false)
 })
 
 test('the knobs nobody touches by default live in the advanced group', () => {
   const groups = Object.fromEntries(clientGroups().map((group) => [group.label, group.fields.map((field) => field.key)]))
   assert.deepEqual(groups.advanced, ['protectMessages', 'noticeStep', 'halfForcedRatio', 'halfForcedCeiling', 'thresholdRatio', 'retainRatio', 'instructionDiff', 'instructionResyncEvery'])
+  assert.deepEqual(groups.idle, ['idleFoldMode', 'idleFoldAfterMinutes', 'idleFoldIncludeSubagents', 'summaryModel', 'summaryEffort'])
   assert.ok(!groups.folding.includes('noticeStep'), 'the re-remind step left the folding group')
   assert.ok(!groups.folding.includes('retainRatio'), 'the retained tail share left the folding group')
   assert.ok(!groups.folding.includes('thresholdRatio'), 'the compaction-engine threshold moved to advanced')
@@ -60,6 +65,12 @@ test('buildConfig clamps and coerces exactly as before', () => {
   assert.equal(buildConfig({ slimSpillSkipTools: '  read  ' }).slimSpillSkipTools, '  read  ') // kept verbatim
   assert.equal(buildConfig({ summaryEffort: 'HIGH' }).summaryEffort, 'high') // lowercased
   assert.equal(buildConfig({ summaryModel: '  m/x ' }).summaryModel, 'm/x') // trimmed
+  // The old single number is read in place: > 0 means cold mode with those minutes.
+  assert.equal(buildConfig({ coldCompactAfterMinutes: 15 }).idleFoldMode, 'cold')
+  assert.equal(buildConfig({ coldCompactAfterMinutes: 15 }).idleFoldAfterMinutes, 15)
+  assert.equal(buildConfig({ idleFoldMode: 'off', coldCompactAfterMinutes: 15 }).idleFoldMode, 'off')
+  assert.equal(buildConfig({ idleFoldMode: 'WARM', idleFoldAfterMinutes: 7 }).idleFoldMode, 'warm')
+  assert.equal(buildConfig({ idleFoldMode: 'warm', idleFoldAfterMinutes: 0 }).idleFoldAfterMinutes, 0)
 })
 
 test('a live getter entry is read through', () => {
@@ -76,21 +87,38 @@ test('the schemastery schema mirrors the descriptor bounds', () => {
     o.volatile = () => { o._v = true; return o }
     return o
   }
-  const z = { boolean: () => mk('boolean'), number: () => mk('number'), string: () => mk('string'), object: (s) => { Object.assign(shape, s); return { dict: s } } }
+  const z = { boolean: () => mk('boolean'), number: () => mk('number'), string: () => mk('string'), union: () => mk('union'), object: (s) => { Object.assign(shape, s); return { dict: s } } }
   buildSchema(z)
   for (const k of CONFIG_KEYS) {
     const t = shape[k.key]
     assert.ok(t, k.key + ' present in schema')
-    const wantType = k.kind === 'bool' ? 'boolean' : k.kind === 'number' || k.kind === 'percent' ? 'number' : 'string'
+    const wantType = k.kind === 'bool' ? 'boolean' : k.kind === 'number' || k.kind === 'percent' ? 'number' : k.kind === 'choice' ? 'union' : 'string'
     assert.equal(t.type, wantType, k.key + ' type')
-    assert.equal(t._def, k.default, k.key + ' default')
+    if (k.optional || k.noSchemaDefault) assert.equal(t._def, undefined, k.key + ' has no schema default')
+    else assert.equal(t._def, k.default, k.key + ' default')
     if (k.kind === 'number' || k.kind === 'percent') assert.equal(t._min, k.min, k.key + ' min')
     if (k.kind === 'percent') assert.equal(t._max, k.max, k.key + ' max')
   }
+  // A validated old config must still reach the legacy key: schemastery turns a
+  // .default() into a getter reading 'off', which would mask coldCompactAfterMinutes.
+  assert.equal(shape.idleFoldMode._def, undefined, 'idleFoldMode is absent from the validated object so the legacy key can decide')
+})
+
+test('a schema-validated old config still migrates the legacy cold minutes', () => {
+  // The real schemastery (not the fake above) materialises every .default() as a
+  // live getter. This is the regression that made a validated old config read off.
+  const z = createRequire(new URL('../package.json', import.meta.url))('@deepseek-ai/schemastery')
+  const schema = buildSchema(z)
+  const old = buildConfig(schema['~standard'].validate({ coldCompactAfterMinutes: 15 }).value)
+  assert.equal(old.idleFoldMode, 'cold')
+  assert.equal(old.idleFoldAfterMinutes, 15)
+  const chosen = buildConfig(schema['~standard'].validate({ coldCompactAfterMinutes: 15, idleFoldMode: 'warm', idleFoldAfterMinutes: 30 }).value)
+  assert.equal(chosen.idleFoldMode, 'warm', 'an explicitly chosen mode still wins over the legacy key')
+  assert.equal(chosen.idleFoldAfterMinutes, 30)
 })
 
 test('the form field list covers exactly the descriptor keys', () => {
-  assert.deepEqual(clientFields().map((f) => f.key).sort(), CONFIG_KEYS.map((k) => k.key).sort())
+  assert.deepEqual(clientFields().map((f) => f.key).sort(), CONFIG_KEYS.filter((k) => !k.legacy).map((k) => k.key).sort())
   // Every field carries its display-unit default: the restore button fills the
   // form with these, so a drifted default would restore the wrong numbers.
   const fields = Object.fromEntries(clientFields().map((f) => [f.key, f]))
@@ -102,6 +130,7 @@ test('the form field list covers exactly the descriptor keys', () => {
   assert.equal(fields.slimSpillSkipTools.default, 'read, glob')
   assert.equal(fields.slimSkipTools.default, '')
   for (const f of clientFields()) {
+    if (f.optional) { assert.equal(f.default, '', f.key + ' is an empty box, not a zero'); continue }
     if (f.kind === 'percent') assert.match(String(f.default), /^\d+(\.\d{1,2})?$/, f.key + ' shows the stored share in percent, to two decimals at most')
     else if (f.kind === 'bool') assert.equal(typeof f.default, 'boolean', f.key + ' stays boolean')
     else assert.equal(typeof f.default, 'string', f.key + ' arrives as the input would hold it')
@@ -109,7 +138,7 @@ test('the form field list covers exactly the descriptor keys', () => {
   // A default the form itself would refuse is worse than none: restore would fill
   // a box that save then rejects, leaving the user with no way to keep it.
   for (const f of clientFields()) {
-    if (f.min === undefined) continue
+    if (f.min === undefined || f.optional) continue
     const shown = Number(f.default)
     const top = f.kind === 'percent' ? 100 : Infinity
     assert.ok(Number.isFinite(shown) && shown >= f.min && shown <= top, f.key + ' default sits inside what the form accepts')

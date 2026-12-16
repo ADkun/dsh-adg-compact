@@ -43,6 +43,7 @@ import { currentVersion, localStatus, REPO } from './update.mjs'
 import { CLEANUP_SERVICE_KEY } from './cleanup-service.mjs'
 import { NEWS_SERVICE_KEY } from './news-service.mjs'
 import { STATS_SERVICE_KEY } from './stats-service.mjs'
+import { IDLE_SERVICE_KEY } from './idle-warning.mjs'
 import { UPDATE_SERVICE_KEY } from './update-service.mjs'
 
 export const HEALTH_SERVICE_KEY = 'adgcHealth'
@@ -63,8 +64,8 @@ export const CONTRACTS = Object.freeze({
   tools: Object.freeze(['fold', 'unfold', 'recall', 'budget', 'delay']),
   commands: Object.freeze(['hotfold', 'coldfold']),
   events: Object.freeze(['tools/post-execute', 'agent/pre-step', 'session/event']),
-  hostRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY]),
-  clientRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, HEALTH_SERVICE_KEY]),
+  hostRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, IDLE_SERVICE_KEY]),
+  clientRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, HEALTH_SERVICE_KEY, IDLE_SERVICE_KEY]),
   hostServices: Object.freeze(['tokenMeter', 'llm', 'pluginManager']),
   compactionPackage: '@deepseek-ai/dsh-compaction',
   clientSeats: Object.freeze([
@@ -74,6 +75,7 @@ export const CONTRACTS = Object.freeze({
     Object.freeze({ slot: 'plugins.bundle.config', id: NS }),
     Object.freeze({ slot: 'conversation.input.dock', id: 'adgc-kernel' }),
     Object.freeze({ slot: 'conversation.input.dock', id: 'adgc-health' }),
+    Object.freeze({ slot: 'conversation.input.dock', id: 'adgc-idle-warning' }),
     Object.freeze({ slot: 'conversation.input.dock', id: 'adgc-fold' }),
     Object.freeze({ slot: 'conversation.composer.dock', id: 'adgc-stats' }),
   ]),
@@ -142,8 +144,8 @@ export const CHECKS = Object.freeze([
     side: 'host',
     core: false,
     title: 'Remote 服务（宿主提供）',
-    expect: 'ctx.provide 注册四个 Remote 服务：' + CONTRACTS.hostRemotes.join(' / ') + '（宿主 Gateway 据此提供调用）',
-    loses: '服务没提供出去，界面上的更新卡、折叠状态条、会话台账、清理面板就读不到数据。',
+    expect: 'ctx.provide 注册五个 Remote 服务：' + CONTRACTS.hostRemotes.join(' / ') + '（宿主 Gateway 据此提供调用）',
+    loses: '服务没提供出去，界面上的更新卡、折叠状态条、会话台账、清理面板与闲置折叠告警就读不到数据。',
     fix: '看「实际」里每个服务的错误；宿主没有 ctx.provide 或 Gateway 换了名字时，等插件适配并把报告贴进 Issue。',
   }),
   Object.freeze({
@@ -178,8 +180,8 @@ export const CHECKS = Object.freeze([
     side: 'client',
     core: false,
     title: '客户端槽位',
-    expect: '6 个槽位、8 个座位都注册成功（conversation.input.dock 有 adgc-kernel / adgc-health / adgc-fold 三个，conversation.composer.dock 有 adgc-stats）',
-    loses: '槽位注册不上，对应界面就不出现：设置区、导航图标、插件行或包配置页，或输入框上下的三条状态条。',
+    expect: '6 个槽位、9 个座位都注册成功（conversation.input.dock 有 adgc-kernel / adgc-health / adgc-idle-warning / adgc-fold 四个，conversation.composer.dock 有 adgc-stats）',
+    loses: '槽位注册不上，对应界面就不出现：设置区、导航图标、插件行或包配置页，或输入框上下的四条状态条。',
     fix: '看「实际」缺的是哪个座位；宿主改了槽位名或参数形状的话，把报告贴进 Issue 并等插件适配。',
   }),
   Object.freeze({

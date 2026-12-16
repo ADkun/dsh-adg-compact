@@ -173,6 +173,10 @@ impl Store {
              -- write clobber the other.
              CREATE TABLE IF NOT EXISTS session_stats(
                 session_hash TEXT PRIMARY KEY, stats_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+             -- The idle-preheat cache warning: one durable record per session. Only
+             -- its × changes it; it shares no blob with growth or counters.
+             CREATE TABLE IF NOT EXISTS session_idle(
+                session_hash TEXT PRIMARY KEY, idle_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS tool_spill(
                 block_id TEXT PRIMARY KEY, session_hash TEXT NOT NULL, kind TEXT NOT NULL,
                 created_at INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL,
@@ -494,6 +498,27 @@ impl Store {
         Ok(())
     }
 
+    /// Read the persisted idle-preheat warning for a session.
+    pub fn get_idle(&self, session: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT idle_json FROM session_idle WHERE session_hash = ?1")?;
+        let value = stmt
+            .query_row(params![session_key(session)], |row| row.get::<_, String>(0))
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Write (or replace) the idle-preheat warning for a session.
+    pub fn put_idle(&self, session: &str, json: &str) -> Result<()> {
+        self.touch_session(session)?;
+        self.conn
+            .execute(
+                "INSERT INTO session_idle(session_hash, idle_json, updated_at) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(session_hash) DO UPDATE SET idle_json = ?2, updated_at = ?3",
+                params![session_key(session), json, now()],
+            )
+            .context("put session idle")?;
+        Ok(())
+    }
     /// Every stored value of one session-state slot, newest first.
     ///
     /// The caller hydrates an in-memory view from this once per plugin load, so the
@@ -503,6 +528,7 @@ impl Store {
         let (table, column) = match slot {
             "growth" => ("session_state", "growth_json"),
             "stats" => ("session_stats", "stats_json"),
+            "idle" => ("session_idle", "idle_json"),
             other => return Err(anyhow!("unknown state slot {other}")),
         };
         let sql = format!(
@@ -585,6 +611,7 @@ impl Store {
             self.conn.execute("DELETE FROM tool_spill WHERE session_hash = ?1", params![hash])?;
             self.conn.execute("DELETE FROM session_state WHERE session_hash = ?1", params![hash])?;
             self.conn.execute("DELETE FROM session_stats WHERE session_hash = ?1", params![hash])?;
+            self.conn.execute("DELETE FROM session_idle WHERE session_hash = ?1", params![hash])?;
             self.conn.execute("DELETE FROM sessions WHERE hash = ?1", params![hash])?;
         }
         report.orphan_sessions = orphan_hashes.len() as i64;
@@ -725,15 +752,19 @@ mod tests {
         assert_eq!(store.get_stats("s1").unwrap(), None);
         store.put_state("s1", "growth-one").unwrap();
         store.put_stats("s1", "counters-one").unwrap();
-        // Two slots, one session: writing one never replaces the other.
+        store.put_idle("s1", "warning-one").unwrap();
+        // Three slots, one session: writing one never replaces the others.
         assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("growth-one"));
         assert_eq!(store.get_stats("s1").unwrap().as_deref(), Some("counters-one"));
+        assert_eq!(store.get_idle("s1").unwrap().as_deref(), Some("warning-one"));
         store.put_stats("s1", "counters-two").unwrap();
         assert_eq!(store.get_stats("s1").unwrap().as_deref(), Some("counters-two"));
         assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("growth-one"));
         // A list maps the opaque hash back to the raw id the Host keys Sessions by.
         let listed = store.list_state("stats", 10).unwrap();
         assert_eq!(listed, vec![("s1".to_string(), "counters-two".to_string())]);
+        assert_eq!(store.list_state("idle", 10).unwrap(), vec![("s1".to_string(), "warning-one".to_string())]);
+        assert_eq!(store.get_idle("s1").unwrap().as_deref(), Some("warning-one"));
         assert!(store.list_state("nonsense", 10).is_err());
         let _ = fs::remove_dir_all(&root);
     }
@@ -774,10 +805,12 @@ mod cleanup_tests {
         let old_spill = store.put_spill(LIVE, b"old spill\n").unwrap();
         store.put_state(LIVE, "{}").unwrap();
         store.put_stats(LIVE, "{}").unwrap();
+        store.put_idle(LIVE, "{}").unwrap();
         let dead_block = store.put(DEAD, "fold", b"dead block\n").unwrap();
         let dead_spill = store.put_spill(DEAD, b"dead spill\n").unwrap();
         store.put_state(DEAD, "{}").unwrap();
         store.put_stats(DEAD, "{}").unwrap();
+        store.put_idle(DEAD, "{}").unwrap();
         store
             .conn
             .execute(
@@ -805,7 +838,9 @@ mod cleanup_tests {
         assert!(!store.has_spill(&dead_spill.block_id));
         assert_eq!(store.get_state(DEAD).unwrap(), None);
         assert_eq!(store.get_stats(DEAD).unwrap(), None);
+        assert_eq!(store.get_idle(DEAD).unwrap(), None);
         assert!(store.get_state(LIVE).unwrap().is_some());
+        assert!(store.get_idle(LIVE).unwrap().is_some());
         assert_eq!(store.stats().unwrap().sessions, 1);
         let _ = fs::remove_dir_all(&root);
     }

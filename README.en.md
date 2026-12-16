@@ -36,7 +36,7 @@
 - **An escalating reminder**: each step of context growth nudges the model to fold — the first a soft reminder (it only asks whether the big stage has ended), the second half-forced, the third and later forced. The rungs only get firmer, and the soft and half-forced ones appear once each.
 - **Soft reminder and `delay`**: the soft reminder asks whether the big stage has ended; the model may answer with `delay`, which pushes the second reminder to the stage's end. `delay` lands once per cycle.
 - **Forced fold**: at the threshold (80% of the window by default) the plugin stops asking and folds once itself.
-- **Fold on waking**: a session idle longer than the cache lifetime folds once, cold, before the first step of its next turn (off by default; see the settings page).
+- **Idle folding**: a session idle past the idle time folds once on its own — three choices, off by default: **idle pre-warm fold** asks the main session model to call the `fold` tool while the cache has not expired (it chooses the focus); **idle wake cold fold** folds once, cold, on the first step of the next turn after the cache has expired, with `summaryModel`. If a pre-warm fold finds the cache has expired, a warning appears above the composer.
 - **Tool-result slimming**: oversized tool output is cut to a budget (4096 tokens by default), keeping as much as the budget allows; the original is archived and can be read back.
 - **Instruction changes as a diff**: when an instruction file such as AGENTS.md changes by a line, only the change against the copy last sent goes out (a line diff, three lines of context) - not the whole file again. A small file, a change that rewrites most of it, or a body the host's own checksum will not vouch for still goes whole: the first two save nothing as a diff, and the last one is where not saving beats sending something wrong.
 - **Official compaction**: DSH's `/compact` command drives folding at the platform's pace (the pressure interface is left to external hosts and test benches), with the same effect as `fold`; the host's own compaction-basic steps aside for it.
@@ -50,7 +50,7 @@
 - A whole task is cut into "big stages"; the working model estimates how far the current stage has come, and the plugin uses that estimate to place the fold.
 - Folding keeps the facts that still hold and the history that matters, and drops the laborious back-and-forth and the stale detail.
 - Tool output is cut before it enters the context, so an unexpectedly long result never reaches a context whose cache will miss. The cut keeps within the budget and holds on to as much useful information as it can.
-- A cold fold runs only where you can be sure the cache has expired, using a cheaper model so the cold input costs less. Off by default; turn it on only if you know its limits — the settings page spells them out.
+- A cold fold runs only where you can be sure the cache has expired, using a cheaper model so the cold input costs less; a pre-warm fold does the opposite, asking the main session model to fold while the cache is certainly unexpired. Both are off by default; turn one on only if you know its limits — the settings page spells them out.
 
 ## Install
 

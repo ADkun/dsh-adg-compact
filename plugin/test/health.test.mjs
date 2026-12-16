@@ -28,6 +28,7 @@ import { registerHealthService } from '../lib/health-service.mjs'
 import { CLEANUP_SERVICE_KEY } from '../lib/cleanup-service.mjs'
 import { NEWS_SERVICE_KEY } from '../lib/news-service.mjs'
 import { STATS_SERVICE_KEY } from '../lib/stats-service.mjs'
+import { IDLE_SERVICE_KEY } from '../lib/idle-warning.mjs'
 import { UPDATE_SERVICE_KEY } from '../lib/update-service.mjs'
 
 const pkg = fileURLToPath(new URL('..', import.meta.url))
@@ -125,11 +126,11 @@ test('the checklist names each contract once, and the service keys are the ones 
   assert.deepEqual(CHECKS.filter((check) => check.core).map((check) => check.id), ['tools', 'kernel'])
   // The manifest is the single source: the names it expects are the names the
   // services publish, so a rename on either side is a failing test, not silence.
-  assert.deepEqual([...CONTRACTS.hostRemotes], [UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY])
-  assert.deepEqual([...CONTRACTS.clientRemotes], [UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, HEALTH_SERVICE_KEY])
+  assert.deepEqual([...CONTRACTS.hostRemotes], [UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, IDLE_SERVICE_KEY])
+  assert.deepEqual([...CONTRACTS.clientRemotes], [UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, HEALTH_SERVICE_KEY, IDLE_SERVICE_KEY])
   assert.equal(CONTRACTS.compactionPackage, '@deepseek-ai/dsh-compaction')
-  assert.equal(CONTRACTS.clientSeats.length, 8)
-  assert.equal(new Set(CONTRACTS.clientSeats.map(seatKey)).size, 8, 'seat keys are unique')
+  assert.equal(CONTRACTS.clientSeats.length, 9)
+  assert.equal(new Set(CONTRACTS.clientSeats.map(seatKey)).size, 9, 'seat keys are unique')
 })
 
 // ------------------------------------------------------------- version math

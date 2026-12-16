@@ -1065,14 +1065,14 @@ test('a session that wakes up after the cache expired folds before the step runs
   // Fifteen minutes set explicitly; twenty is past it. The fold is tried once, on
   // the first step of the turn, and the log says how long the silence was.
   const lines = []
-  const { handlers } = mount(t, { coldCompactAfterMinutes: 15 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  const { handlers } = mount(t, { idleFoldMode: 'cold', idleFoldAfterMinutes: 15 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
   await stepOf(handlers, { session: wakingSession(20) }, 1)
   assert.equal(lines.filter((line) => /cold fold after 20 min idle/.test(line)).length, 1)
 })
 
 test('a short silence, a later step and a zero setting all leave the cache alone', async (t) => {
   const lines = []
-  const { handlers } = mount(t, { coldCompactAfterMinutes: 15 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  const { handlers } = mount(t, { idleFoldMode: 'cold', idleFoldAfterMinutes: 15 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
   const cold = () => lines.filter((line) => /cold fold/.test(line))
 
   await stepOf(handlers, { session: wakingSession(14) }, 1) // inside the configured 15
@@ -1081,17 +1081,124 @@ test('a short silence, a later step and a zero setting all leave the cache alone
   assert.deepEqual(cold(), [])
 
   const off = []
-  const zero = mount(t, { coldCompactAfterMinutes: 0 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines: off })
+  const zero = mount(t, { idleFoldMode: 'off' }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines: off })
   await stepOf(zero.handlers, { session: wakingSession(600) }, 1)
   assert.deepEqual(off.filter((line) => /cold fold/.test(line)), [])
 })
 
 test('a custom cache lifetime moves the trigger', async (t) => {
   const lines = []
-  const { handlers } = mount(t, { coldCompactAfterMinutes: 5 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  const { handlers } = mount(t, { idleFoldMode: 'cold', idleFoldAfterMinutes: 5 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
   await stepOf(handlers, { session: wakingSession(6) }, 1)
   assert.equal(lines.filter((line) => /cold fold after 6 min idle/.test(line)).length, 1)
 })
+
+test('the idle fold mode is the only gate: warm never cold-folds on the waking step', async (t) => {
+  const lines = []
+  const warm = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 15 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  await stepOf(warm.handlers, { session: wakingSession(20) }, 1)
+  assert.equal(lines.filter((line) => /cold fold/.test(line)).length, 0, 'the warm mode leaves the cold path alone')
+  const cold = mount(t, { idleFoldMode: 'cold', idleFoldAfterMinutes: 15 }, { tokenMeter: fakeMeter({ tokens: 1000, window: 1000000 }), lines })
+  await stepOf(cold.handlers, { session: wakingSession(20) }, 1)
+  assert.equal(lines.filter((line) => /cold fold after 20 min idle/.test(line)).length, 1, 'the cold mode is the one that folds on waking')
+})
+
+test('a warm idle timer reaches the session-event hook and wakes its live agent with the English message', async (t) => {
+  const calls = []
+  const events = []
+  const session = {
+    id: 'idle-warm-sess', header: {}, surface: { nodes: [] },
+    get seq() { return events.length }, eventAt(i) { return events[i] },
+  }
+  const agent = { session, status: 'idle', followup(message) { calls.push(message) } }
+  const lines = []
+  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }), lines })
+  await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
+  const original = globalThis.setTimeout
+  let held = null
+  globalThis.setTimeout = (fn, ms) => { held = { fn, ms }; return { unref() {} } }
+  try {
+    handlers.get('session/event')(session, { type: 'turn/end', time: Date.now(), data: { turn: 1 } })
+  } finally { globalThis.setTimeout = original }
+  assert.ok(held, 'the warm mode armed a timer from the turn-end event')
+  assert.ok(held.ms <= 10 * 60_000 && held.ms > 9 * 60_000)
+  held.fn()
+  for (let i = 0; i < 6; i += 1) await Promise.resolve()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].content[0].text, 'call the fold tool once now with a focus you choose, and do nothing else.')
+  assert.match(calls[0].content[0].text, /fold tool once/)
+  assert.equal(calls[0].source.kind, 'dsh-adg-compact')
+})
+
+test('a confirmed warm preheat fold concludes the turn; an ordinary fold does not', async (t) => {
+  const calls = []
+  const events = []
+  const session = { id: 'idle-conclude-sess', header: {}, surface: { nodes: [] }, get seq() { return events.length }, eventAt(i) { return events[i] } }
+  const agent = { session, status: 'idle', followup(message) { calls.push(message) } }
+  const { handlers, tools } = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
+  await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
+  const original = globalThis.setTimeout
+  let held = null
+  globalThis.setTimeout = (fn, ms) => { held = { fn, ms }; return { unref() {} } }
+  try { handlers.get('session/event')(session, { type: 'turn/end', time: Date.now(), data: { turn: 1 } }) } finally { globalThis.setTimeout = original }
+  held.fn()
+  for (let i = 0; i < 6; i += 1) await Promise.resolve()
+  assert.equal(calls.length, 1)
+  handlers.get('session/event')(session, { type: 'turn/start', data: { turn: 2 } })
+  const decision = await handlers.get('agent/pre-step')({ agent, step: 1, turn: 2, messages: [calls[0]], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(decision.kind, 'enter')
+  let concluded = 0
+  const exec = { agent, signal: new AbortController().signal, concludeTurn() { concluded += 1 } }
+  const out = await tools.get('fold').execute({}, exec)
+  assert.equal(out.status, 'deferred')
+  assert.equal(concluded, 1, 'a confirmed preheat fold result carries concludesTurn')
+  handlers.get('session/event')(session, { type: 'turn/end', time: Date.now(), data: { turn: 2 } })
+  concluded = 0
+  await tools.get('fold').execute({}, exec)
+  assert.equal(concluded, 0, 'an ordinary fold is not a preheat turn and never concludes it')
+})
+
+test('a thrown preheat fold spends the turn and the next pre-step is rejected', async (t) => {
+  const calls = []
+  const events = []
+  const session = { id: 'idle-reject-sess', header: {}, surface: { nodes: [] }, get seq() { return events.length }, eventAt(i) { return events[i] } }
+  const agent = { session, status: 'idle', followup(message) { calls.push(message) } }
+  const { handlers, tools } = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
+  await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
+  const original = globalThis.setTimeout
+  let held = null
+  globalThis.setTimeout = (fn, ms) => { held = { fn, ms }; return { unref() {} } }
+  try { handlers.get('session/event')(session, { type: 'turn/end', time: Date.now(), data: { turn: 1 } }) } finally { globalThis.setTimeout = original }
+  held.fn()
+  for (let i = 0; i < 6; i += 1) await Promise.resolve()
+  handlers.get('session/event')(session, { type: 'turn/start', data: { turn: 2 } })
+  await handlers.get('agent/pre-step')({ agent, step: 1, turn: 2, messages: [calls[0]], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  // A surface node without deriveEventMessage makes foldSpan throw: the attempt is spent.
+  session.surface.nodes = [1]
+  events[1] = { type: 'user/message', data: { id: 'u-1', role: 'user', content: [{ type: 'text', text: 'x' }], source: { kind: 'user' } } }
+  await assert.rejects(() => tools.get('fold').execute({}, { agent, signal: new AbortController().signal }))
+  const rejected = await handlers.get('agent/pre-step')({ agent, step: 2, turn: 2, messages: [], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  assert.deepEqual(rejected, { kind: 'reject' }, 'the spent preheat turn dies before another model call')
+})
+
+test('agent/created re-arms a resumed idle session from its last turn/end', (t) => {
+  const events = [{ type: 'turn/end', time: Date.now() - 5 * 60_000 }]
+  const session = {
+    id: 'idle-created-sess', header: {}, surface: { nodes: [] },
+    get seq() { return events.length }, eventAt(i) { return events[i] },
+  }
+  const agent = { session, status: 'idle', followup() {} }
+  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
+  const original = globalThis.setTimeout
+  let held = null
+  globalThis.setTimeout = (fn, ms) => { held = { fn, ms }; return { unref() {} } }
+  try {
+    handlers.get('agent/created')({ agent, source: 'resume' })
+  } finally { globalThis.setTimeout = original }
+  assert.ok(held, 'a session opened after the plugin loaded gets its timer from the creation hook')
+  assert.ok(held.ms <= 5 * 60_000 && held.ms > 4 * 60_000, 'five of the ten minutes remain')
+})
+
 
 // ------------------------------------------------------------ the composer ledger
 //

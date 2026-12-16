@@ -95,6 +95,34 @@ window.__ModuleLoader__.load({
           strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#healthFindings", create: () => require("zod").string(), jsonSchema: { type: "string" } },
         }],
         result: { mode: "src-json" },
+      }, {
+        // The idle-preheat warning table: zero-argument like the news table;
+        // the browser picks its own Session out of the table and no one is broadcast to.
+        id: NS + "#idleLatest",
+        service: "adgcIdle",
+        namespace: "adgcIdle",
+        method: "latest",
+        invocation: { kind: "direct" },
+        parameters: [],
+        result: { mode: "src-json" },
+      }, {
+        // The ×: a parameterised Remote needs a strict codec. One session id in,
+        // one durable dismissed bit written. The wire field is `sessionId`, the
+        // name the Host's Remote descriptor expects; sending `session` made every
+        // click fail validation and left the row on screen.
+        id: NS + "#idleDismiss",
+        service: "adgcIdle",
+        namespace: "adgcIdle",
+        method: "dismiss",
+        invocation: { kind: "direct" },
+        parameters: [{
+          name: "sessionId",
+          wire: "sessionId",
+          source: "json",
+          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#idleSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#idleSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+        }],
+        result: { mode: "src-json" },
       }]),
     };
 
@@ -104,7 +132,7 @@ window.__ModuleLoader__.load({
       desc: "把一段已结束的对话折成一条笔记、原文留在本地归档；工具吐出太长的结果就地掐短。五个工具：fold / unfold / recall / budget / delay。",
       folding: "折叠",
       slimming: "工具结果减重",
-      cold: "唤醒时折叠",
+      idle: "闲置折叠",
       storage: "存放位置",
       enabled: "启用",
       enabledHint: "关掉后工具仍在，但不再自动减重、不再提醒。",
@@ -140,17 +168,30 @@ window.__ModuleLoader__.load({
       instructionDiffHint: "AGENTS.md 这类指令文件改了一行，宿主会整份重发一遍。开着的话只发相对上次发过的那份的改动（行级 diff，前后各三行上下文）——省的是每一次改动，不是某一次。以下情况照旧发全文：本会话第一次见到某份文件、那份注入被折叠吞掉、文件本身很小、一次改动大到 diff 不划算；进程重启后也先退回一次全文。默认开。",
       instructionResyncEvery: "每连发几次 diff 补一次全文",
       instructionResyncEveryHint: "连着发了这么多次 diff 之后，补发一次完整正文，给模型一次对齐的机会，免得一串 diff 越叠越偏；任何一次全文（含改动过大退回的）都从头计数。0 = 不补发（默认）。",
-      coldCompactAfterMinutes: "缓存过期时间（分钟）",
-      coldCompactAfterMinutesHint: "会话静默超过这么久，下次唤醒时先折一次（默认 0 = 不开启）：这时上游的前缀缓存多半已经失效，重发前缀要按全价算，换便宜的模型来折反而更省。各家的缓存寿命口径不同（这是个估计），按你常用的服务商量。填 0 = 关掉这条路。",
+      idleFoldMode: "闲置折叠模式",
+      idleFoldModeHint: "关 = 不折叠；闲置预热折叠 = 会话闲置一段时间后，趁缓存还没过期先叫模型用 fold 工具折一次（用主会话模型）；闲置唤醒冷折叠 = 会话静默超过这段时间，下次唤醒时先用便宜模型冷折一次。三种只能选一种，默认关。",
+      idleFoldMode_off: "关",
+      idleFoldMode_warm: "闲置预热折叠",
+      idleFoldMode_cold: "闲置唤醒冷折叠",
+      idleFoldAfterMinutes: "闲置时间（分钟）",
+      idleFoldAfterMinutesHint: "会话闲置多久后触发。从上一轮 turn/end 起算，回合进行中不计时。两种模式共用；选了模式就必须填（整数，最小 1）。",
+      idleFoldIncludeSubagents: "也预热子代理会话",
+      idleFoldIncludeSubagentsHint: "只对闲置预热折叠有效：默认不预热子代理会话；勾上后，子代理会话也按同样的闲置时间预热（所有层级都算）。",
+      idleWarnWarm: "必须设成你确定上游 TTL 还没过期的时间，最好略短于 TTL，让折叠赶在缓存过期之前发生。",
+      idleWarnCold: "必须设成你确定上游 TTL 已经过期的时间，不能设得过短。",
+      idleFoldMinutesRequired: "选了闲置折叠模式，就得填「闲置时间（分钟）」（最小 1）。",
+      idleWarning: "「闲置预热折叠」时缓存已失效，建议降低「闲置时间」，使其于缓存过期之前触发。",
+      idleWarningDetail: "缓存命中率 {actual}%，期望 {expected}%，此前均值 {mean}%。",
+      idleWarningDismiss: "关闭提示",
       contextLines: "recall 上下文行数",
       contextLinesHint: "recall 命中行前后各带几行。",
       summaryModel: "摘要用模型",
-      summaryModelHint: "只用于唤醒时的那次折叠，以及热路走不通（读不到会话路由）时的回退。默认跟随会话：缓存还有效时前缀能命中，没必要换模型。",
+      summaryModelHint: "只用于冷折叠（包括热路走不通时的回退）。默认跟随会话：缓存还有效时前缀能命中，没必要换模型。",
       summaryProvider: "服务商",
       summaryModelId: "模型",
       modelMissing: "（已不在模型列表）",
       summaryEffort: "摘要思考档位",
-      summaryEffortHint: "只用于唤醒时的那次折叠。固定七档；模型只支持其中一部分时取最接近的一档，同样接近取更低那档。留空：选了摘要模型就用最低档（思考常常比模型本身更贵），没选模型就跟随会话。",
+      summaryEffortHint: "只用于冷折叠。固定七档；模型只支持其中一部分时取最接近的一档，同样接近取更低那档。留空：选了摘要模型就用最低档（思考常常比模型本身更贵），没选模型就跟随会话。",
       summaryBudgetPercent: "折叠输出上限（占被折段 %）",
       summaryBudgetPercentHint: "折叠输出的笔记最多用到被折段这么多 token（默认 50%），不设下限也不设上限。它只是防止后台折叠模型陷入死循环、无限输出的上限，不是要求写多长——模型按该写的写、写完就停。",
       followSession: "跟随会话",
@@ -252,7 +293,7 @@ window.__ModuleLoader__.load({
       kernelFailedPlain: "安装失败，宿主日志里有原因。",
       kernelInstalling: "正在安装内核：装完下一次调用即生效。",
       updateRetry: "重试",
-      coldWarn: "唯一适用场景：上游缓存已经过期——此时用更便宜的模型来折叠可以省资费。注意：用这个功能可能让模型提前丢掉必要的上下文，导致重读、忘记历史；缓存过期时间请设成你能确定缓存确实已经过期的时间长度，避免缓存还没过期就做冷折叠。",
+
       cleanupTitle: "清理",
       cleanupDays: "清理 n 天前（天）",
       cleanupDaysHint: "只清工具输出暂存（tool_spill）里超过 n 天的原始文本；同时会删除所有已经从本地删除的会话对应的归档数据（折叠原文 blocks、台账、状态与它们的暂存）——已删会话对应的数据也会被删除。填 0 = 清掉全部工具输出暂存。",
@@ -314,7 +355,7 @@ window.__ModuleLoader__.load({
       health_kernelLoses: "内核不可用或自检失败时，折叠与工具结果减重都用不了。",
       health_kernelFix: "在设置页的更新卡点「安装内核」/「更新内核」；自检失败就把「实际」里的路径、版本与 sha256 贴进 Issue。",
       health_clientSlots: "客户端槽位",
-      health_clientSlotsLoses: "对应界面不出现：设置区、导航图标、插件行或包配置页，或输入框上下的三条状态条。",
+      health_clientSlotsLoses: "对应界面不出现：设置区、导航图标、插件行或包配置页，或输入框上下的四条状态条。",
       health_clientSlotsFix: "看「实际」缺的是哪个座位；宿主改了槽位名或参数形状的话，把报告贴进 Issue 并等插件适配。",
       health_clientRemotes: "客户端 Remote 接入",
       health_clientRemotesLoses: "界面永远读不到数据：更新卡、状态条、台账、清理面板与健康检查自己都会空着。",
@@ -332,7 +373,7 @@ window.__ModuleLoader__.load({
       desc: "Fold a finished stretch of conversation into one note while the originals stay searchable, and cut oversized tool results in place. Five tools: fold / unfold / recall / budget / delay.",
       folding: "Folding",
       slimming: "Tool results",
-      cold: "On waking",
+      idle: "Idle folding",
       storage: "Storage",
       enabled: "Enabled",
       enabledHint: "When off, the tools stay but nothing is trimmed and nothing is announced.",
@@ -368,17 +409,30 @@ window.__ModuleLoader__.load({
       instructionDiffHint: "When an instruction file such as AGENTS.md changes, the host re-sends the whole of it. With this on, only the change against the copy last sent goes out (a line diff, three lines of context) - what this saves is every edit, not any single one. The whole body is still sent when this session has not shown that file yet, when a fold swallowed its injection, when the file is small, or when one edit rewrites most of it; a restart falls back to one whole send too. Default on.",
       instructionResyncEvery: "Resend the whole file every N diffs",
       instructionResyncEveryHint: "After this many diffs in a row, send the whole body once more so a chain of diffs cannot drift. Any whole send - including one a big edit forced - starts the count over. 0 = never (the default).",
-      coldCompactAfterMinutes: "Cache lifetime (minutes)",
-      coldCompactAfterMinutesHint: "A session silent for longer than this folds once when it wakes (default 0 = off): by then the upstream prefix cache has most likely expired, so the prefix costs full price anyway and a cheaper model is the better deal. Cache lifetimes differ by provider (this is an estimate); set it by the one you use. 0 turns this path off.",
+      idleFoldMode: "Idle folding mode",
+      idleFoldModeHint: "Off = no idle fold; Idle pre-warm fold = after the session is idle for a while and the cache has not expired, the main session model is asked to call the fold tool once (warm path, its own model); Idle wake cold fold = after a long silence, the next wake folds once with the cheaper model (cold path). Choose one; default Off.",
+      idleFoldMode_off: "Off",
+      idleFoldMode_warm: "Idle pre-warm fold",
+      idleFoldMode_cold: "Idle wake cold fold",
+      idleFoldAfterMinutes: "Idle time (minutes)",
+      idleFoldAfterMinutesHint: "How long a session must sit idle before this triggers. Counted from the last turn/end; not counted while a turn runs. Shared by both modes; required when a mode is selected (whole number, at least 1).",
+      idleFoldIncludeSubagents: "Also pre-warm subagent sessions",
+      idleFoldIncludeSubagentsHint: "For Idle pre-warm fold only: subagent sessions are skipped by default; when checked they are pre-warmed at the same idle time too (at every level).",
+      idleWarnWarm: "Only set a time you are sure the upstream TTL has not expired yet - preferably a little shorter than the TTL, so the fold lands before the cache expires.",
+      idleWarnCold: "Only set a time you are sure the upstream TTL has already expired - never set it too short.",
+      idleFoldMinutesRequired: "Idle time (minutes) is required when an idle folding mode is selected (minimum 1).",
+      idleWarning: "Idle pre-warm folding: the cache has expired. Lower Idle time so it triggers before the cache expires.",
+      idleWarningDetail: "Cache hit rate {actual}%, expected {expected}%, previous average {mean}%.",
+      idleWarningDismiss: "Dismiss this warning",
       contextLines: "recall context lines",
       contextLinesHint: "Lines of context on each side of a recall hit.",
       summaryModel: "Summariser model",
-      summaryModelHint: "Only the fold on waking uses this, plus the fallback when the warm path cannot be built (no routed model can be read). The default follows the session: while the cache is warm the prefix is a hit, so there is nothing to gain by switching.",
+      summaryModelHint: "Only the cold fold uses this, including the fallback when the warm path cannot be built (no routed model can be read). The default follows the session: while the cache is warm the prefix is a hit, so there is nothing to gain by switching.",
       summaryProvider: "Provider",
       summaryModelId: "Model",
       modelMissing: " (no longer in the model list)",
       summaryEffort: "Summariser effort",
-      summaryEffortHint: "Only the fold on waking uses this. Seven fixed levels; a model that publishes only some of them gets the nearest, the lower of two equally near. Left empty: the lowest level when a summariser model is chosen (thinking often costs more than the model), and the session's own level when none is.",
+      summaryEffortHint: "Only the cold fold uses this. Seven fixed levels; a model that publishes only some of them gets the nearest, the lower of two equally near. Left empty: the lowest level when a summariser model is chosen (thinking often costs more than the model), and the session's own level when none is.",
       summaryBudgetPercent: "Fold output cap (% of span)",
       summaryBudgetPercentHint: "The folded note may take up to this share of the span's tokens (default 50%), with no floor or ceiling. It is a cap against a summariser looping into endless output, not an aim: the model writes what is true and stops.",
       followSession: "Follow the session",
@@ -480,7 +534,6 @@ window.__ModuleLoader__.load({
       kernelFailedPlain: "Install failed; the host log has the reason.",
       kernelInstalling: "Installing the kernel; the next call will use it.",
       updateRetry: "Retry",
-      coldWarn: "The only case it helps: the upstream cache has already expired - then a cheaper model folds for less. Beware: it can make the model lose context it still needed, causing re-reads and forgotten history; set the cache lifetime to a length you are sure the cache has expired, so a cold fold never runs while the cache is still warm.",
       cleanupTitle: "Cleanup",
       cleanupDays: "Clean older than (days)",
       cleanupDaysHint: "Deletes tool-output spill originals older than this many days; it also removes every archive row (folded blocks, ledger, state and their spills) belonging to sessions already deleted on this machine - the data of deleted sessions is deleted too. 0 clears all spill.",
@@ -582,9 +635,11 @@ window.__ModuleLoader__.load({
         ],
       },
       {
-        label: "cold",
+        label: "idle",
         fields: [
-          { key: "coldCompactAfterMinutes", kind: "number", default: "0", min: 0 },
+          { key: "idleFoldMode", kind: "choice", default: "off", options: ["off","warm","cold"] },
+          { key: "idleFoldAfterMinutes", kind: "number", default: "", min: 1, optional: true },
+          { key: "idleFoldIncludeSubagents", kind: "bool", default: false },
           { key: "summaryModel", kind: "model", default: "" },
           { key: "summaryEffort", kind: "effort", default: "" },
         ],
@@ -647,6 +702,16 @@ window.__ModuleLoader__.load({
         return Number.isFinite(shown) && Number.isFinite(share) && shown === share;
       }
       return norm(display, kind) === norm(stored, kind);
+    }
+
+    // An optional number has no default: its empty box and the stored 0 both mean
+    // "not set". Any other empty box is compared by same().
+    function sameField(field, display, stored) {
+      if (field.optional && String(display).trim() === '' && (stored === undefined || stored === null || Number(stored) === 0)) return true;
+      // A typed number below the floor is never "unchanged", even when the stored
+      // 0 is the unset sentinel: let save() reach its min check and say so.
+      if (field.optional && String(display).trim() !== '' && field.min !== undefined && Number(display) < field.min) return false;
+      return same(display, stored, field.kind);
     }
 
     const s = {
@@ -991,12 +1056,21 @@ window.__ModuleLoader__.load({
         h(Select, { id: NS + "-" + field.key, value: String(value || ""), disabled, options, onChange: (e) => onEdit(field.key, e.target.value) }));
     }
 
+    function ChoiceField(props) {
+      const { t, field, value, disabled, onEdit } = props;
+      const options = (field.options || []).map((name) => ({ value: name, label: t(field.key + "_" + name) }));
+      return h("div", { style: s.field },
+        h(LabelRow, { htmlFor: NS + "-" + field.key, text: t(field.key), hint: t(field.key + "Hint") }),
+        h(Select, { id: NS + "-" + field.key, value: String(value || ""), disabled, options, onChange: (e) => onEdit(field.key, e.target.value) }));
+    }
+
     function Field(props) {
       const { t, field, snap, value, disabled, onEdit } = props;
       const label = t(field.key);
       const hint = t(field.key + "Hint");
       if (field.kind === "model") return h(ModelField, Object.assign({}, props));
       if (field.kind === "effort") return h(EffortField, Object.assign({}, props));
+      if (field.kind === "choice") return h(ChoiceField, Object.assign({}, props));
       if (field.kind === "bool") {
         return h("div", { style: s.field },
           h("div", { style: s.checkRow },
@@ -1047,7 +1121,20 @@ window.__ModuleLoader__.load({
         if (armTimer.current) { clearTimeout(armTimer.current); armTimer.current = null; }
         setArmed(false);
       };
-      const current = (field) => (Object.prototype.hasOwnProperty.call(edits, field.key) ? edits[field.key] : norm(value[field.key], field.kind));
+      // noSchemaDefault leaves idleFoldMode out of a validated snapshot (it must
+      // stay missing so buildConfig can read the legacy key). Show its descriptor
+      // default instead of a blank select, and surface the old single number's
+      // cold migration so the form does not claim a legacy session is off.
+      const legacyIdle = Number(value.coldCompactAfterMinutes) > 0 ? Number(value.coldCompactAfterMinutes) : 0;
+      const current = (field) => {
+        if (Object.prototype.hasOwnProperty.call(edits, field.key)) return edits[field.key];
+        if (field.key === "idleFoldMode" && value.idleFoldMode === undefined && legacyIdle) return "cold";
+        if (field.key === "idleFoldAfterMinutes" && legacyIdle && !(Number(value.idleFoldAfterMinutes) > 0)) return String(legacyIdle);
+        // field.default is already in display units (a percent default is "10",
+        // not 0.1); only stored values go through norm()'s x100 scaling.
+        const shown = value[field.key] === undefined ? field.default : norm(value[field.key], field.kind);
+        return field.optional && shown === "0" ? "" : shown;
+      };
       const edit = (key, next) => {
         disarm();
         setSaved(false);
@@ -1055,16 +1142,29 @@ window.__ModuleLoader__.load({
         setError(null);
         setEdits((prev) => Object.assign({}, prev, { [key]: next }));
       };
-      const dirty = FIELDS.some((field) => Object.prototype.hasOwnProperty.call(edits, field.key) && !same(edits[field.key], value[field.key], field.kind));
+      const dirty = FIELDS.some((field) => Object.prototype.hasOwnProperty.call(edits, field.key) && !sameField(field, edits[field.key], value[field.key]));
 
       async function save() {
         disarm();
         const ops = [];
+        // A mode without its idle time is not a usable setting: refuse before any
+        // field loop can quietly skip the untouched empty box.
+        const chosenMode = current(FIELDS.find((field) => field.key === "idleFoldMode"));
+        const chosenMinutes = Object.prototype.hasOwnProperty.call(edits, "idleFoldAfterMinutes") ? edits.idleFoldAfterMinutes : current(FIELDS.find((field) => field.key === "idleFoldAfterMinutes"));
+        if (chosenMode && chosenMode !== "off" && String(chosenMinutes).trim() === "") { setError(t("idleFoldMinutesRequired")); return; }
         for (const field of FIELDS) {
           if (!Object.prototype.hasOwnProperty.call(edits, field.key)) continue;
           const raw = edits[field.key];
-          if (same(raw, value[field.key], field.kind)) continue;
+          if (sameField(field, raw, value[field.key])) continue;
           let out = raw;
+          if (field.optional && String(raw).trim() === "") {
+            // The idle time is required as soon as either idle-fold mode is on;
+            // leaving it blank under a chosen mode would save a mode with no delay.
+            const mode = current(FIELDS.find((field) => field.key === "idleFoldMode"));
+            if (field.key === "idleFoldAfterMinutes" && mode && mode !== "off") { setError(t("idleFoldMinutesRequired")); return; }
+            ops.push({ op: "unset", path: [field.key] });
+            continue;
+          }
           if (field.kind === "number" || field.kind === "percent") {
             // An empty box is not zero. With a floor of 0 it would silently turn a
             // feature off ("Saved"), and 0 already has a meaning of its own here.
@@ -1141,6 +1241,8 @@ window.__ModuleLoader__.load({
 
       const normalGroups = GROUPS.filter((group) => group.label !== "advanced");
       const advancedGroup = GROUPS.find((group) => group.label === "advanced");
+      const idleMode = String(current(FIELDS.find((field) => field.key === "idleFoldMode")) || "off");
+      const idleWarn = idleMode === "warm" ? "idleWarnWarm" : idleMode === "cold" ? "idleWarnCold" : null;
 
       // 还原默认：两段式确认（与清理面板同款，4 秒不点自动收回）后，把每个字段的
       // 编辑态填回描述源给的默认值。它只改表单、不发任何请求：确认权在眼睛里——
@@ -1155,7 +1257,7 @@ window.__ModuleLoader__.load({
         setRestored(true);
         // 高级组默认折叠：把看不见的键填成默认值，等于让用户盲签。只要有它的键
         // 会变，就先把那块展开——改动在按「保存」之前就摆在眼前。
-        if (advancedGroup && advancedGroup.fields.some((field) => !same(field.default, value[field.key], field.kind))) {
+        if (advancedGroup && advancedGroup.fields.some((field) => !sameField(field, field.default, value[field.key]))) {
           ADVANCED_OPEN = true;
           setAdvOpen(true);
         }
@@ -1165,7 +1267,7 @@ window.__ModuleLoader__.load({
       const groups = normalGroups.map((group) => h("div", { key: group.label, style: s.group },
         h("div", { style: s.groupTitle },
           t(group.label),
-          group.label === "cold" ? h(Hint, { text: t("coldWarn"), symbol: "!" }) : null),
+          group.label === "idle" && idleWarn ? h(Hint, { text: t(idleWarn), symbol: "!" }) : null),
         group.fields.map(renderField)));
       // The Advanced block: collapsed by default, its fields only built when expanded.
       // Collapsing is purely visual - the values still load and save through FIELDS.
@@ -2502,6 +2604,70 @@ window.__ModuleLoader__.load({
       if (!view || !fits) return null;
       return h("span", { "data-adgc-stats": "", title: view.title || undefined, style: n.stat }, view.text);
     }
+    /** The adgcIdle table, unwrapped from Remote's {ok, value} envelope. */
+    function idleTableOf(answer) {
+      if (!answer || answer.ok !== true) return null;
+      const value = answer.value;
+      return value && typeof value === "object" && value.sessions ? value : null;
+    }
+
+    /** This Session's live warning, ignoring a dismissed one. */
+    function idleWarningOf(table, sessionId) {
+      const record = table && table.sessions ? table.sessions[sessionId] : null;
+      return record && record.dismissed !== true ? record : null;
+    }
+
+    /** The one sentence and the numbers behind it, as data. */
+    function idleWarningView(record, t) {
+      if (!record || record.dismissed === true) return null;
+      const n = (value) => (value === null || value === undefined ? "n/a" : String(value));
+      return {
+        text: t("idleWarning"),
+        title: t("idleWarningDetail").replace("{actual}", n(record.actual)).replace("{expected}", n(record.expected)).replace("{mean}", n(record.mean5)),
+      };
+    }
+
+    /**
+     * The idle-preheat cache warning, in the input dock and only for its Session.
+     * It never expires: only its × dismisses it (durably, through adgcIdle.dismiss).
+     */
+    function IdleWarningDock(props) {
+      const t = typeof props.t === "function" ? props.t : ((key) => key);
+      const sessionId = typeof props.sessionId === "string" ? props.sessionId : "";
+      const latest = typeof props.latest === "function" ? props.latest : null;
+      const dismiss = typeof props.dismiss === "function" ? props.dismiss : null;
+      const running = typeof props.useSession === "function" ? props.useSession(selectRunning) : false;
+      const [record, setRecord] = React.useState(null);
+      React.useEffect(() => { setRecord(null); }, [sessionId]);
+      React.useEffect(() => {
+        if (!latest || !sessionId) return undefined;
+        let live = true; let timer = null; let followup = running ? 0 : 1;
+        const schedule = () => { if (live) timer = setTimeout(tick, 1000); };
+        const tick = async () => {
+          timer = null; if (!live) return;
+          let table = null; try { table = await latest(); } catch (error) { table = null; }
+          if (!live) return;
+          setRecord(idleWarningOf(table, sessionId));
+          if (running) { schedule(); return; }
+          if (followup > 0) { followup -= 1; schedule(); }
+        };
+        tick();
+        return () => { live = false; if (timer !== null) clearTimeout(timer); };
+      }, [latest, sessionId, running]);
+      const view = idleWarningView(record, t);
+      if (!view) return null;
+      const dismissClick = async () => { try { if (dismiss && await dismiss(sessionId)) setRecord(null); } catch (error) { void error; } };
+      return h("div", {
+        role: "status",
+        "aria-live": "polite",
+        "data-adgc-idle-warning": "",
+        title: view.title,
+        style: Object.assign({}, n.root, { borderLeftColor: "var(--dsw-alias-state-warn-primary)" }),
+      },
+        h("span", { style: Object.assign({}, n.icon, { color: "var(--dsw-alias-state-warn-primary)" }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
+        h("span", { style: n.text }, view.text),
+        h("button", { type: "button", "aria-label": t("idleWarningDismiss"), title: t("idleWarningDismiss"), onClick: dismissClick, style: n.close }, "×"));
+    }
 
     function apply(ctx) {
       const t = ctx.locale.bind(NS);
@@ -2588,6 +2754,7 @@ window.__ModuleLoader__.load({
       // composer row, so it stays empty until the mount resolves.
       let newsRemote;
       let statsRemote;
+      let idleRemote;
       // A Remote call answers with an envelope: {ok:true, value} or {ok:false, error}.
       // The table lives in .value - reading it one level too high is how the banner
       // first shipped invisible.
@@ -2598,6 +2765,14 @@ window.__ModuleLoader__.load({
       const latestStats = async () => {
         if (!statsRemote || typeof statsRemote.latest !== "function") return null;
         try { return statsTableOf(await statsRemote.latest()); } catch (error) { return null; }
+      };
+      const latestIdle = async () => {
+        if (!idleRemote || typeof idleRemote.latest !== "function") return null;
+        try { return idleTableOf(await idleRemote.latest()); } catch (error) { return null; }
+      };
+      const dismissIdle = async (sessionId) => {
+        if (!idleRemote || typeof idleRemote.dismiss !== "function") return false;
+        try { const answer = await idleRemote.dismiss(sessionId); return !!(answer && answer.ok === true && answer.value === true); } catch (error) { return false; }
       };
       ctx.effect(() => {
         let disposed = false;
@@ -2633,6 +2808,11 @@ window.__ModuleLoader__.load({
             seams.remotes.adgcStats = true;
             return () => { statsRemote = undefined; seams.remotes.adgcStats = false; };
           });
+          const followIdle = ctx.inject(["remote.adgcIdle"], (scope) => {
+            idleRemote = scope.remote.adgcIdle;
+            seams.remotes.adgcIdle = true;
+            return () => { idleRemote = undefined; seams.remotes.adgcIdle = false; };
+          });
           const followCleanup = ctx.inject(["remote.adgcCleanup"], (scope) => {
             publishCleanupRemote(scope.remote.adgcCleanup);
             seams.remotes.adgcCleanup = true;
@@ -2644,7 +2824,7 @@ window.__ModuleLoader__.load({
             return () => { publishHealthRemote(undefined); seams.remotes.adgcHealth = false; };
           });
           teardown = () => {
-            for (const follow of [followUpdate, followNews, followStats, followCleanup, followHealth]) {
+            for (const follow of [followUpdate, followNews, followStats, followCleanup, followHealth, followIdle]) {
               try { if (follow && typeof follow.dispose === "function") follow.dispose(); } catch (error) { void error; }
             }
             unmount();
@@ -2695,6 +2875,10 @@ window.__ModuleLoader__.load({
       ctx.effect(
         () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-health", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-health", order: 6, locale: NS, inject: () => ({ healthRemote: healthHandle }) }, HealthDock))),
         "dsh-adg-compact: health dock");
+      // The idle-preheat cache warning: only this Session sees it and only its × hides it.
+      ctx.effect(
+        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-idle-warning", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-idle-warning", order: 7, locale: NS, inject: () => ({ latest: latestIdle, dismiss: dismissIdle }) }, IdleWarningDock))),
+        "dsh-adg-compact: idle warning dock");
       // The session ledger in the composer's statistics row: after the usage pill
       // (order 1), before the context ring the bar appends after this list.
       ctx.effect(
@@ -2703,6 +2887,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock };
   },
 });

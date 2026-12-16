@@ -42,6 +42,7 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 
 14. **R30 · 健康检查只判接线、绝不猜绿**：期望清单只有一份（`plugin/lib/health.mjs` 的 `CONTRACTS` / `CHECKS`，探针、报告、客户端词条与用例读同一份）；每项五态——正常 / 部分降级 / 失效 / 无法判定 / 尚未验证，查不出标「无法判定」，从没触发过的被动计数标「尚未验证」且不计入总态；总态只有「内核不可用」「五工具没注册上」才算失效；探针自身出错只让该项变「无法判定」，不许拖垮插件启动或折叠；检查只读（不下载 / 不修复 / 不改配置 / 不发网络请求 / 不发起模型调用），启动只跑内存那一半、输入框上方那条窄条只读快照不跑检查；报告覆盖写 `~/.dsh/state/dsh-adg-compact/health-report.md`、不带会话内容、维护者（插件目录的上一级有 `.git`，或安装来源是 `link:`）与非维护者分流。—— 载体 [机检] `health.test` 的「the checklist names each contract once, and the service keys are the ones shipped」/「a detector that cannot answer makes that one item "cannot judge", and the rest still reports」/「the client half is graded from what the browser reported, and never guessed green」/「the report spells out the broken items, folds the healthy ones, and splits maintainer from release」、`client.test` 的「the health row speaks only for core failures the kernel row does not already carry」；[人] `docs/testing-guide.md` 的 M-22。
 15. **R31 · 设置页的模型目录跟着宿主走，选择器不许撒谎**：目录按「方法在不在」挑门（`remote.models.catalog()`，旧宿主退回 `remote.session.modelCatalog()`），两次都用 `ctx.get` 这类非注入读取——直接摸 `ctx.remote.x` 会抛「cannot get property … without inject」，一次就能白屏整张卡片；旧门只用来认门，不用来掩盖失败。两个选择器就地展开、边输边筛（忽略大小写的子串，id 与显示名都查），「跟随会话」与当前存着的值两行不参与筛选，触发器照实显示存着的东西；宿主目录报出的 `failures`（读不到模型的服务商）要列出来。—— 载体 [机检] `client.test` 的「the catalog is read from the namespace this Host has, and only that one」/「a filter narrows the list by id or name and never hides a pinned row」/「the pickers open in place, narrow as you type, and keep the stored row reachable」；[人] `docs/testing-guide.md` 的 M-23。
+16. **R32 · 闲置折叠三选一且互斥、默认关，缓存失效警告只信预热折叠自己的 usage**：`idleFoldMode` 固定 `off` / `warm` / `cold` 顺序，`idleFoldAfterMinutes` 最小 1 且选非 off 必填，旧 `coldCompactAfterMinutes > 0` 读作 cold + 该分钟；`warm` 在上一轮 `turn/end` 后闲置满点用 `agent.followup` 投一条英文合成 user 消息（每段闲置一次、预热轮不重臂、不补、不重试），`cold` 仍走下一轮 step 1 原冷折叠；只对预热折叠自己的 usage 判 `actual` 同时比 `expected` 与 `mean5` 低 ≥20 个百分点（`mean5=0` / 缺 usage 不判），命中挂一条仅本会话可见、无超时、只有 × 才消失的 input.dock 警告；预热轮的 `fold` 成功返回（`folded`/`deferred`）用 `concludeTurn()` 硬停（不再下一模型请求，普通 fold 不设）；抛错后下一 `agent/pre-step` reject；预热轮只按 claimed 的 `message.id` 认。—— 载体 [机检] `idle-fold.test` 的「a quiet warm session is preheated once, by an English synthetic user message, with its own focus asked for」/「the cache drop needs actual to be at least 20 points below both the mean and the expectation」、`idle-warning.test` 的「a warning is one durable record per session and only dismiss changes it」、`client.test` 的「the idle warning dock shows this session only and only its button hides it; time alone does not」；[人] `docs/testing-guide.md` 的 M-24。
 
 ## 生效方式
 
@@ -59,7 +60,7 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 391 通过、0 失败 |
+| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 424 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 95 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
@@ -87,8 +88,8 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 - `/hotfold` 与 `/coldfold` 命令只在宿主提供 `commands` 注册表时就地注册，缺席即静默不注册——五工具与自动行为不受影响。
 - 不做请求级成本账（`acp_cache` 那类）；`budget` 只回答占用、归档与保护窗口。
 - 不改工具的规范 `value`，只改模型读到的那段文字。
-- 设置页清理面板只清两样：本地已删会话的整卷归档（blocks / tool_spill / state / stats / sessions）与用户给定天数之前的工具输出暂存；活会话的块永不删（见 design 的 R24）。
-- 健康检查只读：判的是"宿主契约与客户端接线还在不在"（事件名、服务名、Remote 名、6 个槽位 8 个座位、schemastery、接缝包、命令注册表、内核版本与 `selftest`），不判行为（行为归真机 M 用例）、不修复、不发起模型调用；查不了标「无法判定」、没触发过的事件标「尚未验证」；不加定时重查、不加工具与命令。
+- 设置页清理面板只清两样：本地已删会话的整卷归档（blocks / tool_spill / state / stats / idle / sessions）与用户给定天数之前的工具输出暂存；活会话的块永不删（见 design 的 R24）。
+- 健康检查只读：判的是"宿主契约与客户端接线还在不在"（事件名、服务名、Remote 名、6 个槽位 9 个座位、schemastery、接缝包、命令注册表、内核版本与 `selftest`），不判行为（行为归真机 M 用例）、不修复、不发起模型调用；查不了标「无法判定」、没触发过的事件标「尚未验证」；不加定时重查、不加工具与命令。
 - 不判断任务做完没做完：何时折由模型或调用者决定。
 - 不接管插件生命周期：设置页的插件更新只替换安装副本的发布文件，不改 profile 依赖；开发树拒绝覆盖。内核更新只换 `binDir` 里那一份并重启内核子进程（不碰宿主、不用重启 DSH），也不去 `cargo build` 开发树。内核提示条只有两个出口（点它或叉掉，缺了写「安装」、过期写「更新」），从不自己下载——一条提示不是替用户发起 3 MB 请求的许可。
 - 不做 `mNNNNN` 消息号寻址：块号 + 行号已经能精确取回原文。

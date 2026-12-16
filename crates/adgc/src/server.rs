@@ -370,8 +370,8 @@ fn has_call(store: &Store, map: &Map<String, Value>) -> Reply {
 fn state_slot<'a>(map: &'a Map<String, Value>) -> Result<&'a str, Fail> {
     let slot = text_field(map, "slot").unwrap_or("growth");
     match slot {
-        "growth" | "stats" => Ok(slot),
-        _ => Err(Fail::bad("slot must be growth or stats")),
+        "growth" | "stats" | "idle" => Ok(slot),
+        _ => Err(Fail::bad("slot must be growth, stats or idle")),
     }
 }
 
@@ -380,6 +380,7 @@ fn state_get_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let slot = state_slot(map)?;
     let found = match slot {
         "stats" => store.get_stats(session),
+        "idle" => store.get_idle(session),
         _ => store.get_state(session),
     }
     .map_err(fault)?;
@@ -395,6 +396,7 @@ fn state_put_call(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Re
     let json = std::str::from_utf8(payload).map_err(|_| Fail::bad("state payload must be UTF-8"))?;
     match slot {
         "stats" => store.put_stats(session, json),
+        "idle" => store.put_idle(session, json),
         _ => store.put_state(session, json),
     }
     .map_err(fault)?;
