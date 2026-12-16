@@ -53,6 +53,10 @@ export const CONFIG_KEYS = [
   { key: 'contextLines', kind: 'number', default: 5, min: 0, group: 'slimming' },
   { key: 'idleFoldMode', kind: 'choice', options: ['off', 'warm', 'cold'], default: 'off', group: 'idle', noSchemaDefault: true },
   { key: 'idleFoldAfterMinutes', kind: 'number', default: 0, min: 1, optional: true, group: 'idle' },
+  // Who starts the warm preheat fold: the session model, woken by one synthetic user
+  // message (the original behaviour), or the plugin itself, running the same fold
+  // `/hotfold` runs and spending no foreground turn on it. Only `warm` reads it.
+  { key: 'idleFoldWarmTrigger', kind: 'choice', options: ['session', 'direct'], default: 'session', group: 'idle' },
   { key: 'idleFoldIncludeSubagents', kind: 'bool', default: false, group: 'idle' },
   { key: 'summaryModel', kind: 'model', default: '', group: 'idle' },
   { key: 'summaryEffort', kind: 'effort', default: '', group: 'idle' },
@@ -118,6 +122,10 @@ export function buildConfig(raw) {
       case 'bool': return typeof v === 'boolean' ? v : k.default
       case 'number': return count(v, k.default, k.min)
       case 'percent': return ratio(v, k.default)
+      case 'choice': {
+        const choice = typeof v === 'string' ? v.trim().toLowerCase() : v
+        return k.options.includes(choice) ? choice : k.default
+      }
       case 'list': return typeof v === 'string' ? v : k.default
       case 'effort': return text(v, '').toLowerCase()
       case 'model': return text(v, '')

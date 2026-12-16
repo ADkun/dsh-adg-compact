@@ -21,7 +21,7 @@ last_reviewed: 2026-12-16
 
 ## 用例总表
 
-ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。健康检查的期望清单、五态判定与报告口径见 [design-health](design-health.md)，用例 T-H01–T-H08 在 [testing-guide-health](testing-guide-health.md)，真机判据是 M-22。闲置折叠的用例 T-ID01–T-ID13 见 [testing-guide-idle-fold](testing-guide-idle-fold.md)，真机判据是 M-24。
+ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。健康检查的期望清单、五态判定与报告口径见 [design-health](design-health.md)，用例 T-H01–T-H08 在 [testing-guide-health](testing-guide-health.md)，真机判据是 M-22。闲置折叠的用例 T-ID01–T-ID15 见 [testing-guide-idle-fold](testing-guide-idle-fold.md)，真机判据是 M-24。
 
 ### 归档与块
 
@@ -156,7 +156,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C02 | 配置 | 中英词条齐全；表单拒绝的与 schema 拒绝的一致 | — | `client.test`「it offers both languages for every label it renders」/「the form refuses exactly what the schema refuses」 |
 | T-C03 | 配置 | 会话中途改值下一次调用即生效 | — | `plugin.test`「a setting saved mid-session is already in force on the next call」 |
 | T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
-| T-C20 | 配置 | 27 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（9 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
+| T-C20 | 配置 | 28 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（9 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
 | T-C21 | 折叠裁决 | `fold` 与只读 `budget` 共用 `plugin/lib/plan.mjs` 的 `foldVerdict`：内核 `plan` 的 reason / tokens / 区间 / too_small 差额翻成同一套数字与该说的话；budget 走 `advice:false`、fold 走 `advice:true`，数字一致、只差收尾句 | — | `plan.test`（8 例：ok 映射、差额、nothing_foldable、tool_pairing、未知理由兜底、advice 开合） |
 | T-C05 | 界面 | 六个槽位、九个座位都注册（输入框上方四条：内核提示 `adgc-kernel` order 5、健康检查 `adgc-health` order 6、闲置预热警告 `adgc-idle-warning` order 7、折叠状态条 `adgc-fold` order 10；输入框下方统计条 `adgc-stats` order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in every place the UI can show it」/「the client names the same plugin the server does」 |
 | T-C06 | 工具 | 五个工具的 schema 与输出契约完整；参数与输出 schema 只用 PTC 类型生成器支持的 JSON-Schema 关键字（越界 `minimum`/`maximum` 会让整节点在 PTC 下塌成 `unknown`） | — | `plugin.test`「registers five tools with complete output contracts」/「the fold tool says why it needs a session」/「the five tools keep their schemas inside the PTC type-generator subset」 |
@@ -248,7 +248,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | M-20 | 市场装一遍：干净 profile 里 `dsh plugin add '<稳定名 URL>'`（或从市场卡片点安装）装得上、2~4 秒完成，`--dump-config` 里 `dsh-adg-compact` 已挂载且 `compaction-basic` 让位；同一 profile 折一次走通；卡片拿得到图标与双语描述；装法与条目形状的真相见 [releasing](releasing.md) | 发版人 |
 | M-22 | 真机：设置页「上下文折叠」底部出现「健康检查」——打开这一节自动跑一次完整检查，总状态、异常项（期望 / 实际 / 失去什么 / 怎么办）、尚未验证一段与报告路径都在；点「重新检查」再跑一次并覆盖写同一个 `.dsh/state/dsh-adg-compact/health-report.md`（中文正文 + 本机绝对路径，不含会话内容，维护者与非维护者的修复路径分开写）；人为断一条（把某个 Remote 服务的 `ctx.provide` 名字改错，或把 `conversation.composer.dock` 的槽位名改错）后刷新页面：设置区把那一项判成「部分降级 / 失效」并把实际名字写出来；断的是核心项（五个工具或内核）时输入框上方出现那条窄条，叉掉后本次页面不再出现 | 发版人 |
 | M-23 | 真机：设置页「上下文折叠 → 闲置折叠 → 摘要用模型」，两个选择器点开就地长出「筛选框 + 列表」——服务商首行是「跟随会话」且为选中态；敲几个字只剩命中项（id 与显示名都吃），零命中显示「没有匹配项。」；↑↓ / Enter / Esc 与点选都能选，选完触发器显示新值（模型行显示模型名而不是 id）；保存后重开设置页仍是这个值；把 `summaryModel` 改成一个目录里没有的 id 再打开：那一行带「（已不在模型列表）」仍在、且可点；宿主目录里有读不到模型的服务商时，字段下方那一行把它列出来（原因在悬停里）。DSH 0.3.0-rc.2 上列表照常出现（此前读的是搬走的旧门牌，两个列表都空） | 发版人 |
-| M-24 | 真机：设置页「闲置折叠」组默认「关」，三选一按「关 → 闲置预热折叠 → 闲置唤醒冷折叠」排序；选任一非关模式不填「闲置时间（分钟）」时保存被拦并提示，填 1 才存得上；选预热/冷时各显示对应警示原文，选关无警示。设「闲置预热折叠」+ 1 分钟，停手等待：到点出现一条英文合成用户消息并起一轮（模型按它调 fold，focus 自定；只一条），该预热轮结束不重臂，之后正常一轮结束才重新计时，重载或已逾期不补；勾「也预热子代理会话」才预热子代理；切「闲置唤醒冷折叠」+ 阈值，下一轮首步仍先冷折一次。让那次预热的 usage 的 actual 比 expected 与 mean5 都低 ≥20 点：该会话输入框上方出现警告条，悬停报 actual / expected / mean5；24h 后仍在、换会话看不到；点 × 即消失，刷新后也不回来；改设置、关模式不收回；折成后该预热轮立即结束（无下一模型消息），折被拒同样收住 | 发版人 |
+| M-24 | 真机：设置页「闲置折叠」组默认「关」，三选一按「关 → 闲置预热折叠 → 闲置唤醒冷折叠」排序；选任一非关模式不填「闲置时间（分钟）」时保存被拦并提示，填 1 才存得上；选预热/冷时各显示对应警示原文，选关无警示。设「闲置预热折叠」+ 1 分钟，停手等待：到点出现一条英文合成用户消息并起一轮（模型按它调 fold，focus 自定；只一条），该预热轮结束不重臂，之后正常一轮结束才重新计时，重载或已逾期不补；勾「也预热子代理会话」才预热子代理；切「闲置唤醒冷折叠」+ 阈值，下一轮首步仍先冷折一次。让那次预热的 usage 的 actual 比 expected 与 mean5 都低 ≥20 点：该会话输入框上方出现警告条，悬停报 actual / expected / mean5；24h 后仍在、换会话看不到；点 × 即消失，刷新后也不回来；改设置、关模式不收回；折成后该预热轮立即结束（无下一模型消息），折被拒同样收住；再把「预热折叠由谁发起」切成「插件直接发起」、闲置时间设 1 分钟，停手等待：到点**不出现**那条英文合成用户消息，日志里出现一次直发折叠（`idle preheat (direct) …`），落地后不再触发第二次，重载也不补 | 发版人 |
 ## 真机验证留档
 
 M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magpie 模型）逐项验证通过；过程脚本与原始日志不入库。复核判据如下；为在短会话里可观测 M-10 的阈值行为，验证在一次性测试 profile 上临时调低 `softGrowthCeiling` / `minFoldTokens` 并置 `summaryEffort: low`（M-12 现在有笔记就并，无需阈值），被测的持久化与合并逻辑与默认同一套代码，结论对默认配置同样成立：

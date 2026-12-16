@@ -1,7 +1,7 @@
 ---
 kind: decision
 status: confirmed
-sources: "用户 2026-12-16 /grill-me 第 1–3 轮答复（本会话）；实现：plugin/lib/idle-fold.mjs、plugin/lib/idle-warning.mjs、plugin/index.js、plugin/client.js、docs/design-idle-fold.md；余量/变量口径由执行者定（用户授权）"
+sources: "用户 2026-12-16 /grill-me 第 1–3 轮答复 + 第二轮 7 问全同意 + /tdd 施工（本会话）；实现：plugin/lib/idle-fold.mjs、plugin/lib/idle-warning.mjs、plugin/index.js、plugin/client.js、docs/design-idle-fold.md；余量/变量口径由执行者定（用户授权）"
 updated: 2026-12-16
 ---
 
@@ -59,3 +59,17 @@ updated: 2026-12-16
 - **宽度**：警告条改用折叠 toast 的 `n.root` 宽度 idiom（`100% − composer-side-clearance×2 − composer-dock-inset×2`，maxWidth 同源），并复用 `n.icon`/`n.text`/`n.close`；不再作为普通 block 拉满 composer stack。
 - **真机验收**：另起 3098 的 DSH（同 home，不碰 3080），打开 session-66cf8e0a-fb02-40bd-8184-631714664a02，警告 896px 宽、输入卡 912px（同一 8px inset），文案单行完整；点真实 × 后 warning 行立即消失，SQLite `session_idle.dismissed` 变 true。机检：Node 424 通过、cargo 95、selftest 14、check-doc-claims/readme-pair/gen-icon/release-order 全过，check-docs ERROR 0 WARN 12。
 - **异常收口**：store 先 await save，只有 saved!==false 才改内存；客户端只认 `answer.ok===true && answer.value===true`。写盘失败时警告保留、可再点 ×，不会出现“先隐藏、刷新又回来”。补了 save 返回 false 不置 dismissed 的单测；复审 agent-6 复核通过。
+
+## 第三轮：预热折叠的两种发起方式（2026-12-16 /grill-me + /tdd）
+
+用户提：现在的 warm 预热要花两次 API 调用（前台一轮 + 摘要请求），做成可选两种发起方式（旧为默认）。
+
+- **新增配置** `idleFoldWarmTrigger`（`choice`：`session` | `direct`，默认 `session`，group `idle`，插在 `idleFoldAfterMinutes` 之后）。`session`＝旧行为（`agent.followup` 投英文合成 user 消息、模型自己调 fold、自己挑 focus）；`direct`＝插件自己跑与 `/hotfold` 空输入相同的那次折叠（无 focus、不写消息、不开轮、`turn: null`、一次请求而非两次）。
+- **为什么不扩 `idleFoldMode`**：R32 的「三选一、顺序固定」、`config.test` 组序、`coldCompactAfterMinutes` 迁移全建在它的字面值上；「什么时候折」与「谁来发起」是正交两维。
+- **实现**：`plugin/lib/idle-fold.mjs` 加 `trigger()` 与 `expire()` 的直发分支（`await foldNow(session)`），`afterFold`/`afterFoldError` 的门从「是预热轮」改成「这一段闲置有一次 attempt」（`attempt.direct === true` 也判）；`plugin/index.js` 把命令的 `folding` 锁提到 `foldDeps` 层，`foldNow` 先 `has` → `{busy:true}` 再 `add`，与 `/hotfold`、`/coldfold` 共用一把；`runFold` 自己回调 afterFold/afterFoldError，直发分支只在跳过与失败时补日志。
+- **旧机器原样保留**：`renderIdlePreheat`、`confirmPreheat`、`concludeTurn()` 硬停、抛错后 `agent/pre-step` reject 全部只在 `session` 支生效；`direct` 支不写合成消息、不开轮。
+- **不变**：每段闲置一次（重臂只发生在 `turn/end`，折叠自己追加的 `compaction/*` 与 `user/message` 都不是轮回边界）；不补逾期；`minFoldTokens` 粗筛；子代理门；缓存骤降判定（20 点、mean5、expected 口径不变）。
+- **验证**：Node **432** 通过 / 0 失败（新增 8 条：`idle-fold.test` 5、`plugin.test` 3），check-doc-claims OK、check-docs ERROR 0、readme-pair / gen-icon / release-order 通过；Rust 未动（cargo 95、selftest 14 不受影响）。
+- **对抗评审后的修复**（agent-1 报 1 严重 / 7 一般 / 6 建议）：S-1 `turn/start`、`turn/end` 会在直发折叠飞行中清掉 `state.attempt` → 缓存警告静默丢失；改为 turn 事件不清 direct attempt（`attempt.direct !== true` 才清）。G-6 别人的 fold 结果可消费 direct attempt → `afterFold`/`afterFoldError` 加 `fromDirect` 位（只有直发自己的报告才算），`runFold` 对直发传 `idleReport:false` 由 `foldNow` 自己调 `afterFold(session, result, true)`。另改：I10 的「等价/耗的额度都相同」加限定（protectMessages ≥ 1 时 session 支区间会多一条）、锁的措辞改成只有 direct 与两条命令共用、design.md 27→28 键、design-idle-fold「不发模型调用」与「一条消息都不写」两处纠正、README 两句、英文标签补 default、补一条 settled 对话的直发四件套 `turn:null` 用例。
+- 顺带修：`.agents/knowledge/release/` 两条既有死链（`npm-publish.md` 的 `dsh-minimum-release-age.md`、`release-channels-and-rc.md` 的 `../../docs/releasing.md`）。
+- **用户视角验收**（agent-2，独立探针 39/39 通过）：默认零变化、direct 只发 1 次摘要且 `followups=0`、四件套 `turn:null`、锁双向互斥、每段一次、逾期不补。它另报 I10 方向写反（**session 折的条数比 direct 多一条**，不是少；`protectMessages` 0/1/2 实测量化）、T-C20 仍写 27 键、`cordis.patch.yml` 注释与 `idleFoldModeHint` 仍说「只由主会话模型折」、dk 卡 stale —— 已全部改正并刷新受影响的 dk 卡。

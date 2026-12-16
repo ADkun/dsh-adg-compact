@@ -464,6 +464,10 @@ export async function apply(ctx, config) {
     } catch { /* an absent host seam is handled by expire() */ }
     return undefined
   }
+  // One fold at a time per session, shared by everything that bypasses the tool
+  // scheduler: the two fold commands and the direct idle preheat. Without it a
+  // preheat firing while a person types /hotfold would pay for two summaries.
+  const folding = new Set()
   const idleFold = createIdleFold({
     cfg,
     log,
@@ -471,10 +475,28 @@ export async function apply(ctx, config) {
     findAgent,
     makePreheatMessage: () => userMessage({ text: renderIdlePreheat(), source: { kind: NS, form: 'idle-preheat' } }),
     onWarning: (session, verdict) => idleWarnings.warn(session, verdict),
+    // The direct launcher: the same runFold `/hotfold` runs, with no focus, taking the
+    // shared lock. A fold already in flight is a skip, never a second summary.
+    foldNow: async (session) => {
+      if (folding.has(session)) return { busy: true }
+      folding.add(session)
+      try {
+        // The report is this call's own: a foreign fold finishing during the flight
+        // must not consume the attempt (afterFold's fromDirect flag).
+        const result = await runFold(foldDeps, session, undefined, undefined, { idleReport: false })
+        try { await idleFold.afterFold(session, result, true) } catch (error) { log('idle preheat report skipped: ' + message(error)) }
+        return result
+      } catch (error) {
+        idleFold.afterFoldError(session, error, true)
+        throw error
+      } finally {
+        folding.delete(session)
+      }
+    },
   })
   ctx.effect(() => () => idleFold.dispose(), NS + ': idle fold timers')
 
-  const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats, idleFold }
+  const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats, idleFold, folding }
   // Each registration is recorded for the health check before its error (if any)
   // goes on to the platform: a host that stops accepting a tool must not be silent.
   const registerTracked = (tool) => {
@@ -769,13 +791,13 @@ async function runFold(deps, session, focus, signal, extra) {
   try {
     result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats, ...(extra || {}) })
   } catch (error) {
-    if (deps.idleFold) deps.idleFold.afterFoldError(session, error)
+    if (deps.idleFold && !(extra && extra.idleReport === false)) deps.idleFold.afterFoldError(session, error)
     throw error
   }
   // Any fold re-anchors the growth baseline and clears the soft-reminder state: the
   // reminder module's one reset path.
   if (result.status === 'folded') await reminder.reset(session)
-  if (deps.idleFold) {
+  if (deps.idleFold && !(extra && extra.idleReport === false)) {
     try { await deps.idleFold.afterFold(session, result) } catch (error) { log('idle preheat report skipped: ' + message(error)) }
   }
   return result
@@ -850,11 +872,11 @@ function foldTool(deps) {
  * path: both run the exact `runFold` the tool does, `coldfold` only adds `{ cold: true }`.
  */
 function foldCommands(deps) {
-  // One fold at a time per session, shared by both commands: they bypass the tool
-  // scheduler (commands go straight through the registry), so without this a fast
-  // double invocation - hot then cold - would pay for two model summaries and hand
-  // the loser a misleading "conversation changed" error.
-  const folding = new Set()
+  // One fold at a time per session, shared by both commands and the direct idle
+  // preheat: they bypass the tool scheduler (commands go straight through the
+  // registry), so without this a fast double invocation - hot then cold - would pay
+  // for two model summaries and hand the loser a misleading "conversation changed".
+  const { folding } = deps
   const make = (name, description, cold) => ({
     name,
     description,

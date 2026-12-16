@@ -23,7 +23,7 @@ test('the client form block is generated from the descriptor (no hand drift)', (
 })
 
 test('DEFAULTS is derived one value per key', () => {
-  assert.equal(CONFIG_KEYS.length, 27)
+  assert.equal(CONFIG_KEYS.length, 28)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
   assert.equal(DEFAULTS.softGrowthRatio, 0.1)
   assert.equal(DEFAULTS.softGrowthCeiling, 100000)
@@ -34,13 +34,14 @@ test('DEFAULTS is derived one value per key', () => {
   assert.equal(DEFAULTS.slimSkipTools, '')
   assert.equal(DEFAULTS.idleFoldMode, 'off')
   assert.equal(DEFAULTS.idleFoldAfterMinutes, 0)
+  assert.equal(DEFAULTS.idleFoldWarmTrigger, 'session')
   assert.equal(DEFAULTS.idleFoldIncludeSubagents, false)
 })
 
 test('the knobs nobody touches by default live in the advanced group', () => {
   const groups = Object.fromEntries(clientGroups().map((group) => [group.label, group.fields.map((field) => field.key)]))
   assert.deepEqual(groups.advanced, ['protectMessages', 'noticeStep', 'halfForcedRatio', 'halfForcedCeiling', 'thresholdRatio', 'retainRatio', 'instructionDiff', 'instructionResyncEvery'])
-  assert.deepEqual(groups.idle, ['idleFoldMode', 'idleFoldAfterMinutes', 'idleFoldIncludeSubagents', 'summaryModel', 'summaryEffort'])
+  assert.deepEqual(groups.idle, ['idleFoldMode', 'idleFoldAfterMinutes', 'idleFoldWarmTrigger', 'idleFoldIncludeSubagents', 'summaryModel', 'summaryEffort'])
   assert.ok(!groups.folding.includes('noticeStep'), 'the re-remind step left the folding group')
   assert.ok(!groups.folding.includes('retainRatio'), 'the retained tail share left the folding group')
   assert.ok(!groups.folding.includes('thresholdRatio'), 'the compaction-engine threshold moved to advanced')
@@ -71,6 +72,11 @@ test('buildConfig clamps and coerces exactly as before', () => {
   assert.equal(buildConfig({ idleFoldMode: 'off', coldCompactAfterMinutes: 15 }).idleFoldMode, 'off')
   assert.equal(buildConfig({ idleFoldMode: 'WARM', idleFoldAfterMinutes: 7 }).idleFoldMode, 'warm')
   assert.equal(buildConfig({ idleFoldMode: 'warm', idleFoldAfterMinutes: 0 }).idleFoldAfterMinutes, 0)
+  // The warm fold's launcher: a free-form value is not a launcher, so it falls back
+  // to the old behaviour rather than to an empty string.
+  assert.equal(buildConfig({}).idleFoldWarmTrigger, 'session')
+  assert.equal(buildConfig({ idleFoldWarmTrigger: 'DIRECT' }).idleFoldWarmTrigger, 'direct')
+  assert.equal(buildConfig({ idleFoldWarmTrigger: 'plugin' }).idleFoldWarmTrigger, 'session')
 })
 
 test('a live getter entry is read through', () => {
@@ -129,6 +135,7 @@ test('the form field list covers exactly the descriptor keys', () => {
   assert.equal(fields.forceFoldAt.default, '80')
   assert.equal(fields.slimSpillSkipTools.default, 'read, glob')
   assert.equal(fields.slimSkipTools.default, '')
+  assert.equal(fields.idleFoldWarmTrigger.default, 'session')
   for (const f of clientFields()) {
     if (f.optional) { assert.equal(f.default, '', f.key + ' is an empty box, not a zero'); continue }
     if (f.kind === 'percent') assert.match(String(f.default), /^\d+(\.\d{1,2})?$/, f.key + ' shows the stored share in percent, to two decimals at most')

@@ -5,7 +5,10 @@
  * Everything here is pure or takes its clock and timers from the caller, so the
  * timing rules and the arithmetic can be read without a Host, a model, or a
  * real minute passing. index.js owns only the wiring: a session event arrives,
- * a live agent is looked up, and the message is handed to agent.followup.
+ * a live agent is looked up, and the preheat is started one of two ways: the
+ * synthetic message that wakes the session model (the default), or the injected
+ * fold itself (`idleFoldWarmTrigger: 'direct'`), which is the fold `/hotfold` runs
+ * with no focus.
  */
 
 export const CACHE_DROP_POINTS = 20
@@ -110,14 +113,17 @@ function isSubagent(session) {
  * The idle-preheat scheduler.
  *
  * It observes turn boundaries (through the session log's own events), arms one
- * timer per idle period, and on expiry wakes the session through agent.followup
- * with one English synthetic user message. It never calls the model itself: the
- * main session model gets the message, chooses its own focus and calls fold.
+ * timer per idle period, and on expiry starts the preheat. The default launcher
+ * wakes the session through agent.followup with one English synthetic user message
+ * and the main session model chooses its own focus and calls fold; the `direct`
+ * launcher runs that same fold through the `foldNow` dependency and writes no
+ * message - one request instead of a foreground turn, at the cost of the focus the
+ * model would have chosen.
  *
  * Per session state: the armed timer; whether the next turn is ours (the
  * preheat turn); and the attempt whose usage a successful fold must report back.
  */
-export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTimer, log = () => {}, tokenCount = () => 0, findAgent = () => undefined, makePreheatMessage, onWarning, } = {}) {
+export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTimer, log = () => {}, tokenCount = () => 0, findAgent = () => undefined, makePreheatMessage, onWarning, foldNow } = {}) {
   const states = new Map()
   const agents = new WeakMap()
 
@@ -145,6 +151,9 @@ export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTim
     state.dueAt = 0
   }
   const mode = () => String(cfg.idleFoldMode || 'off')
+  // Who starts the preheat: the session model (default, the original behaviour) or
+  // this module folding the session itself, with no focus.
+  const trigger = () => String(cfg.idleFoldWarmTrigger || 'session')
   const minutes = () => { const value = Math.floor(Number(cfg.idleFoldAfterMinutes) || 0); return value >= 1 ? value : 0 }
   const enabled = () => cfg.enabled !== false
   const allowed = (session) => cfg.idleFoldIncludeSubagents === true || !isSubagent(session)
@@ -188,12 +197,34 @@ export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTim
     if (state.preheatTurn !== null) return
     let agent = agents.get(session)
     if (!agent) { try { agent = findAgent(session) } catch { agent = undefined } }
-    if (!agent || typeof agent.followup !== 'function') { log('idle preheat skipped: no live agent to wake'); return }
+    const direct = trigger() === 'direct'
+    if (!agent || (!direct && typeof agent.followup !== 'function')) { log('idle preheat skipped: no live agent to wake'); return }
     if (agent.status === 'running') { log('idle preheat skipped: the session is running'); return }
     const total = Number(tokenCount(session)) || 0
     const floor = Number(cfg.minFoldTokens) || 0
     if (total < floor) { log('idle preheat skipped: below minFoldTokens (' + total + ' < ' + floor + ')'); return }
     const idle = Math.max(1, Math.round((now() - state.endedAt) / MINUTE_MS))
+    // The direct launcher: the fold runs here, in the background, and reports itself
+    // through afterFold/afterFoldError. A throw, a refusal or a fold already in
+    // flight is logged, and the idle period is spent either way.
+    if (direct) {
+      if (typeof foldNow !== 'function') { log('idle preheat (direct) skipped: no fold path is wired'); return }
+      // Set before the fold runs: afterFold/afterFoldError are called from inside it.
+      state.attempt = { at: now(), idle, direct: true }
+      try {
+        const result = await foldNow(session)
+        if (result && result.busy) { state.attempt = null; log('idle preheat (direct) skipped: a fold is already running in this session'); return }
+        log('idle preheat (direct) ' + String((result && result.status) || 'folded') + (result && result.reason ? ' (' + result.reason + ')' : ''))
+      } catch (error) {
+        // The wired foldNow reports through afterFoldError (which logs and clears
+        // the attempt); only a fold path that skipped that still speaks here.
+        if (state.attempt) {
+          state.attempt = null
+          log('idle preheat (direct) fold failed: ' + (error && error.message ? error.message : String(error)))
+        }
+      }
+      return
+    }
     const message = typeof makePreheatMessage === 'function' ? makePreheatMessage() : null
     if (!message || typeof message.id !== 'string' || !message.id) { log('idle preheat skipped: no message builder or id'); return }
     state.pendingPreheatId = message.id
@@ -252,7 +283,10 @@ export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTim
       if (event.type === 'turn/start') {
         disarm(state)
         state.preheatTurn = null
-        if (state.pendingPreheatId === null) {
+        // A direct fold's attempt lives until its own report (afterFold /
+        // afterFoldError): a turn opening while that request is in flight must
+        // not throw the verdict away.
+        if (state.pendingPreheatId === null && state.attempt && state.attempt.direct !== true) {
           state.attempt = null
         }
         return
@@ -267,14 +301,18 @@ export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTim
           return
         }
         state.pendingPreheatId = null
-        state.attempt = null
+        if (state.attempt && state.attempt.direct !== true) state.attempt = null
         arm(session, Number(event.time) || now())
       }
     },
     /** A fold landed or was refused through runFold: judge only the preheat attempt. */
-    async afterFold(session, result) {
+    async afterFold(session, result, fromDirect = false) {
       const state = states.get(session)
-      if (!state || !state.attempt || state.preheatTurn === null) return
+      if (!state || !state.attempt) return
+      // A fold is judged only when it is this idle period's preheat attempt: the
+      // confirmed preheat turn of the session launcher, or the direct fold that the
+      // launcher itself ran (fromDirect) - another fold's result must not steal it.
+      if (state.preheatTurn === null && !(state.attempt.direct === true && fromDirect === true)) return
       const attempt = state.attempt
       state.attempt = null
       if (result && result.status === 'folded' && result.warm === true && result.usage) {
@@ -287,15 +325,16 @@ export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTim
           log('idle preheat cache check passed')
         }
       } else if (result && result.status === 'folded') {
-        log('idle preheat fold was not a warm fold; no cache check')
+        log('idle preheat fold had no warm usage to judge; no cache check')
       } else {
         log('idle preheat fold did not land')
       }
     },
     /** A thrown fold: the preheat attempt is spent, no retry. */
-    afterFoldError(session, error) {
+    afterFoldError(session, error, fromDirect = false) {
       const state = states.get(session)
-      if (!state || !state.attempt || state.preheatTurn === null) return
+      if (!state || !state.attempt) return
+      if (state.preheatTurn === null && !(state.attempt.direct === true && fromDirect === true)) return
       state.attempt = null
       log('idle preheat fold failed: ' + (error && error.message ? error.message : String(error)))
     },

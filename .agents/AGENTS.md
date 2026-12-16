@@ -10,6 +10,7 @@
 | `—` | 2 | 2026-12-16 | `knowledge/dsh-minimum-release-age.md` |
 | `dsh-market` | 1 | 2026-12-16 | `knowledge/dsh-market-version-source.md` |
 | `plugin-cli` | 1 | 2026-12-16 | `knowledge/dsh-plugin-cli-order.md` |
+| `idle-fold` | 1 | 2026-12-16 | `knowledge/idle-preheat-fold.md` |
 | `prompt-cost` | 1 | 2026-12-16 | `knowledge/instruction-diff-cost-threshold.md` |
 | `release` | 2 | 2026-12-16 | `knowledge/release/` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |

@@ -139,6 +139,13 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   assert.equal(zh.idleFoldMode_cold, '闲置唤醒冷折叠')
   assert.equal(en.idleFoldMode_warm, 'Idle pre-warm fold')
   assert.equal(en.idleFoldMode_cold, 'Idle wake cold fold')
+  assert.equal(zh.idleFoldWarmTrigger_session, '会话模型发起（默认）')
+  assert.equal(zh.idleFoldWarmTrigger_direct, '插件直接发起')
+  assert.equal(en.idleFoldWarmTrigger_session, 'Session model (default)')
+  assert.equal(en.idleFoldWarmTrigger_direct, 'Plugin, directly')
+  // The launcher choice only means something for the warm mode: the hint has to say so.
+  assert.match(zh.idleFoldWarmTriggerHint, /只对闲置预热折叠有效/)
+  assert.match(en.idleFoldWarmTriggerHint, /For Idle pre-warm fold only/)
   // "Enter 0 to turn it off" was offered on fields whose floor is 100, 200 or 1000:
   // obeying it earned a second refusal. One sentence per kind of field.
   assert.match(zh.numberRequiredOff, /填 0/)
@@ -2061,9 +2068,14 @@ test('the idle fold setting is one ordered three-way choice with shared optional
   assert.equal(minutes.optional, true)
   assert.equal(minutes.default, '', 'no default: the box starts empty, not zero')
   assert.equal(field('idleFoldIncludeSubagents').default, false)
+  const trigger = field('idleFoldWarmTrigger')
+  assert.equal(trigger.kind, 'choice')
+  assert.deepEqual([...trigger.options], ['session', 'direct'], 'who starts the warm fold: the session model, or the plugin itself')
+  assert.equal(trigger.default, 'session', 'the old launcher stays the default')
   assert.equal(client.FIELDS.some((entry) => entry.key === 'coldCompactAfterMinutes'), false, 'the old key is not a visible field')
   const order = client.FIELDS.map((entry) => entry.key)
-  assert.ok(order.indexOf('idleFoldMode') < order.indexOf('idleFoldAfterMinutes') && order.indexOf('idleFoldAfterMinutes') < order.indexOf('idleFoldIncludeSubagents'))
+  assert.ok(order.indexOf('idleFoldMode') < order.indexOf('idleFoldAfterMinutes') && order.indexOf('idleFoldAfterMinutes') < order.indexOf('idleFoldWarmTrigger'), 'the launcher follows the idle time it belongs to')
+  assert.ok(order.indexOf('idleFoldWarmTrigger') < order.indexOf('idleFoldIncludeSubagents'))
   assert.ok(order.indexOf('idleFoldIncludeSubagents') < order.indexOf('summaryModel') && order.indexOf('summaryModel') < order.indexOf('summaryEffort'))
 })
 

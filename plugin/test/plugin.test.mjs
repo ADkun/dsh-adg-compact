@@ -1199,6 +1199,89 @@ test('agent/created re-arms a resumed idle session from its last turn/end', (t) 
   assert.ok(held.ms <= 5 * 60_000 && held.ms > 4 * 60_000, 'five of the ten minutes remain')
 })
 
+test('a direct idle preheat folds in the background and spends no foreground turn', async (t) => {
+  const calls = []
+  const events = []
+  const session = { id: 'idle-direct-sess', header: {}, surface: { nodes: [] }, get seq() { return events.length }, eventAt(i) { return events[i] } }
+  const agent = { session, status: 'idle', followup(message) { calls.push(message) } }
+  const lines = []
+  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldWarmTrigger: 'direct', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }), lines })
+  await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
+  const original = globalThis.setTimeout
+  let held = null
+  globalThis.setTimeout = (fn, ms) => { held = { fn, ms }; return { unref() {} } }
+  try { handlers.get('session/event')(session, { type: 'turn/end', time: Date.now(), data: { turn: 1 } }) } finally { globalThis.setTimeout = original }
+  assert.ok(held, 'the direct launcher arms the same idle timer')
+  await held.fn()
+  for (let i = 0; i < 6; i += 1) await Promise.resolve()
+  assert.equal(calls.length, 0, 'no synthetic user message, no foreground turn')
+  assert.match(lines.join('\n'), /idle preheat \(direct\) deferred/, 'the plugin ran the fold itself')
+})
+
+test('an idle preheat in flight and a typed /hotfold share one fold lock', async (t) => {
+  const events = []
+  const session = { id: 'idle-lock-sess', header: {}, surface: { nodes: [] }, get seq() { return events.length }, eventAt(i) { return events[i] } }
+  const agent = { session, status: 'idle', followup() {} }
+  const registered = new Map()
+  const commands = { register(definition) { registered.set(definition.name, definition); return () => registered.delete(definition.name) } }
+  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldWarmTrigger: 'direct', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }), commands })
+  await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
+  const original = globalThis.setTimeout
+  let held = null
+  globalThis.setTimeout = (fn, ms) => { held = { fn, ms }; return { unref() {} } }
+  try { handlers.get('session/event')(session, { type: 'turn/end', time: Date.now(), data: { turn: 1 } }) } finally { globalThis.setTimeout = original }
+  const pending = held.fn() // the preheat takes the lock before its first await
+  const refused = await registered.get('hotfold').handler({ agent, rawInput: '', signal: new AbortController().signal })
+  assert.equal(refused.kind, 'error', 'the person is told, not charged twice')
+  assert.match(refused.text, /already running/)
+  await pending
+})
+test('a direct preheat on a settled conversation writes the four compaction events with turn null', async (t) => {
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'step/start', data: { turn: 1, step: 1 } },
+    { type: 'system/message', data: { turn: 1, step: 1, message: { id: 'sys-1', role: 'system', content: [{ type: 'text', text: 'you are a tool' }], source: { kind: 'system-prompt' } } } },
+    { type: 'user/message', data: { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'we need a rust kernel for folding' }], source: { kind: 'user' } } },
+    { type: 'assistant/message', data: { turn: 1, step: 1, message: { id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: 'here is the plan, step by step' }], source: { kind: 'model', provider: 'deepseek', model: 'deepseek-chat' } } } },
+    { type: 'step/end', data: { turn: 1, step: 1 } },
+    { type: 'turn/end', data: { turn: 1 } },
+  ]
+  const TOKENS = [0, 0, 20, 6000, 6000, 0, 0]
+  const appends = []
+  let nextSeq = events.length
+  const session = {
+    id: 'idle-direct-e2e-sess', header: {},
+    get seq() { return nextSeq },
+    surface: { nodes: [2, 3, 4] },
+    eventAt(seq) { return events[seq] },
+    deriveEventMessage(event) { return event.data.message || event.data },
+    requestHeader() { return { config: { provider: 'deepseek', model: 'deepseek-chat' } } },
+    toolHistory() { return undefined },
+    append(type, data, options) { const event = { seq: nextSeq, type, data, options }; appends.push(event); events.push({ type, data }); nextSeq += 1; return { seq: event.seq } },
+  }
+  const meter = {
+    measure: () => ({ totalTokens: 12040, nodes: TOKENS.map((tokens, seq) => ({ seq, tokens })) }),
+    estimateMessage: () => 60,
+    contextPressure: () => ({ contextWindow: 100000 }),
+  }
+  const llm = { async *stream() { yield { type: 'text-delta', text: 'plan: ' }; yield { type: 'text-delta', text: 'a rust kernel does the bytes' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const agent = { session, status: 'idle', followup() { throw new Error('the direct launcher must not wake the model') } }
+  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldWarmTrigger: 'direct', idleFoldAfterMinutes: 10, minFoldTokens: 100, protectMessages: 1 }, { tokenMeter: meter, llm })
+  await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
+  const original = globalThis.setTimeout
+  let held = null
+  globalThis.setTimeout = (fn, ms) => { held = { fn, ms }; return { unref() {} } }
+  try { handlers.get('session/event')(session, { type: 'turn/end', time: Date.now(), data: { turn: 1 } }) } finally { globalThis.setTimeout = original }
+  await held.fn()
+  for (let i = 0; i < 20; i += 1) await Promise.resolve()
+  const types = appends.map((entry) => entry.type)
+  assert.ok(types.includes('compaction/start') && types.includes('compaction/summary') && types.includes('compaction/end'), 'the four-part bracket landed: ' + types.join(','))
+  assert.ok(appends.some((entry) => entry.type === 'user/message' && entry.data.source && entry.data.source.kind === 'compact-checkpoint'), 'the checkpoint note is the only user message written')
+  assert.equal(appends.find((entry) => entry.type === 'compaction/start').data.turn, null, 'a settled fold names no turn')
+  assert.equal(appends.find((entry) => entry.type === 'compaction/end').data.turn, null)
+  assert.equal(appends.some((entry) => entry.type === 'user/message' && entry.data.source && entry.data.source.form === 'idle-preheat'), false, 'no synthetic preheat message')
+})
+
 
 // ------------------------------------------------------------ the composer ledger
 //

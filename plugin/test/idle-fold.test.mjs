@@ -54,6 +54,7 @@ function controller(cfg, clock, more = {}) {
     findAgent: more.findAgent || (() => undefined),
     makePreheatMessage: more.makePreheatMessage || (() => ({ id: 'preheat-msg', role: 'user', content: [{ type: 'text', text: renderIdlePreheat() }], source: { kind: 'dsh-adg-compact', form: 'idle-preheat' } })),
     onWarning: more.onWarning || (() => {}),
+    foldNow: more.foldNow,
   })
 }
 
@@ -342,4 +343,115 @@ test('a failed or non-warm preheat fold never reports a cache warning', async ()
 test('the preheat prompt is one English line, with no idle-time preface', () => {
   assert.equal(renderIdlePreheat(), 'call the fold tool once now with a focus you choose, and do nothing else.')
   assert.doesNotMatch(renderIdlePreheat(), /idle|expired|[\u4e00-\u9fff]/i)
+})
+
+// ------------------------------------------------- the direct (background) launcher
+//
+// `idleFoldWarmTrigger: 'direct'` runs the same fold `/hotfold` runs, from the timer,
+// instead of spending a foreground turn on a synthetic user message. Everything the
+// idle period promises - once per period, no retry, the cache judgement - is unchanged.
+
+const directCfg = (over = {}) => warmCfg({ idleFoldWarmTrigger: 'direct', ...over })
+
+function armed(ctl, session, clock) {
+  ctl.observe(session, { type: 'turn/end', time: clock.now(), data: { turn: 1 } })
+  assert.equal(clock.timers.length, 1, 'the idle period is armed')
+}
+
+test('a direct warm preheat runs the fold itself and writes no synthetic user message', async () => {
+  const clock = fakeClock(1_000_000)
+  const session = fakeSession()
+  const agent = fakeAgent(session)
+  const folded = []
+  const ctl = controller(directCfg(), clock, { foldNow: async (target) => { folded.push(target); return { status: 'folded' } } })
+  ctl.learnAgent(agent)
+  armed(ctl, session, clock)
+  clock.advance(10 * 60_000)
+  await clock.timers[0].fn(); await flush()
+  assert.deepEqual(folded, [session], 'the plugin folds the session in the background')
+  assert.equal(agent.sent.length, 0, 'no foreground turn is spent on a synthetic message')
+  assert.equal(clock.timers.length, 1, 'the period is spent: nothing re-arms until the next turn/end')
+  ctl.observe(session, { type: 'turn/start', data: { turn: 2 } })
+  ctl.observe(session, { type: 'turn/end', time: clock.now(), data: { turn: 2 } })
+  assert.equal(clock.timers.length, 2, 'a later real turn opens a fresh idle period')
+})
+
+test('a direct preheat that throws, defers or finds a fold in flight is logged and never retried', async () => {
+  const cases = [
+    { folder: async () => { throw new Error('summary failed') }, want: /idle preheat \(direct\) fold failed: summary failed/ },
+    { folder: async () => ({ status: 'deferred', reason: 'nothing_foldable' }), want: /idle preheat \(direct\) deferred/ },
+    { folder: async () => ({ busy: true }), want: /idle preheat \(direct\) skipped: a fold is already running in this session/ },
+  ]
+  for (const { folder, want } of cases) {
+    const clock = fakeClock(1_000_000)
+    const session = fakeSession()
+    const lines = []
+    const ctl = controller(directCfg(), clock, { log: (line) => lines.push(line), foldNow: folder })
+    const agent = fakeAgent(session)
+    ctl.learnAgent(agent)
+    armed(ctl, session, clock)
+    clock.advance(10 * 60_000)
+    await clock.timers[0].fn(); await flush()
+    assert.match(lines.join('\n'), want)
+    assert.equal(clock.timers.length, 1, 'no retry, no re-arm')
+    assert.equal(agent.sent.length, 0, 'the foreground turn is never spent')
+  }
+})
+
+test('a direct preheat fold is still judged for a cache drop, against the last five prior shares', async () => {
+  const clock = fakeClock(1_000_000)
+  const session = fakeSession([
+    { type: 'turn/end', time: 1_000_000, data: { turn: 1 } },
+    { type: 'assistant/message', data: { usage: usage(100, 900) } },
+  ])
+  const warnings = []
+  const result = { status: 'folded', warm: true, usage: usage(800, 200), summarySeq: 2, promptTokens: 120 }
+  const ctl = controller(directCfg(), clock, { foldNow: async () => result, onWarning: async (_s, v) => warnings.push(v) })
+  ctl.learnAgent(fakeAgent(session))
+  armed(ctl, session, clock)
+  clock.advance(10 * 60_000)
+  await clock.timers[0].fn(); await flush()
+  // runFold reports the result back to the idle module; a direct fold is the same fold.
+  await ctl.afterFold(session, result, true)
+  assert.equal(warnings.length, 1, 'the direct launcher is judged like the session launcher')
+  assert.ok(warnings[0].actual <= 20.01 && warnings[0].actual >= 19.99)
+  assert.equal(warnings[0].mean5, 90)
+  await ctl.afterFold(session, result, true)
+  assert.equal(warnings.length, 1, 'one attempt, one verdict')
+})
+
+test('a foreign fold report cannot consume the direct attempt, and a turn does not clear it', async () => {
+  const clock = fakeClock(1_000_000)
+  const session = fakeSession([
+    { type: 'turn/end', time: 1_000_000, data: { turn: 1 } },
+    { type: 'assistant/message', data: { usage: usage(100, 900) } },
+  ])
+  const warnings = []
+  const result = { status: 'folded', warm: true, usage: usage(800, 200), summarySeq: 2, promptTokens: 120 }
+  const ctl = controller(directCfg(), clock, { foldNow: async () => result, onWarning: async (_s, v) => warnings.push(v) })
+  ctl.learnAgent(fakeAgent(session))
+  armed(ctl, session, clock)
+  clock.advance(10 * 60_000)
+  await clock.timers[0].fn(); await flush()
+  // A fold that is not the direct launcher's own report must not consume the attempt.
+  await ctl.afterFold(session, { ...result, usage: usage(50, 950) }, false)
+  assert.equal(warnings.length, 0, 'a foreign fold report is ignored')
+  // The user comes back while the direct request is in flight: the attempt survives.
+  ctl.observe(session, { type: 'turn/start', data: { turn: 2 } })
+  await ctl.afterFold(session, result, true)
+  assert.equal(warnings.length, 1, 'the attempt outlived the turn opening and judged its own fold')
+})
+
+test('the session launcher is the default: it wakes the model and never folds in the background', async () => {
+  const clock = fakeClock(1_000_000)
+  const session = fakeSession()
+  const agent = fakeAgent(session)
+  let folded = 0
+  const ctl = controller(warmCfg({ idleFoldWarmTrigger: 'session' }), clock, { foldNow: async () => { folded += 1; return { status: 'folded' } } })
+  ctl.learnAgent(agent)
+  armed(ctl, session, clock)
+  clock.advance(10 * 60_000)
+  await clock.timers[0].fn(); await flush()
+  assert.equal(agent.sent.length, 1, 'the model is woken with the synthetic message')
+  assert.equal(folded, 0, 'the plugin does not fold behind the model')
 })
