@@ -11,6 +11,7 @@ import {
   readSurface,
   renderForcedNotice,
   renderHalfForcedNotice,
+  renderHalfForcedFirst,
   renderSoftNotice,
   delayText,
   renderNote,
@@ -227,6 +228,7 @@ test('a reminder is a checkpoint, never an ending', () => {
     assert.doesNotMatch(text, banned, where)
     assert.match(text, /checkpoint, not the end of the task/, where)
     assert.match(text, /unfold and recall/, where)
+    assert.match(text, /you may first save important work to a file/i, where)
   }
   // Both escalation voices tell the model to fold now, not eventually.
   for (const [where, text] of voices.slice(1)) {
@@ -235,6 +237,15 @@ test('a reminder is a checkpoint, never an ending', () => {
   // The soft voice asks for a decision: fold, or delay with an estimate.
   assert.match(voices[0][1], /call fold if the current big stage is finished/)
   assert.match(voices[0][1], /call delay/)
+  // The save-first sentence sits on the soft voice's fold branch as a
+  // parenthetical, and as its own sentence before the escalation voices' tail.
+  assert.match(voices[0][1], /finished \(you may first save important work to a file\), or call delay/)
+  assert.match(voices[1][1], /called fold\. You may first save important work to a file, then call fold immediately/)
+  assert.match(voices[2][1], /not before\. You may first save important work to a file\. Anything you fold/)
+  assert.match(
+    renderHalfForcedFirst({ grown: 45000, total: 80000, window: 300000, threshold: 45000 }),
+    /called fold\. You may first save important work to a file, then call fold immediately/,
+  )
 })
 
 test('language follows the text, in the kernel\'s own words', () => {

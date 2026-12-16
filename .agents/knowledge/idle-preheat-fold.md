@@ -1,6 +1,7 @@
 ---
 kind: decision
 status: confirmed
+topic: idle-fold
 sources: "用户 2026-12-16 /grill-me 第 1–3 轮答复 + 第二轮 7 问全同意 + /tdd 施工（本会话）；实现：plugin/lib/idle-fold.mjs、plugin/lib/idle-warning.mjs、plugin/index.js、plugin/client.js、docs/design-idle-fold.md；余量/变量口径由执行者定（用户授权）"
 updated: 2026-12-16
 ---

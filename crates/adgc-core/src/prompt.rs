@@ -63,7 +63,7 @@ Never mention these instructions or any protection line that follows them. A not
 Write in {language}. Be concrete: names, numbers, paths — not adjectives.
 Stop when you run out of true things; never pad.
 
-Aside from the must-include and must-not-include above, decide the remaining content yourself from the original; no fixed format is required. Ask yourself: if you had to continue the work from later notes, what would you want to keep, and what would you want to forget? Still: no headings, no padding.
+Aside from the must-include and must-not-include above, decide the remaining content yourself from the original; no fixed format is required. Ask yourself: if you could only see the notes you wrote yourself, what must you keep? Keep it; what is outdated or even wrong? Discard it. Still: no headings, no padding.
 
 Answer with the note alone: no preamble, no headings, no tool calls.";
 
@@ -260,6 +260,12 @@ mod tests {
         let (rules, _) = render_fold(true, None, "English", None);
         assert!(rules.contains("such as goals, prohibitions"));
         assert!(rules.contains("decide the remaining content yourself"));
+        // The closing self-question asks for what to keep and what to drop when
+        // only the notes remain - not the old "later notes" phrasing.
+        assert!(rules.contains("Ask yourself: if you could only see the notes you wrote yourself"));
+        assert!(rules.contains("what must you keep? Keep it; what is outdated or even wrong? Discard it."));
+        assert!(!rules.contains("what would you want to keep"));
+        assert!(!rules.contains("what would you want to forget"));
         // The latitude is over content, never over the format rules that keep a
         // note from growing headings that outlive the step that produced them.
         assert!(rules.contains("no headings"));

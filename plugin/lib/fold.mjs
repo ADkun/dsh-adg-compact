@@ -544,7 +544,7 @@ export function renderHalfForcedNotice({ n, grown, total, window, threshold }) {
     : ', at the ' + fmt(threshold) + '-token mark.'
   return 'Reminder ' + n + ' (half-forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
     ' This is the second reminder, and scheduling is now closed - do not call delay. ' +
-    'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold, then call fold immediately and carry on with your work. ' +
+    'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold. You may first save important work to a file, then call fold immediately and carry on with your work. ' +
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
@@ -558,7 +558,7 @@ export function renderHalfForcedFirst({ grown, total, window, threshold }) {
     : ', at the ' + fmt(threshold) + '-token mark.'
   return 'Reminder 1 (half-forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
     ' Soft reminders are off because a fixed half-forced threshold is configured, so scheduling is closed - do not call delay. ' +
-    'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold, then call fold immediately and carry on with your work. ' +
+    'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold. You may first save important work to a file, then call fold immediately and carry on with your work. ' +
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
@@ -572,7 +572,7 @@ export function renderForcedNotice({ n, grown, total, window, threshold }) {
     : ', at the ' + fmt(threshold) + '-token mark.'
   return 'Reminder ' + n + ' (forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
     ' You have been reminded ' + n + ' times without folding. ' +
-    'Folding is a checkpoint, not the end of the task: if the stage you are on is finished, call fold now; if it needs a few more steps, take those steps and call fold immediately - then start the next stage, not before. ' +
+    'Folding is a checkpoint, not the end of the task: if the stage you are on is finished, call fold now; if it needs a few more steps, take those steps and call fold immediately - then start the next stage, not before. You may first save important work to a file. ' +
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
@@ -593,7 +593,7 @@ export function renderSoftNotice({ n, grown, total, window }) {
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
   return 'Soft reminder ' + n + ': context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + '. ' +
-    'This is a checkpoint you must answer now - call fold if the current big stage is finished, or call delay with how much of it is done (1-100%). ' +
+    'This is a checkpoint you must answer now - call fold if the current big stage is finished (you may first save important work to a file), or call delay with how much of it is done (1-100%). ' +
     'Do not continue without one of these two: if you ignore this reminder, the next one comes as a half-forced reminder and you will no longer be able to schedule it. ' +
     'Folding is a checkpoint, not the end of the task - unfold and recall bring everything back.'
 }
