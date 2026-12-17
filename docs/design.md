@@ -2,7 +2,7 @@
 title: dsh-adg-compact 模块设计
 owner: adg
 status: current
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-18
 ---
 
 # dsh-adg-compact 设计
@@ -217,13 +217,13 @@ stateDiagram-v2
 | R1 | 折叠必须写全四件套，顺序不可换 | [机检] fold-e2e 的「the log this plugin writes is a log the platform can load」 | 真机上翻过一次：只写 summary 不写 start，会话第二次打不开 |
 | R2 | 先摘要、再归档、后替换 | [机检] fold-e2e 的「a failed summary writes neither an event nor a block」 | 早期先归档后摘要，失败留下无人引用的孤儿块 |
 | R3 | 影子计价用启发式，不用路由价 | [机检] fold-e2e 对 `shadowedTokenCount` 的断言 | 用路由价时压力表少算，一张图差近 950 token |
-| R4 | 工具结果只改 `content`，`value` 不动 | [机检] plugin 的削结果用例 + 平台断言 | `assertToolResultRewrite`：程序化调用方要拿完整值 |
+| R4 | 工具结果只改 `content`，`value` 不动；本插件能辨认来源的**逐行 / 逐字符**削必须可恢复（行 / 字符区间把手；单行结构化 JSON 的结构收缩在 PTC 下仍属已知限制，见 design-slimming） | [机检] plugin 的削结果用例 + 平台断言 | `assertToolResultRewrite`：程序化调用方要拿完整值 |
 | R5 | 摘要请求 120 s 上限，超时不动会话 | [机检] summarise 的超时用例 | 真机一次 fold 卡 5 分钟：上游 ECONNRESET、摘要继承了会话的高思考强度、还要重放 8.5 万 token |
 | R6 | 内核必须 stage 到工作区外再运行 | [机检] stage 的四个用例 | 真机 EXITED「拒绝访问」：同一份字节放工作区外就正常 |
 | R7 | 提醒只指位置，不说收工 | [机检] fold 的"检查点不是收工"用例 | 用户指出旧文案会让模型提前收尾；两版文案各跑一次真机对照 |
 | R8 | 热路必须原样重放会话前缀 | [机检] summarise 的"用自己的请求"用例 | 前缀缓存只在请求前缀逐字节相同时命中，差一个工具表就全价 |
 | R9 | 冷路只带三样（规则、区间、指令）；热路只加一条新消息，绝不掺入别的插件的注入 | [机检] summarise 的注入过滤与热路形状用例 | 用户要求：系统提示词曾被别的插件注入污染；冷路多带工具、热路多一点前缀差别，都会打掉缓存 |
-| R10 | 减重永不碰报错、非零退出、检索类工具与 `skill` 整份指令 | [机检] plugin 的"失败命令保留输出"用例 | 模型正要读的东西不该被削 |
+| R10 | 减重永不碰报错、非零退出、检索类工具与 `skill` 整份指令（**直接工具调用**）；PTC 下经 `run_code` 呈现时这些豁免按工具名不命中，改以可恢复坐标（`L` / `C` 把手）补偿，来源不可辨认的第三方工具属已知限制（见 design-slimming 的 PTC 节） | [机检] plugin 的"失败命令保留输出"用例 | 模型正要读的东西不该被削 |
 | R11 | 不改 system 头、不改工具规范值 | [机检] 平台断言 | 平台契约：system 头只能被 `system/message` 覆盖 |
 | R12 | 块在会话存在期间不可删、id 不可复用；会话被永久删除后其整卷归档可清（R24） | [评] | 历史笔记里写着块号，删了就等于把 `unfold` 的把手打折；但会话日志已不存在时笔记无处可读，整卷归档只是死重量 |
 | R13 | 内核严格串行，超时即杀进程 | [机检] kernel 的"停止应答的内核被杀掉"与"两个调用排队"用例 | 楔住的子进程会让之后的每一步都等 120 s |
@@ -233,7 +233,7 @@ stateDiagram-v2
 | R17 | 更新服务缺席不影响插件 | [机检] update 的"the update service stays quiet where the host publishes none" | Remote 只是可选挂载，不能成为插件启动的前置条件 |
 | R18 | 增长基线落归档库，同会话跨重启 / 重载续算，绝不归零；分叉与子代理以自身 token 起算、不继承 | [机检] plugin 的重启续算 + 分叉/子代理**不**继承用例；fold-e2e 折后续算 | 曾只存内存 `WeakMap`，重启即归零，长会话的增长悄悄从头算起 |
 | R19 | 工具输出暂存分表（`tool_spill`）分根（`payload-spill/`），绝不进 `blocks`；`recall` 只搜 `blocks`、`budget`/`stats` 只数 `blocks` | [机检] plugin「a lossy bash result spills its original and unfold reads it back」「a read result is trimmed but never spilled」；独立 e2e 的 search/stats 断言 | 同表会让工具输出被迫「永不删」（违清理需求或违 R12）；分表后按龄清理不碰折叠原文 |
-| R20 | 工具输出减重：lossless 恒做、lossy 门槛默认 8192、尽量保留到门槛（最少分片、优先剥大块，标记成本计入取舍）；generic 按头尾比例兜底；碎片过多（>32 段省略）时退为连续头尾（1 段）——成功结果一律达门槛，真正的失败结果（isError/非零退出/检索）永不削；切口标记由内核写「省略量 + 机器描述符」、JS 就地渲染为内联取回把手（内核 origin 映射回原文行号，`L` 给 from_line/to_line 精确子区间；派生缓冲区退块级整取；不再于内容末尾追加） | [机检] `adgc` 的 `slim::tests::a_big_log_keeps_its_middle_error_and_lands_near_the_budget`、`repeated_short_lines_collapse_without_a_length_floor`、`code_shape_lands_under_the_threshold`、`table_shape_lands_under_the_threshold`、`a_wide_pretty_json_dump_lands_under_the_threshold`、`a_huge_stderr_tail_is_bounded`、`a_table_over_the_threshold_is_trimmed_not_returned_whole`；plugin 的削结果用例 | 削太狠会让模型为看一眼全貌多跑几轮；早先固定头尾+过切、代码/表格/宽 JSON/超大 stderr 形状超门槛却裁不动 |
+| R20 | 工具输出减重：lossless 恒做、lossy 门槛默认 8192、尽量保留到门槛（最少分片、优先剥大块，标记成本计入取舍）；generic 按头尾比例兜底；碎片过多（>32 段省略）时退为连续头尾（1 段）——成功结果一律达门槛，真正的失败结果（isError/非零退出/检索）永不削；切口标记由内核写「省略量 + 机器描述符」、JS 就地渲染为内联取回把手（内核 origin 映射回原文行号，`L` 给 from_line/to_line 精确子区间；派生缓冲区退块级整取；`C` 给原文行号＋行内字符区间，`unfold` 按页取回（单页上限 ⌊0.8×门槛⌋ 字符、回 `next_char`）；不再于内容末尾追加） | [机检] `adgc` 的 `slim::tests::a_big_log_keeps_its_middle_error_and_lands_near_the_budget`、`repeated_short_lines_collapse_without_a_length_floor`、`code_shape_lands_under_the_threshold`、`table_shape_lands_under_the_threshold`、`a_wide_pretty_json_dump_lands_under_the_threshold`、`a_huge_stderr_tail_is_bounded`、`a_table_over_the_threshold_is_trimmed_not_returned_whole`；plugin 的削结果用例 | 削太狠会让模型为看一眼全貌多跑几轮；早先固定头尾+过切、代码/表格/宽 JSON/超大 stderr 形状超门槛却裁不动 |
 | R21 | recall 命中按块时间升序（最新在最后）并带本地时间戳；笔记头带「摘要于」时间 | [机检] `adgc-store` 的 `search_returns_context_and_cursor`（断言 Hit.created_at>0；升序由 blocks 的 ORDER BY created_at 保证）；`fold.test`「a note carries its summary time」 | 新、旧信息无时间标记时模型分不清谁过时；升序+时间戳让它一眼判新旧而无需删块 |
 | R22 | 折叠状态条只报内存里的现值，不写日志、不改 surface；折叠日志语义不为 UI 让步（start 仍在摘要之后） | [机检] fold-e2e 的四事件与平台校验用例仍绿；news 的存储与降级用例 | 状态条最容易诱人把 start 提前好让 UI 有进度；提前写 start 在模型调用崩溃时会留悬挂 start，被平台读成压缩锁 |
 | R23 | 会话台账独立成表、独立成槽（`session_stats` / `slot: stats`），绝不与增长基线共用一列；只记真正发生的动作、口径与横幅同源 | [机检] kernel 的「the growth baseline and the ledger are two slots…」；stats 的存取与降级用例；plugin 的削瘦入账与重载读回；fold-e2e 的折后读数与拒绝不记 | 基线会被重锚下调而计数只增；挤进一个 blob 时先写的一方会被另一方悄悄覆盖（需求当初的验收判据⑥就是要它别覆盖增长基线） |

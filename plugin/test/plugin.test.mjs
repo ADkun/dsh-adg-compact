@@ -188,7 +188,7 @@ const TOOL_CONTRACTS = {
     }
   },
   unfold: {
-    description: 'Read back verbatim what fold archived or what a tool spilled. Use it when you think what you need has been folded or trimmed away. Ask for one line range on a long block rather than the whole thing.',
+    description: 'Read back verbatim what fold archived or what a tool spilled. Use it when you think what you need has been folded or trimmed away. Ask for one line range on a long block rather than the whole thing. A single over-long line is paged by char: a char cut names from_line plus char_from/char_to, and you keep calling from the returned next_char until it is absent.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -204,6 +204,14 @@ const TOOL_CONTRACTS = {
         to_line: {
           type: 'integer',
           description: 'Last line to read, inclusive. Optional.'
+        },
+        char_from: {
+          type: 'integer',
+          description: 'Within the single line from_line: the 0-based char to start at. A char-cut handle names this.'
+        },
+        char_to: {
+          type: 'integer',
+          description: 'Within that line: the char to stop before (exclusive). A char-cut handle names this.'
         }
       },
       required: [
@@ -236,6 +244,22 @@ const TOOL_CONTRACTS = {
         },
         to_line: {
           type: 'integer'
+        },
+        char_from: {
+          type: 'integer',
+          description: 'First char of this page within its line (char mode).'
+        },
+        char_to: {
+          type: 'integer',
+          description: 'Within that line, the end of the requested range (char mode). Echo it back with char_from to read the next page.'
+        },
+        total_chars: {
+          type: 'integer',
+          description: 'Chars in the line (char mode).'
+        },
+        next_char: {
+          type: 'integer',
+          description: 'Pass as char_from for the next page; absent when the range is fully read.'
         }
       },
       required: [
@@ -756,6 +780,114 @@ test('a character cut with nowhere to archive it is handed back whole', async (t
   const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
   assert.equal(decision.content[0].text, wide)
   assert.doesNotMatch(decision.content[0].text, /chars elided/)
+})
+
+test('a character cut names a char range that pages the original back, never a dead end', async (t) => {
+  // The PTC defect: unfold returns the whole line, inspect re-cuts it, a new block
+  // appears - a loop that never reaches the original. The cut must instead hand back
+  // a coordinate (line + char range) that pages the archived original one slice at a time.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const line = '中'.repeat(3000) // one 3000-char CJK line: ~3000 tokens, over the 1000 threshold
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-char-range-1' } } }
+  const result = { isError: false, value: { logs: [line] }, content: [{ type: 'text', text: line }] }
+  const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  const m = shown.match(/unfold (b[0-9a-z]+) from_line (\d+) char_from (\d+) char_to (\d+)/)
+  assert.ok(m, 'the char cut must name a line and a char range to page back: ' + shown)
+  const [, block, fromLine, charFrom, charTo] = m
+  assert.equal(fromLine, '1', 'the huge line is line 1')
+  assert.equal(Number(charFrom), 260, 'the elided middle starts after the 260-char head')
+  assert.equal(Number(charTo), 2900, 'and ends before the 100-char tail (3000 - 100)')
+
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-char-range-1' } }, signal: new AbortController().signal }
+  let got = await unfold.execute({ block, from_line: Number(fromLine), char_from: Number(charFrom), char_to: Number(charTo) }, sess)
+  assert.equal(got.found, true)
+  assert.ok(got.text.length > 0, 'the first page is non-empty')
+  assert.equal(got.text, line.slice(260, 260 + got.text.length), 'the page is the exact original slice, not a 360-char fragment')
+  let rebuilt = got.text
+  let guard = 0
+  while (got.next_char != null && guard++ < 100) {
+    got = await unfold.execute({ block, from_line: Number(fromLine), char_from: got.next_char, char_to: Number(charTo) }, sess)
+    rebuilt += got.text
+  }
+  assert.equal(rebuilt, line.slice(260, 2900), 'paging the char range reconstructs the exact elided middle')
+})
+
+test('a paged char slice fits under the threshold, so inspecting it is not cut again', async (t) => {
+  // The self-cap is what makes recovery not depend on the model's discipline: a page
+  // is small enough that putting it back in a run_code result is not cut, so the
+  // fetch->inspect loop converges instead of re-cutting forever.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const line = '中'.repeat(3000)
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-char-range-2' } } }
+  const result = { isError: false, value: { logs: [line] }, content: [{ type: 'text', text: line }] }
+  const shown = (await slim(exec, result, async () => ({ kind: 'accept' }))).content[0].text
+  const m = shown.match(/unfold (b[0-9a-z]+) from_line (\d+) char_from (\d+) char_to (\d+)/)
+  assert.ok(m)
+  const [, block, fromLine, charFrom, charTo] = m
+  const unfold = tools.get('unfold')
+  const page = (await unfold.execute({ block, from_line: Number(fromLine), char_from: Number(charFrom), char_to: Number(charTo) }, { agent: { session: { id: 'sess-char-range-2' } }, signal: new AbortController().signal })).text
+  // Feed the page back through the slim pipeline exactly as a PTC inspect would.
+  const exec2 = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-char-range-2b' } } }
+  const again = await slim(exec2, { isError: false, value: { logs: [page] }, content: [{ type: 'text', text: page }] }, async () => ({ kind: 'accept' }))
+  assert.equal(again.content, undefined, 'the page is under the threshold, so nothing is cut and the result is untouched')
+})
+
+test('a char cut on a line with ANSI control codes pages back the text that was shown', async (t) => {
+  // The C range is measured on the line AS SHOWN (ANSI/CR stripped). unfold normalizes the
+  // raw archived line the same way before slicing, so the paged middle is exactly the clean
+  // text the model saw - not the raw bytes, and not shifted by the escape-prefix length.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const clean = '0123456789'.repeat(800) // 8000 chars, the stripped body
+  const line = '\u001b[31m' + clean + '\u001b[0m'
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-ansi-1' } } }
+  const result = { isError: false, value: { logs: [line] }, content: [{ type: 'text', text: line }] }
+  const shown = (await slim(exec, result, async () => ({ kind: 'accept' }))).content[0].text
+  const m = shown.match(/unfold (b[0-9a-z]+) from_line (\d+) char_from (\d+) char_to (\d+)/)
+  assert.ok(m, 'an ANSI-bearing long line must still get a char-range handle: ' + shown)
+  const [, block, fromLine, charFrom, charTo] = m
+  assert.equal(Number(charFrom), 260)
+  assert.equal(Number(charTo), 7900, 'the range is measured on the normalized line (8000 - 100)')
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-ansi-1' } }, signal: new AbortController().signal }
+  let got = await unfold.execute({ block, from_line: Number(fromLine), char_from: Number(charFrom), char_to: Number(charTo) }, sess)
+  let rebuilt = got.text
+  let guard = 0
+  while (got.next_char != null && guard++ < 100) {
+    got = await unfold.execute({ block, from_line: Number(fromLine), char_from: got.next_char, char_to: Number(charTo) }, sess)
+    rebuilt += got.text
+  }
+  assert.equal(rebuilt, clean.slice(260, 7900), 'the paged middle is the clean text shown, not shifted raw bytes')
+})
+
+test('a long line ending in a bare carriage return pages back its middle', async (t) => {
+  // line_body strips trailing CR/LF before strip_controls; the reader must too, or a bare
+  // trailing CR looks like a cursor-return to an empty tail and the middle comes back empty.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const clean = 'X'.repeat(6000)
+  const line = clean + '\r'
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-cr-end' } } }
+  const result = { isError: false, value: { logs: [line] }, content: [{ type: 'text', text: line }] }
+  const shown = (await slim(exec, result, async () => ({ kind: 'accept' }))).content[0].text
+  const m = shown.match(/unfold (b[0-9a-z]+) from_line (\d+) char_from (\d+) char_to (\d+)/)
+  assert.ok(m, 'a bare-CR-ended long line must still get a char-range handle: ' + shown)
+  const [, block, fromLine, charFrom, charTo] = m
+  assert.equal(Number(charTo), 5900, 'total is 6000 (trailing CR is a line ending, not content)')
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-cr-end' } }, signal: new AbortController().signal }
+  let got = await unfold.execute({ block, from_line: Number(fromLine), char_from: Number(charFrom), char_to: Number(charTo) }, sess)
+  let rebuilt = got.text
+  let guard = 0
+  while (got.next_char != null && guard++ < 100) {
+    got = await unfold.execute({ block, from_line: Number(fromLine), char_from: got.next_char, char_to: Number(charTo) }, sess)
+    rebuilt += got.text
+  }
+  assert.equal(rebuilt, clean.slice(260, 5900), 'the middle pages back fully, not empty')
 })
 
 test('a run_code result is trimmed chunk by chunk, and its value is left whole', async (t) => {

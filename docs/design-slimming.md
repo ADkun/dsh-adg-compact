@@ -2,7 +2,7 @@
 title: 工具输出减重（Slim）设计
 owner: adg
 status: current
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-18
 ---
 
 # 工具输出减重（Slim）
@@ -14,11 +14,12 @@ last_reviewed: 2026-12-12
 `slim` 一次调用把每个裁剪单元作一条 item 放帧头（`id`、`len` = 该单元 UTF-8 字节数、可选 `exit_code` / `is_recall`），把各单元字节按序拼接放 payload；内核按 `len` 顺序切 payload，回每条单元一个 outcome（`mode` / `before` / `after` / `char_cut`，被削的再带 `len`），并把被削单元的字节按序拼回 payload。这套「顺序 / `len` 是字节数 / `none` 不占字节」的契约收在 `plugin/lib/slim-protocol.mjs` 两个纯函数：`slimRequest(units, { exitCode, recall })` 负责编码，`slimDecode(body, payload, count)` 负责解码（`id` 与索引不符、`len` 越界、数量或 `mode` 不符都抛，调用方据此跳过这次裁剪而不是拼错字节）。职责分居两侧：削到哪、是否行内 `char_cut` 由内核定；`spill` / 整行退回 / 恢复提示这套处置由 JS 定（只有它知道 session 与免暂存清单）。`is_error` 是内核的后备开关（错误不削），但 JS 侧失败已在入口 `result.isError` 整体拦下，故目前从不逐条下发。
 
 ## 切口标记（模型可见）
-- **分工**：内核只写「切了什么」——一段英文前缀（`… N lines elided …` / `… N chars elided …` / `… N more items …`）紧跟一个机器描述符 `\uE000<kind>:<fields>\uE001`（kind：`L` 原文行范围、`B` 仅块号（派生缓冲区，无原文行号）、`C` 省略字符数、`I` items、`S` 字符串字数；私用区字符，能穿过字节载荷与 JSON 字符串）。**取回提示与最终样式由 JS 渲染**（`index.js` 的 `renderCutMarkers`）——拿得到块号就按 kind 补块号/子区间、拿不到就退回重读或原括号，与「spill / 整行退回 / 恢复提示归 JS」的分工一致。
+- **分工**：内核只写「切了什么」——一段英文前缀（`… N lines elided …` / `… N chars elided …` / `… N more items …`）紧跟一个机器描述符 `\uE000<kind>:<fields>\uE001`（kind：`L` 原文行范围、`B` 仅块号（派生缓冲区，无原文行号）、`C` 原文行号＋省略字符区间 `[from,to)`＋总字数、`I` items、`S` 字符串字数；私用区字符，能穿过字节载荷与 JSON 字符串）。**取回提示与最终样式由 JS 渲染**（`index.js` 的 `renderCutMarkers`）——拿得到块号就按 kind 补块号/子区间、拿不到就退回重读或原括号，与「spill / 整行退回 / 恢复提示归 JS」的分工一致。
 - **按行裁剪**（generic / log / code / diff / table / jsonl）：`L` 描述符带**原文（存块）行范围**（first/last）与约 token 数。内核在 `lossless` 时同步记下「每条输出行来自哪些原文行」的 origin 映射，折叠重复行 / 合并空行造成的行号收缩都会映射回原文行号——所以 `from_line/to_line` 切片与暂存原文逐行一致。派生缓冲区（如 stderr 尾段、兜底头尾）没有原文行号，发 `B`（仅块号，整块取回）。
 - **结构性 JSON 收缩**：`I`（items）与 `S`（字符串字数）描述符；解析后无行范围可言。
-- **单一超长行**按字符保留头 260 / 尾 100，`C` 描述符带省略字符数与总字数——即便该长行还伴随状态行或结尾空行也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。
-- **恢复提示内联、精确子区间、不重复**：JS 把每个描述符就地渲染成把手，放在**省略处**而非内容末尾（末尾离缺口太远，实测模型宁可重读也不回头用它）。已暂存 + `L`：`… N lines elided (~T tokens)[unfold <block> from_line A to_line B] …`（行号即原文行号，切片逐行精确）；已暂存 + `B`/`C`/`I`/`S`：`[unfold <block> to retrieve]`（整块，逐字节准确）；重读类工具（read/glob，不暂存）：`[re-read with offset/limit, lines A–B]`（`B` 则 `[re-read with offset/limit or re-run narrower]`）；暂存失败（非重读工具）：`(lines A–B, ~T tokens)`（`B` 则 `(~T tokens)[re-run narrower or re-read a narrower range]`）。行号只出现在把手一处，不再于内容末尾追加。
+- **单一超长行**按字符保留头 260 / 尾 100，`C` 描述符带**原文行号、省略字符区间 `[260, 总字数-100)` 与总字数**（`C:<line>:<from>:<to>:<total>`）——即便该长行还伴随状态行或结尾空行也必须被切（结构化 JSON 文档除外，交给结构收缩以免破坏文档）。字符级截断的标记写在**行内、不加换行**，行数与原文一致，故后续行范围都不漂移；该截断按 I21 一律暂存，暂存不可得则退回整行。**字符区间是这一刀唯一的取回把手**：`from_line/to_line` 只按整行切片，取不回一段被切掉的行内内容，只有「行 + 行内字符区间」能把它按页取回。这里的「总字数 / 区间」都写在**归一化后（模型所见）的那一行**上；`unfold` 取回时先对原始行做内核同一套归一化（去 ANSI/回车、去尾空）再切片，所以每页正是模型见到的整洁正文。
+- **恢复提示内联、精确子区间、不重复**：JS 把每个描述符就地渲染成把手，放在**省略处**而非内容末尾（末尾离缺口太远，实测模型宁可重读也不回头用它）。已暂存 + `L`：`… N lines elided (~T tokens)[unfold <block> from_line A to_line B] …`（行号即原文行号，切片逐行精确）；已暂存 + `C`：`… N chars elided (of T)[unfold <block> from_line L char_from A char_to B] …`（行内字符区间，按页取回，见下）；已暂存 + `B`/`I`/`S`：`[unfold <block> to retrieve]`（整块，逐字节准确；`I`/`S` 的结构收缩在 PTC 下仍属已知限制，见本节 PTC）；重读类工具（read/glob，不暂存）：`[re-read with offset/limit, lines A–B]`（`B` 则 `[re-read with offset/limit or re-run narrower]`）；暂存失败（非重读工具）：`(lines A–B, ~T tokens)`（`B` 则 `(~T tokens)[re-run narrower or re-read a narrower range]`）。行号只出现在把手一处，不再于内容末尾追加。
+- **字符区间按页取回（自带页码，不靠模型自觉）**：`unfold` 在 `from_line` 上追加 `char_from/char_to` 即按行内字符区间取（它先把取回的原始行按内核同一规则归一化——去 ANSI/回车、去尾空——再切片，故每页正是模型所见的整洁正文），单页上限 `unfoldPageChars(cfg) = max(200, ⌊0.8×slimThresholdTokens⌋)` 个字符（最坏每字 1 token，仍低于门槛），未取完回一个 `next_char` 当下一页起点。于是即便模型把整个区间一次要回，拿到的也是一页，且这一页放回 `run_code` 结果时不会被再削——取回不再陷入「取回→再削→换块」的死循环。
 
 ## 两段式与保留算法
 - **入口先放行**：本插件自己的五个工具、`skill`（整份任务指令）、`result.isError`、非文本结果在入口原样返回；配置的 `slimSkipTools`（免减重工具列表）再整条放行——不裁剪、不暂存、不加把手。它与 `slimSpillSkipTools`（免暂存）是两回事：后者仍裁剪，只是不落盘、给的是重读提示。
@@ -32,3 +33,4 @@ last_reviewed: 2026-12-12
 - 每个单元都不超门槛时整段原样，不退回「整段一刀」。
 - sandbox 提示（若有）位于尾段，裁返回值时**单独切出、原样保留、不裁**（安全提示不被吞）。
 - 程序 `value` 原样不动（R4）——只改 `content`；被裁掉的 log 块或返回值都可 `unfold` 取回。
+- **入口豁免在 PTC 下不生效，补偿是可恢复坐标**：减重入口的「五工具 / `skill` / `slimSkipTools` / 检索类一律放行」按**直接工具名**判定；PTC 下内层工具调用都被揉进 `run_code`、工具名恒为 `run_code`，这些豁免一律不命中，连 `recall` / `unfold` 自己也照样按单元裁。这不是被掩盖的漏洞，而是明说的边界。`L` / `C` 两种切口都给可寻址坐标（原文行范围 / 行内字符区间），`unfold` 又自带单页上限，所以**纯文本的单行超长（`C`）与多行（`L`）在 PTC 下能按页取回、不再陷入死循环**。但有两类已知限制照实写、不隐藏：其一，**单行结构化 JSON**（`I` / `S` 结构收缩）没有能映射回原文连续字符的区间，只能整块 `retrieve`，在 PTC 下会被再削、不收敛；其二，**来源不可辨认的第三方工具**（`run_code` 结果不带逐块来源标记，如 `dk_map` / `dk_get` / `tool_find` 的内层结果）无法逐工具豁免。`slimSkipTools` 因此仅对**直接**工具调用生效。

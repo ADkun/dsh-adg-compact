@@ -133,7 +133,7 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
     let single_line_json = matches!(shape, Shape::Json) && !head.iter().any(|&b| b == b'\n');
     let head = match shape {
         Shape::Json => head,
-        _ => match long_line_cut(&head) {
+        _ => match long_line_cut(&head, Some(head_origin.as_slice())) {
             Some(cut) => {
                 char_cut = true;
                 cut
@@ -160,7 +160,7 @@ pub fn slim(input: &[u8], flags: Flags, opts: &Options) -> Outcome {
         // model is never handed more than the threshold.
         // line to drop, so the line cutters above cannot shrink it. Fall back to
         // a character-level head/tail slice so it is never passed through whole.
-        if let Some(truncated) = long_line_cut(&head) {
+        if let Some(truncated) = long_line_cut(&head, Some(head_origin.as_slice())) {
             let mut rebuilt = truncated;
             if let Some(tail) = tail.as_ref() {
                 rebuilt.extend_from_slice(STDERR_MARKER);
@@ -729,11 +729,17 @@ fn jsonl_cut(input: &[u8], budget: usize, opts: &Options, origin: Option<&[(usiz
 /// Truncate each over-long line by characters, keeping a head and a tail and
 /// marking the gap. Works on any input: a lone packed line, a packed line that
 /// carries trailing status/blank lines, or several long lines in a batch.
+///
+/// The `C` marker carries the ORIGINAL 1-based line (from `origin`, the same map the
+/// line cutters use) and the elided char range `[260, total-100)` inside that line,
+/// measured on the line AS SHOWN (the lossless-normalized text). The archive keeps the
+/// raw bytes, so the reader (unfold, char mode) re-normalizes the fetched line the same
+/// way before slicing - then a page is exactly the characters head+page+tail reassemble.
 fn has_marker(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
 }
 
-fn long_line_cut(input: &[u8]) -> Option<Vec<u8>> {
+fn long_line_cut(input: &[u8], origin: Option<&[(usize, usize)]>) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(input).ok()?;
     let mut changed = false;
     let mut out = String::with_capacity(text.len());
@@ -743,11 +749,16 @@ fn long_line_cut(input: &[u8]) -> Option<Vec<u8>> {
         }
         let total = line.chars().count();
         if total > 420 {
+            let line_no = origin
+                .and_then(|map| map.get(index))
+                .map(|range| range.0)
+                .unwrap_or(index + 1);
             let head: String = line.chars().take(260).collect();
             let tail: String = line.chars().skip(total - 100).collect();
             let elided = total - 260 - 100;
+            let to = total - 100;
             out.push_str(&head);
-            out.push_str(&format!("… {elided} chars elided \u{E000}C:{elided}:{total}\u{E001} …"));
+            out.push_str(&format!("… {elided} chars elided \u{E000}C:{line_no}:260:{to}:{total}\u{E001} …"));
             out.push_str(&tail);
             changed = true;
         } else {
@@ -993,6 +1004,62 @@ mod tests {
         let out = slim(src.as_bytes(), Flags::default(), &opts());
         assert_eq!(out.mode, Mode::Lossy);
         assert!(out.char_cut, "a character-level cut must be marked so the caller archives it");
+    }
+
+    #[test]
+    fn char_cut_marker_names_the_recoverable_char_range() {
+        // One over-long line, 6000 chars on line 1: the marker must carry the
+        // original line number and the elided char range [260, 5900), so unfold can
+        // address a slice inside that single line and page it back under PTC.
+        let src = "x".repeat(6000);
+        let out = slim(src.as_bytes(), Flags::default(), &opts());
+        assert_eq!(out.mode, Mode::Lossy);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(
+            text.contains("\u{E000}C:1:260:5900:6000\u{E001}"),
+            "char marker must carry the line and the elided char range: {text}"
+        );
+    }
+
+    #[test]
+    fn char_cut_marker_names_the_original_line() {
+        // The huge line is the fifth: the char marker must name line 5, not its
+        // position in any normalized buffer, so unfold fetches the right original line.
+        let mut lines: Vec<String> = (1..=10).map(|i| format!("line {i} ok")).collect();
+        lines[4] = "Z".repeat(900);
+        let src = lines.join("\n") + "\n";
+        let out = slim(
+            src.as_bytes(),
+            Flags::default(),
+            &Options { threshold_tokens: 200, head_lines: 6, tail_lines: 3, ..opts() },
+        );
+        assert_eq!(out.mode, Mode::Lossy);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(
+            text.contains("\u{E000}C:5:260:800:900\u{E001}"),
+            "char marker must name the original line 5 with its elided range: {text}"
+        );
+    }
+
+    #[test]
+    fn char_cut_offsets_are_measured_on_the_normalized_line() {
+        // The C range is measured on the line AS SHOWN (lossless-normalized); the reader
+        // re-normalizes the raw archived line before slicing, so a page matches what the
+        // model saw. This line's ANSI prefix is stripped, so it is 8000 chars, not 8009.
+        let mut raw = String::new();
+        raw.push('\u{1b}');
+        raw.push_str("[31m");
+        raw.push_str(&"0123456789".repeat(800));
+        raw.push('\u{1b}');
+        raw.push_str("[0m");
+        let out = slim(raw.as_bytes(), Flags::default(), &Options { threshold_tokens: 200, head_lines: 2, tail_lines: 1, ..opts() });
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(out.char_cut);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(
+            text.contains("\u{E000}C:1:260:7900:8000\u{E001}"),
+            "char range is measured on the normalized line (8000 chars, ANSI stripped): {text}"
+        );
     }
 
     #[test]

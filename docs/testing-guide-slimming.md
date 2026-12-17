@@ -2,7 +2,7 @@
 title: 工具输出减重用例与验证
 owner: adg
 status: current
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-18
 ---
 
 # 工具结果减重：用例与验证
@@ -16,8 +16,8 @@ Slim / ToolSpill / 台账的用例总表。方法与真相见 [design-slimming](
 | T-S03 | Slim | 门槛以 token 计，调大就放行更多 | — | `plugin.test`「the threshold is in tokens, and a bigger setting lets more through」 |
 | T-S04 | Slim | 多块结果逐块判断，只削宽的那些 | — | `plugin.test`「a multi-block result keeps its blocks and only shortens the wide ones」 |
 | T-S05 | Slim | 报错、非零退出、检索类不削；进度条与 ANSI 无损；坏 UTF-8 不 panic | R10 | `adgc` 的 `slim::tests` 多条 |
-| T-S06 | Slim 观测层 | 每次裁剪切口写英文前缀 + 机器描述符（`L:first:last:tokens`（原文行号，经 origin 映射）/ `B:tokens` / `C:elided:total` / `I:count` / `S:chars`），由 JS 渲染成最终标记 | — | `adgc` 的 `slim::tests::marker_names_the_line_range`、`char_cut_keeps_line_numbers_true` |
-| T-S07 | Slim 观测层 | 单一超长行无内部分行时按字符留头 260 / 尾 100 并标省略字符数 | — | `adgc` 的 `slim::tests::one_huge_line_is_char_truncated` |
+| T-S06 | Slim 观测层 | 每次裁剪切口写英文前缀 + 机器描述符（`L:first:last:tokens`（原文行号，经 origin 映射）/ `B:tokens` / `C:line:from:to:total`（原文行号＋省略字符区间＋总字数） / `I:count` / `S:chars`），由 JS 渲染成最终标记 | — | `adgc` 的 `slim::tests::marker_names_the_line_range`、`char_cut_keeps_line_numbers_true` |
+| T-S07 | Slim 观测层 | 单一超长行无内部分行时按字符留头 260 / 尾 100，`C` 标记带原文行号与归一化行的省略字符区间 `[260, total-100)`（`unfold` 对暂存原文同规则归一化后按页取回，与所见一致） | — | `adgc` 的 `slim::tests::one_huge_line_is_char_truncated`、`char_cut_marker_names_the_recoverable_char_range`、`char_cut_marker_names_the_original_line` |
 | T-S08 | Slim 形状 | diff 保留每个 `diff --git` 与 `@@` 头；表格被识别，超门槛时按头尾裁到 ≤ 门槛（保表头） | — | `adgc` 的 `slim::tests::diff_keeps_every_hunk_header`、`shape::tests::detects_table`、`table_shape_lands_under_the_threshold` |
 | T-S09 | ToolSpill | 大输出被削后原文进 `tool_spill`，`unfold` 按块号字节级取回 | I18 / I20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」 |
 | T-S10 | ToolSpill | 免暂存清单内的工具（默认 read/glob）**整行裁剪**只裁剪不落盘；`recall` 与 `stats` 看不见 spill | I19 | `plugin.test`「a read result is trimmed but never spilled」；`kernel.test`「a spilled tool result stays out of stats and search」 |
@@ -32,7 +32,7 @@ Slim / ToolSpill / 台账的用例总表。方法与真相见 [design-slimming](
 | T-S19 | Slim | 门槛边缘(夹具 8192)的表被裁到 ≤ 门槛，不退成 mode=none 原样 | R20 | `adgc` 的 `slim::tests::a_table_over_the_threshold_is_trimmed_not_returned_whole` |
 | T-S20 | Slim → 台账 | 削瘦被记进台账（次数 / 省下的 token / 段数；裁省按平台 `estimateMessage` 计，与横幅、占用环同源）；小到不用削的结果不记；同一归档重载后仍读得回 | SessionStats·I37 / ·I38 / ·I39 | `plugin.test`「a trim lands in the ledger the composer strip reads」/「a result too small to cut is not counted」/「a reloaded plugin reads its counters back out of the archive」 |
 | T-S21 | ToolSpill → 清理 | 删本地已删会话整卷（blocks / tool_spill / state / stats / sessions）与超龄 spill，保留仍存在会话的块与新鲜暂存；live 集未知时只按龄清、不清孤儿 | R24 | `adgc-store` 的 `cleanup_tests::purges_deleted_sessions_and_aged_spills_but_keeps_live` / `unknown_live_set_only_trims_by_age` |
-| T-S22 | Slim·PTC | run_code 每个 log 块与渲染返回值各为独立单元裁：超门槛者各自落独立块、可按块号取回；sandbox 提示（若有）原样保留不裁；程序 `value` 原样不动；各单元都不超门槛则整段原样（不退回整段一刀） | R4 / R20 | `plugin.test`「a run_code result is trimmed chunk by chunk, and its value is left whole」/「a run_code of many small chunks is left whole, never cut as one blob」/「a run_code return value is trimmed like a log chunk, and unfold reads it back」/「a run_code return is trimmed but a sandbox notice in the tail is kept」/「a run_code with no logs still trims a huge return value」 |
+| T-S22 | Slim·PTC | run_code 每个 log 块与渲染返回值各为独立单元裁：超门槛者各自落独立块、可按块号取回；sandbox 提示（若有）原样保留不裁；程序 `value` 原样不动；各单元都不超门槛则整段原样（不退回整段一刀）；单一超长行（C 型）在 PTC 下给「行+字符区间」把手，`unfold` 按页取回原文，不再陷入取回→再削闭环 | R4 / R20 | `plugin.test`「a run_code result is trimmed chunk by chunk, and its value is left whole」/「a run_code of many small chunks is left whole, never cut as one blob」/「a run_code return value is trimmed like a log chunk, and unfold reads it back」/「a run_code return is trimmed but a sandbox notice in the tail is kept」/「a run_code with no logs still trims a huge return value」/「a character cut names a char range that pages the original back, never a dead end」/「a paged char slice fits under the threshold, so inspecting it is not cut again」 |
 | T-S23 | Slim 接缝 | JS↔内核 slim 的字节契约：item 的 `len`=单元 UTF-8 字节数、payload 按序拼接、`none` 不占字节；解码按 outcomes 顺序消费，`id` 与索引不符 / `len` 越界 / 数量或 `mode` 不符 / 末尾余字节即抛 | — | `slim-protocol.test`（8 例：编码字节数/多字节、none 穿插、char_cut 透传、id 乱序、len 越界、数量/未知 mode、trailing 余字节） |
-| T-S24 | Slim→JS 渲染 | 描述符被 JS 就地渲染成内联取回把手：已暂存+`L`→`[unfold <block> from_line A to_line B]`（行号经 origin 映射回原文，切片逐行精确）；已暂存+`B`/`C`/`I`/`S`→`[unfold <block> to retrieve]`（整块）；重读工具→`[re-read with offset/limit, lines A–B]`（`B` 则 or re-run narrower）；暂存失败→`(lines A–B, ~t tokens)`（`B` 则 [re-run …]）；末尾不再追加提示 | R20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」「a read result is trimmed but never spilled」「a spilled from_line/to_line handle cuts the stored original exactly, despite lossless line folding」 |
+| T-S24 | Slim→JS 渲染 | 描述符被 JS 就地渲染成内联取回把手：已暂存+`L`→`[unfold <block> from_line A to_line B]`（行号经 origin 映射回原文，切片逐行精确）；已暂存+`C`→`[unfold <block> from_line L char_from A char_to B]`（行内字符区间，按页取回）；已暂存+`B`/`I`/`S`→`[unfold <block> to retrieve]`（整块）；重读工具→`[re-read with offset/limit, lines A–B]`（`B` 则 or re-run narrower）；暂存失败→`(lines A–B, ~t tokens)`（`B` 则 [re-run …]）；末尾不再追加提示 | R20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」「a read result is trimmed but never spilled」「a spilled from_line/to_line handle cuts the stored original exactly, despite lossless line folding」 |
 | T-S25 | Slim 入口 | `slimSkipTools` 命中的工具（不分大小写）整条结果原样透传；同一结果不命中时会被削。本插件五工具、`skill`、报错与非零退出、检索类、非文本结果仍先被拦下 | R10 | `plugin.test`「a tool the config exempts from slimming is handed over exactly as produced」 |
