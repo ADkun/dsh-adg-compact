@@ -419,6 +419,10 @@ test('nothing installed: one line above the composer, nothing fetched until it i
   assert.equal(banner.props.style.borderColor, 'var(--dsw-alias-state-error-primary)')
   // A warning is not a licence to download: pointing at the line fetches nothing.
   assert.equal(calls.length, 0)
+  // Two exits only - the button and the cross (R26/I61). A row with an action has
+  // no third one, and must not look as if it had: no pointer, no body handler.
+  assert.equal(banner.props.onClick, undefined)
+  assert.equal(banner.props.style.cursor, undefined)
   buttonIn(banner, 'kernelInstall').props.onClick()
   await flush()
   assert.equal(calls.length, 1)
@@ -440,6 +444,32 @@ test('nothing installed: one line above the composer, nothing fetched until it i
   assert.equal(findKernel(mount.tree).props['data-adgc-kernel'], 'installed')
   clock.advance(1)
   assert.equal(findKernel(mount.tree), null)
+})
+
+test('the installed line is a plain notice - its body puts it away - and an actionable line is not', async () => {
+  const { client, render } = loadWithHooks()
+  const t = (key) => key
+  let release = () => {}
+  const remote = {
+    status: async () => ({ ok: true, value: { kernel: { state: 'missing', fix: 'download', path: 'C:/state/bin/adgc.exe' } } }),
+    downloadCore: () => new Promise((resolve) => { release = () => resolve({ ok: true, value: { version: '0.11.0', takeover: true } }) }),
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  // A line with a button keeps its two exits (R26): the body is not a third one.
+  assert.equal(findKernel(mount.tree).props.onClick, undefined)
+  buttonIn(findKernel(mount.tree), 'kernelInstall').props.onClick()
+  await flush()
+  assert.equal(findKernel(mount.tree).props.onClick, undefined, 'installing has a button, if a disabled one')
+  release()
+  await flush()
+  // Installed has nothing left to press, so it is a plain notice like the input-dock rows.
+  const done = findKernel(mount.tree)
+  assert.equal(done.props['data-adgc-kernel'], 'installed')
+  assert.equal(done.props.style.cursor, 'pointer', 'the whole body is the target now')
+  done.props.onClick({ clientX: 1, clientY: 1, target: { closest: () => null } })
+  await flush()
+  assert.equal(findKernel(mount.tree), null, 'a click on the installed line puts it away')
 })
 
 test('a kernel older than the plugin: same row, amber, and the verb is update', async () => {
@@ -1548,7 +1578,7 @@ test('the row renders each state with role=status, and says nothing when empty',
   assert.equal(client.FoldNewsView({ view: null, t }), null)
 
   const working = client.describeNews({ phase: 'working', messages: 3, before: 1000, startedAt: 0 }, t, 2500)
-  const row = client.FoldNewsView({ view: working, t, opacity: 1, transition: 'none', onEnter: () => {}, onLeave: () => {}, onDismiss: () => {} })
+  const row = client.FoldNewsView({ view: working, t, opacity: 1, transition: 'none', onDismiss: () => {} })
   assert.equal(row.props.role, 'status')
   assert.equal(row.props['aria-live'], 'polite')
   assert.equal(row.props['data-adgc-news'], 'working')
@@ -1851,6 +1881,15 @@ function findHealth(node) {
   return null
 }
 
+/** The idle-preheat warning's <div> inside the component tree. */
+function findIdle(node) {
+  if (!node) return null
+  if (typeof node.type === 'function') return findIdle(node.type(node.props))
+  if (node.props && node.props['data-adgc-idle-warning'] !== undefined) return node
+  for (const child of node.children || []) { const found = findIdle(child); if (found) return found }
+  return null
+}
+
 /** Let the async poll (a resolved promise) settle. */
 async function flush() { for (let i = 0; i < 8; i += 1) await Promise.resolve() }
 
@@ -1904,6 +1943,63 @@ test('hovering pauses the countdown and resuming keeps the remainder', async () 
   clock.advance(5001)
   await flush()
   assert.equal(findNews(mount.tree), null, 'released, it clears after the remaining ~5s')
+})
+
+test('the fold banner closes from a click on its body, in either phase, and the next fold still shows', async () => {
+  const { client, render, clock } = loadWithHooks()
+  let table = { s: { id: 'c7', phase: 'working', messages: 1, before: 100, startedAt: 0 } }
+  const props = { t: (key) => key, sessionId: 's', useSession: () => true, latest: async () => ({ sessions: table }) }
+  const mount = render(client.FoldNewsDock, props)
+  await flush()
+  const row = findNews(mount.tree)
+  assert.equal(row.props['data-adgc-news'], 'working')
+  assert.equal(row.props.style.cursor, 'pointer', 'the whole body is the target')
+  // The strip's hover is one state: it tints the row and pauses the countdown
+  // (covered above), and leaving lifts both.
+  row.props.onMouseEnter()
+  mount.rerender()
+  assert.match(String(findNews(mount.tree).props.style.background), /bg-layer-3/)
+  findNews(mount.tree).props.onMouseLeave()
+  mount.rerender()
+  assert.doesNotMatch(String(findNews(mount.tree).props.style.background), /bg-layer-3/)
+  // A click while the summary is still out closes the row; the fold lands anyway.
+  findNews(mount.tree).props.onClick({ clientX: 0, clientY: 0, target: { closest: () => null } })
+  await flush()
+  mount.rerender()
+  assert.equal(findNews(mount.tree), null, 'a working banner closes on a click')
+  // A dismissal is about this record only: the next fold gets its own banner.
+  table = { s: { id: 'c8', phase: 'working', messages: 2, before: 900, startedAt: 0 } }
+  clock.advance(1000)
+  await flush()
+  assert.ok(findNews(mount.tree), 'the next fold is its own record, not a silenced one')
+})
+
+test('a banner clicked away while hovered does not pin the next one open', async () => {
+  const { client, render, clock } = loadWithHooks()
+  let table = { s: { id: 'c1', phase: 'working', messages: 1, before: 100, startedAt: 0 } }
+  const props = { t: (key) => key, sessionId: 's', useSession: () => true, latest: async () => ({ sessions: table }) }
+  const mount = render(client.FoldNewsDock, props)
+  await flush()
+  table = { s: { id: 'c1', phase: 'done', outcome: 'folded', messages: 1, before: 100, after: 10 } }
+  clock.advance(1000)
+  await flush()
+  // The real gesture is hover-then-click: you point at it to read it, then click it away.
+  findNews(mount.tree).props.onMouseEnter()
+  mount.rerender()
+  assert.match(String(findNews(mount.tree).props.style.background), /bg-layer-3/)
+  findNews(mount.tree).props.onClick({ clientX: 0, clientY: 0, target: { closest: () => null } })
+  await flush()
+  mount.rerender()
+  assert.equal(findNews(mount.tree), null, 'the hovered banner closes on a click')
+  // The hold went with the row: the next fold keeps its own countdown.
+  table = { s: { id: 'c2', phase: 'done', outcome: 'folded', messages: 1, before: 50, after: 5 } }
+  clock.advance(1000)
+  await flush()
+  assert.equal(findNews(mount.tree).props['data-adgc-news'], 'folded')
+  assert.doesNotMatch(String(findNews(mount.tree).props.style.background), /bg-layer-3/, 'a closed row takes its hold with it')
+  clock.advance(8000)
+  await flush()
+  assert.equal(findNews(mount.tree), null, 'the next banner still clears itself')
 })
 
 test('no setting turns an empty box into zero silently', () => {
@@ -2055,6 +2151,31 @@ test('the health row speaks only for core failures the kernel row does not alrea
   assert.equal(counts.snapshot, before, 'a closed row keeps no timer alive')
 })
 
+test('the health row closes from a click anywhere on it, not only from its ×', async () => {
+  const { client, render, clock } = loadWithHooks()
+  const t = (key) => key
+  const counts = { snapshot: 0 }
+  const remote = {
+    snapshot: async () => {
+      counts.snapshot += 1
+      return { ok: true, value: { overall: 'failed', items: [{ id: 'tools', status: 'failed', detail: 'x' }] } }
+    },
+  }
+  const mount = render(client.HealthDock, { t, healthRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  const row = findHealth(mount.tree)
+  assert.ok(row, 'a failed core item brings the row up')
+  assert.equal(row.props.style.cursor, 'pointer', 'the whole body is the target')
+  assert.equal(typeof row.props.onClick, 'function')
+  row.props.onClick({ clientX: 2, clientY: 2, target: { closest: () => null } })
+  await flush()
+  assert.equal(findHealth(mount.tree), null, 'a click on the body closes it')
+  const before = counts.snapshot
+  clock.advance(client.HEALTH_POLL_MS * 3)
+  await flush()
+  assert.equal(counts.snapshot, before, 'and the poll stops with it')
+})
+
 test('the idle fold setting is one ordered three-way choice with shared optional minutes', () => {
   const client = loadClient()
   const field = (key) => client.FIELDS.find((entry) => entry.key === key)
@@ -2181,15 +2302,56 @@ test('the idle warning view reads one record, excludes a dismissed one, and igno
   assert.equal(client.idleTableOf({ ok: false }), null)
 })
 
-test('the idle warning dock shows this session only and only its button hides it; time alone does not', async () => {
+test('a row click is refused by a button under it and by a press that travelled', () => {
+  const client = loadClient()
+  const plain = { closest: () => null }
+  const onButton = { closest: (selector) => (selector === 'button' ? { tag: 'button' } : null) }
+  assert.equal(client.rowClickLands({ target: plain, clientX: 10, clientY: 10 }, { x: 10, y: 10 }), true)
+  assert.equal(client.rowClickLands({ target: onButton, clientX: 10, clientY: 10 }, { x: 10, y: 10 }), false, 'the button owns its own click')
+  // Four pixels is the desktop's threshold (SM_CXDRAG): a 4px wobble is still a
+  // click, a 5px travel was a selection of the sentence.
+  assert.equal(client.rowClickLands({ target: plain, clientX: 14, clientY: 10 }, { x: 10, y: 10 }), true)
+  assert.equal(client.rowClickLands({ target: plain, clientX: 15, clientY: 10 }, { x: 10, y: 10 }), false)
+  assert.equal(client.rowClickLands({ target: plain, clientX: 10, clientY: 6 }, { x: 10, y: 10 }), true)
+  assert.equal(client.rowClickLands({ target: plain, clientX: 10, clientY: 5 }, { x: 10, y: 10 }), false)
+  // Nothing to compare against (a click with no press recorded): treat it as a click.
+  // Mobile taps do synthesize mousedown, so this is the fallback branch, not a touch path.
+  assert.equal(client.rowClickLands({ target: plain, clientX: 900, clientY: 900 }, null), true)
+})
+
+test('two clicks before the archive answers dismiss the idle warning once', async () => {
+  const { client, render } = loadWithHooks()
+  const table = { sessions: { a: { actual: 20, expected: 88, mean5: 90, dismissed: false } } }
+  const dismissed = []
+  let settle = () => {}
+  const props = {
+    t: (key) => key, sessionId: 'a', useSession: () => false, latest: async () => table,
+    dismiss: (id) => new Promise((resolve) => { dismissed.push(id); settle = () => resolve(true) }),
+  }
+  const mount = render(client.IdleWarningDock, props)
+  await flush()
+  const plain = { closest: () => null }
+  findIdle(mount.tree).props.onClick({ clientX: 0, clientY: 0, target: plain })
+  // The second click lands before the archive has answered: same dismissal, not a second write.
+  findIdle(mount.tree).props.onClick({ clientX: 0, clientY: 0, target: plain })
+  // ...and the cross is the same dismissal, so it cannot write again either.
+  await findButton(mount.tree, '×').props.onClick()
+  await flush()
+  assert.deepEqual(dismissed, ['a'])
+  settle()
+  await flush()
+  mount.rerender()
+  assert.equal(findIdle(mount.tree), null)
+})
+
+test('the idle warning dock belongs to its session, and time never hides it', async () => {
   const { client, render, clock } = loadWithHooks()
   const table = { sessions: { a: { actual: 20, expected: 88, mean5: 90, dismissed: false } } }
   const dismissed = []
   const props = { t: (key) => key, sessionId: 'a', useSession: () => false, latest: async () => table, dismiss: async (id) => { dismissed.push(id); return true } }
   const mount = render(client.IdleWarningDock, props)
   await flush()
-  const findRow = (node) => { if (!node) return null; if (Array.isArray(node)) { for (const c of node) { const g = findRow(c); if (g) return g } return null } if (typeof node !== 'object' || !node.type) return null; if (node.props && node.props['data-adgc-idle-warning'] !== undefined) return node; return typeof node.type === 'function' ? findRow(node.type(node.props || {})) : findRow(node.children) }
-  const row = findRow(mount.tree)
+  const row = findIdle(mount.tree)
   assert.ok(row, 'the warning row is drawn for its own session')
   assert.match(renderToText(row).join(''), /idleWarning/)
   // The same composer-width idiom as the fold toast: a block child would stretch
@@ -2199,14 +2361,68 @@ test('the idle warning dock shows this session only and only its button hides it
   assert.equal(row.props.style.margin, '0 auto')
   clock.advance(24 * 60 * 60 * 1000)
   await flush()
-  assert.ok(findRow(mount.tree), 'no timeout hides a warning - only its × does')
-  const button = (function find(n) { if (!n) return null; if (Array.isArray(n)) { for (const c of n) { const g = find(c); if (g) return g } return null } if (typeof n !== 'object' || !n.type) return null; if (n.type === 'button' && n.props && n.props['aria-label'] === 'idleWarningDismiss') return n; return typeof n.type === 'function' ? find(n.type(n.props || {})) : find(n.children) })(mount.tree)
-  assert.ok(button, 'the × exists')
-  await button.props.onClick()
+  assert.ok(findIdle(mount.tree), 'no timeout hides a warning - only a click does')
+  await findButton(mount.tree, '×').props.onClick()
   await flush()
   assert.deepEqual(dismissed, ['a'])
   mount.rerender()
-  assert.equal(findRow(mount.tree), null, 'clicking × hides it')
+  assert.equal(findIdle(mount.tree), null, 'clicking × hides it')
   props.sessionId = 'b'; mount.rerender(); await flush()
-  assert.equal(findRow(mount.tree), null, 'another session never sees this session warning')
+  assert.equal(findIdle(mount.tree), null, 'another session never sees this session warning')
+})
+
+test('a click anywhere on the idle warning row dismisses it, and a drag across it is not a click', async () => {
+  const { client, render } = loadWithHooks()
+  const table = { sessions: { a: { actual: 20, expected: 88, mean5: 90, dismissed: false } } }
+  const dismissed = []
+  const props = { t: (key) => key, sessionId: 'a', useSession: () => false, latest: async () => table, dismiss: async (id) => { dismissed.push(id); return true } }
+  const mount = render(client.IdleWarningDock, props)
+  await flush()
+  const row = findIdle(mount.tree)
+  assert.ok(row, 'the warning row is drawn')
+  // The whole row is the target, and it says so: a pointer, and one step of tint
+  // under it - the third layer, or the row's own layer on a Host without one.
+  assert.equal(row.props.style.cursor, 'pointer')
+  row.props.onMouseEnter()
+  mount.rerender()
+  assert.match(String(findIdle(mount.tree).props.style.background), /bg-layer-3/)
+  assert.match(String(findIdle(mount.tree).props.style.background), /bg-layer-2/, 'the tint falls back to the row’s own layer')
+  findIdle(mount.tree).props.onMouseLeave()
+  mount.rerender()
+  assert.doesNotMatch(String(findIdle(mount.tree).props.style.background), /bg-layer-3/, 'no tint once the pointer leaves')
+  // A press that travelled ten pixels was a selection of the sentence, not a click.
+  const plain = { closest: () => null }
+  findIdle(mount.tree).props.onMouseDown({ clientX: 100, clientY: 100 })
+  findIdle(mount.tree).props.onClick({ clientX: 110, clientY: 100, target: plain })
+  await flush()
+  assert.deepEqual(dismissed, [], 'a drag across the row dismisses nothing')
+  // Press and release in the same place is a click - anywhere on the row.
+  findIdle(mount.tree).props.onMouseDown({ clientX: 100, clientY: 100 })
+  findIdle(mount.tree).props.onClick({ clientX: 103, clientY: 102, target: plain })
+  await flush()
+  assert.deepEqual(dismissed, ['a'])
+  mount.rerender()
+  assert.equal(findIdle(mount.tree), null, 'the row is gone')
+})
+
+test('a click that lands on the idle warning × is the ×, not the row', async () => {
+  const { client, render } = loadWithHooks()
+  const table = { sessions: { a: { actual: 20, expected: 88, mean5: 90, dismissed: false } } }
+  const dismissed = []
+  const props = { t: (key) => key, sessionId: 'a', useSession: () => false, latest: async () => table, dismiss: async (id) => { dismissed.push(id); return true } }
+  const mount = render(client.IdleWarningDock, props)
+  await flush()
+  const row = findIdle(mount.tree)
+  const cross = row.children.find((child) => child && child.type === 'button')
+  assert.ok(cross, 'the × is there')
+  // The page hands the row a click that bubbled out of the row's own button: that
+  // click belongs to the button, so the row must not dismiss a second time - a
+  // second dismissal is a second write to the archive.
+  row.props.onMouseDown({ clientX: 300, clientY: 12 })
+  row.props.onClick({ clientX: 300, clientY: 12, target: { closest: (selector) => (selector === 'button' ? cross : null) } })
+  await flush()
+  assert.deepEqual(dismissed, [])
+  await cross.props.onClick()
+  await flush()
+  assert.deepEqual(dismissed, ['a'], 'the × is the one that dismisses')
 })

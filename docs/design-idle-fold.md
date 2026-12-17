@@ -61,12 +61,12 @@ last_reviewed: 2026-12-16
 
 命中时：`adgcIdle` 的 store 为这个会话写一条记录 `{id, at, actual, expected, mean5, dismissed:false}`。存归档库 `session_idle` 表（`state.list`/`state.get`/`state.put` 的 `slot: 'idle'`，与 growth/stats 三槽分列，互不覆盖）——**持久**，刷新/重启仍在。
 
-警告条挂在 `conversation.input.dock` 的座位 `adgc-idle-warning`（order 7）：只该会话可见，无超时，**只有点 × 才消失**（`adgcIdle.dismiss(sessionId)` 把 `dismissed` 写成 true 并落库）。命中恢复、改设置、关模式都不自动收回；不弹窗、不自动改设置、不全局广播、不翻未加载的落盘会话。原句：**「闲置预热折叠」时缓存已失效，建议降低「闲置时间」，使其于缓存过期之前触发。**
+警告条挂在 `conversation.input.dock` 的座位 `adgc-idle-warning`（order 7）：只该会话可见，无超时，**只有用户的显式关闭动作（点条身或点 ×，I61）才消失**（两处都走 `adgcIdle.dismiss(sessionId)`，把 `dismissed` 写成 true 并落库；误关不是终局——下一次命中缓存骤降时 `warn()` 用 `dismissed:false` 的新记录覆盖写同一条，它会自己回来）。命中恢复、改设置、关模式都不自动收回；不弹窗、不自动改设置、不全局广播、不翻未加载的落盘会话。原句：**「闲置预热折叠」时缓存已失效，建议降低「闲置时间」，使其于缓存过期之前触发。**
 
 ### 不变量
 
 - **IdleFold·I6**：`actual` / `expected` / `mean5` 的算法与 20 个百分点余量如上，只对 `warm:true` 且 `status:'folded'` 的预热 attempt 判一次（attempt 一旦用掉不重判）；缺 usage、缺均值、`mean5=0` 都不判。
-- **IdleFold·I7**：警告只经 `adgcIdle.latest()`（零参表）与 `adgcIdle.dismiss(sessionId)`（严格 codec 的单参）对外；only-× 持久、无超时、仅本会话可见；不自动清。参数名字必须与宿主从实现上读到的 `sessionId` 一致——客户端声明写 `session` 会被 `gateway/arguments-invalid` 拒绝，× 看起来像没反应。
+- **IdleFold·I7**：警告只经 `adgcIdle.latest()`（零参表）与 `adgcIdle.dismiss(sessionId)`（严格 codec 的单参）对外；only-click 持久（点条身与点 × 同一条路径）、无超时、仅本会话可见；不自动清。参数名字必须与宿主从实现上读到的 `sessionId` 一致——客户端声明写 `session` 会被 `gateway/arguments-invalid` 拒绝，点了看起来像没反应。
 
 ## 状态槽的落地（schema）
 

@@ -1,9 +1,9 @@
 /**
- * The idle-preheat cache warning: one per Session, persisted, dismissed only by its ×.
+ * The idle-preheat cache warning: one per Session, persisted, dismissed only by a click.
  *
  * A warm preheat fold that suddenly reads far less cache than its own baseline
  * means the upstream TTL expired before our timer fired. The warning tells the
- * reader to lower the idle time. It has no timeout: only the × writes the
+ * reader to lower the idle time. It has no timeout: only a click writes the
  * dismissed bit, and it survives a reload because it lives in the session-state
  * archive slot (not in process memory like the fold news).
  *
@@ -87,7 +87,7 @@ export function createIdleWarnings({ loadAll, save, now = () => Date.now() } = {
       try { if (typeof save === 'function') await save(key, record) } catch { /* memory still has it */ }
       return Object.assign({}, record)
     },
-    /** The ×: only this writes the dismissed bit, and it is durable. */
+    /** The click (the row's body, or its ×): only this writes the dismissed bit, durably. */
     async dismiss(sessionId) {
       const key = keyOf(sessionId) || (typeof sessionId === 'string' ? sessionId : '')
       const record = bySession.get(key)

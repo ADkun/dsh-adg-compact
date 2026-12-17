@@ -1682,17 +1682,21 @@ window.__ModuleLoader__.load({
     function HealthAlertView(props) {
       const view = props.view;
       if (!view) return null;
+      const row = props.row || {};
       const tint = "var(--dsw-alias-state-error-primary)";
-      return h("div", {
+      // The cross and the body are one dismissal (I61): same guarded closer when the
+      // row brought one, the caller's own otherwise (a bare render in a test).
+      const cross = row.close || props.onClose;
+      return h("div", Object.assign({
         role: "status",
         "aria-live": "polite",
         "data-adgc-health": "failed",
         title: view.text,
-        style: Object.assign({}, n.root, n.alert, { borderColor: tint }),
-      },
+        style: Object.assign({}, n.root, n.alert, { borderColor: tint }, row.style),
+      }, rowHandlers(row)),
         h("span", { style: Object.assign({}, n.alertIcon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
         h("span", { style: n.text }, view.text),
-        h("button", { type: "button", "aria-label": props.dismissLabel, title: props.dismissLabel, onClick: props.onClose, style: n.close }, "×"));
+        h("button", { type: "button", "aria-label": props.dismissLabel, title: props.dismissLabel, onClick: cross, style: n.close }, "×"));
     }
 
     /**
@@ -1781,7 +1785,8 @@ window.__ModuleLoader__.load({
     /**
      * The dock entry above the composer: a line only when something core is gone
      * (other than the kernel, which has its own row), read from the Host's cached
-     * verdict every 30 seconds. Closing it is final for this page, like the kernel row.
+     * verdict every 30 seconds. Closing it is final for this page - a click anywhere on
+     * the row, or on its cross - and the poll stops with it.
      */
     function HealthDock(props) {
       const t = typeof props.t === "function" ? props.t : ((key) => key);
@@ -1810,9 +1815,13 @@ window.__ModuleLoader__.load({
         return () => { live = false; clearInterval(id); };
       }, [remote, closed]);
 
+      // Closing is final for this page - the poll stops with it - and the cross and
+      // the row's own body mean exactly the same thing (I61).
+      const closeRow = () => setClosed(true);
+      const row = useRowDismiss(closeRow);
       const view = healthAlertView(closed ? null : healthAlert(result), t);
       if (!view) return null;
-      return h(HealthAlertView, { view, onClose: () => setClosed(true), dismissLabel: t("newsDismiss") });
+      return h(HealthAlertView, { view, onClose: closeRow, dismissLabel: t("newsDismiss"), row });
     }
 
     function SettingsPage(props) {
@@ -1885,6 +1894,7 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------- fold news
     // The banner above the composer: what a fold is doing, then what it did.
+    // A click anywhere on it puts it away; hovering it pauses its countdown.
     // This file only decides how it reads; the numbers come from the Host
     // (lib/news-service.mjs) and nothing here writes to the conversation.
 
@@ -1918,6 +1928,95 @@ window.__ModuleLoader__.load({
       // sits between them without introducing a colour or a second type scale.
       stat: { display: "inline-flex", alignItems: "center", flex: "none", minWidth: 0, fontSize: "calc(var(--dsh-content-font-size-secondary, 13px) - 1px)", lineHeight: "calc(20px + var(--dsh-content-font-delta-secondary, 0px))", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
     };
+
+    /**
+     * The tint a notice row takes under the pointer: one layer up from the row's
+     * own, and the row's own layer when the Host has no third one. A token that
+     * resolves to nothing silently takes the colour away - the state-warning-primary
+     * lesson - so the fallback is written into the value, never left to chance.
+     */
+    const ROW_HOVER_BG = "var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2))";
+
+    /**
+     * How far the pointer may travel between press and release and still count as a
+     * click. Four pixels is the desktop's own answer - Windows begins a drag at four
+     * (SM_CXDRAG's default) - so selecting the sentence is not a dismissal.
+     */
+    const CLICK_SLOP_PX = 4;
+
+    /**
+     * The one way a button-less notice row closes (I61).
+     *
+     * Three rows have no action button and, until now, only one exit: the 18px cross.
+     * The mechanics live here once - a pointer, a tint that says the row is the
+     * target, and the two things a click must not be: a drag (that was a selection)
+     * and a click on a button inside the row (that button owns it, and a second
+     * dismissal would be a second write to the archive). `hovered` is for the row
+     * that already has a mouse state of its own - the news strip pauses its countdown
+     * under the pointer - so one state keeps one meaning. `style` matters as much as
+     * the handlers: an unhovered row must not carry `background: undefined`, which
+     * would erase the layer the row is drawn on.
+     */
+    function useRowDismiss(onClose, options) {
+      const opts = options || {};
+      const [inside, setInside] = React.useState(false);
+      const press = React.useRef(null);
+      const busy = React.useRef(false);
+      const close = typeof onClose === "function" ? onClose : null;
+      if (!close) return { style: null };
+      const live = typeof opts.hovered === "boolean" ? opts.hovered : inside;
+      // One guarded closer for the row and for its cross: a dismissal that is still
+      // in flight owns the next click too, whichever surface it came from.
+      const run = () => {
+        if (busy.current) return;
+        const answer = close();
+        if (answer && typeof answer.then === "function") {
+          busy.current = true;
+          const release = () => { busy.current = false; };
+          answer.then(release, release);
+        }
+      };
+      return {
+        style: live ? { cursor: "pointer", background: ROW_HOVER_BG } : { cursor: "pointer" },
+        close: run,
+        onMouseEnter: () => { setInside(true); if (typeof opts.onEnter === "function") opts.onEnter(); },
+        onMouseLeave: () => { setInside(false); press.current = null; if (typeof opts.onLeave === "function") opts.onLeave(); },
+        onMouseDown: (event) => {
+          press.current = event && typeof event.clientX === "number" && typeof event.clientY === "number"
+            ? { x: event.clientX, y: event.clientY }
+            : null;
+        },
+        onClick: (event) => {
+          const from = press.current;
+          press.current = null;
+          if (!rowClickLands(event, from)) return;
+          run();
+        },
+      };
+    }
+
+    /**
+     * Does this click land on the row itself? The two refusals, as one question - so
+     * the rule is checkable without a renderer, and the renderer cannot answer it
+     * three slightly different ways: a click that came out of a button (that button
+     * owns it), and a press that travelled (that was a selection, not a click).
+     */
+    function rowClickLands(event, press) {
+      const target = event && event.target;
+      if (target && typeof target.closest === "function" && target.closest("button")) return false;
+      if (!press || !event || typeof event.clientX !== "number" || typeof event.clientY !== "number") return true;
+      return Math.abs(event.clientX - press.x) <= CLICK_SLOP_PX && Math.abs(event.clientY - press.y) <= CLICK_SLOP_PX;
+    }
+
+    /** The handlers a dismissable row hands its <div>; an empty bag when it has none. */
+    function rowHandlers(row) {
+      const from = row || {};
+      const out = {};
+      for (const name of ["onClick", "onMouseDown", "onMouseEnter", "onMouseLeave"]) {
+        if (typeof from[name] === "function") out[name] = from[name];
+      }
+      return out;
+    }
 
     /** 34k / 1.2M: a token count read in one glance. */
     function fmtTokens(value) {
@@ -2152,6 +2251,8 @@ window.__ModuleLoader__.load({
       const view = props.view;
       if (!view) return null;
       const t = props.t;
+      const row = props.row || {};
+      const cross = row.close || props.onDismiss;
       const tint = view.tone === "working"
         ? "var(--dsw-alias-state-business-primary)"
         : view.tone === "folded"
@@ -2160,20 +2261,18 @@ window.__ModuleLoader__.load({
       const chipTint = view.chip && view.chip.tone === "hit"
         ? "var(--dsw-alias-state-success-primary)"
         : "var(--dsw-alias-label-tertiary)";
-      return h("div", {
+      return h("div", Object.assign({
         role: "status",
         "aria-live": "polite",
         "data-adgc-news": view.tone,
         title: view.title || undefined,
-        onMouseEnter: props.onEnter,
-        onMouseLeave: props.onLeave,
-        style: Object.assign({}, n.root, { borderLeftColor: tint, opacity: props.opacity, transition: props.transition }),
-      },
+        style: Object.assign({}, n.root, { borderLeftColor: tint, opacity: props.opacity, transition: props.transition }, row.style),
+      }, rowHandlers(row)),
         h("span", { style: Object.assign({}, n.icon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
         h("span", { style: n.text }, view.text),
         view.chip ? h("span", { style: Object.assign({}, n.chip, { color: chipTint }) }, view.chip.text) : null,
         view.elapsed === null ? null : h("span", { style: n.tick, "aria-hidden": true }, t("newsElapsed").replace("{sec}", String(view.elapsed))),
-        h("button", { type: "button", "aria-label": t("newsDismiss"), title: t("newsDismiss"), onClick: props.onDismiss, style: n.close }, "×"));
+        h("button", { type: "button", "aria-label": t("newsDismiss"), title: t("newsDismiss"), onClick: cross, style: n.close }, "×"));
     }
 
     /**
@@ -2252,16 +2351,24 @@ window.__ModuleLoader__.load({
         return () => clearTimeout(id);
       }, [news.record && news.record.id]);
 
+      const closeRow = () => setNews((prev) => Object.assign({}, prev, { closed: prev.record ? prev.record.id : "" }));
+      // The strip's hover already means "paused": it is the same state that tints the
+      // row, so a hovered banner looks held and a clicked one goes away (I61).
+      const row = useRowDismiss(closeRow, { hovered: held, onEnter: () => setHeld(true), onLeave: () => setHeld(false) });
       const view = describeNews(news.record, t, Date.now());
+      const drawn = Boolean(view && news.record && !(news.record.id && (news.record.id === news.expired || news.record.id === news.closed)));
+      // A row that left the screen is not held any more: the pointer never left it,
+      // so nothing else would clear the hold - and a stuck hold suspends the next
+      // banner's countdown, pinning it open for the rest of the session.
+      React.useEffect(() => { if (!drawn) setHeld(false); }, [drawn]);
       if (!view || !news.record) return null;
       if (news.record.id && (news.record.id === news.expired || news.record.id === news.closed)) return null;
       return h(FoldNewsView, {
         view, t,
         opacity: entered ? 1 : 0,
         transition: reduceMotion ? "none" : "opacity 140ms ease-out",
-        onEnter: () => setHeld(true),
-        onLeave: () => setHeld(false),
-        onDismiss: () => setNews((prev) => Object.assign({}, prev, { closed: prev.record ? prev.record.id : "" })),
+        onDismiss: closeRow,
+        row,
       });
     }
 
@@ -2401,12 +2508,17 @@ window.__ModuleLoader__.load({
       const view = props.view;
       if (!view) return null;
       const tint = TONE_COLOR[view.tone] || TONE_COLOR.error;
-      return h("div", {
+      // The installed line has nothing to act on, so it is a plain notice like the
+      // three in the input dock (I61) and its body puts it away. A line with a button
+      // keeps its two exits (R26): a body that closed it would sit right beside the
+      // button that means something else.
+      const row = view.label === null ? props.row || {} : {};
+      return h("div", Object.assign({
         role: "status",
         "aria-live": "polite",
         "data-adgc-kernel": view.phase,
-        style: Object.assign({}, n.root, n.alert, { borderColor: tint }, view.wrap ? n.alertTall : null),
-      },
+        style: Object.assign({}, n.root, n.alert, { borderColor: tint }, view.wrap ? n.alertTall : null, row.style),
+      }, rowHandlers(row)),
         h("span", { style: Object.assign({}, n.alertIcon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
         h("span", { style: Object.assign({}, n.text, view.wrap ? n.textTall : null), title: view.text }, view.text),
         view.label === null ? null : h("button", {
@@ -2518,13 +2630,18 @@ window.__ModuleLoader__.load({
         setPhase((prev) => (prev === "closed" ? prev : "installed"));
       };
 
+      // Closing is the user's own exit in every state; the installed line has no
+      // button, so its body means the same thing as its cross (I61).
+      const closeRow = () => setPhase("closed");
+      const row = useRowDismiss(closeRow);
       const view = kernelBannerView({ phase, gap, intent, kernel, takeover, note }, t);
       if (!view) return null;
       return h(KernelBannerView, {
         view,
         onAction: fetchKernel,
-        onClose: () => setPhase("closed"),
+        onClose: closeRow,
         dismissLabel: t("newsDismiss"),
+        row,
       });
     }
 
@@ -2638,7 +2755,8 @@ window.__ModuleLoader__.load({
 
     /**
      * The idle-preheat cache warning, in the input dock and only for its Session.
-     * It never expires: only its × dismisses it (durably, through adgcIdle.dismiss).
+     * It never expires: only a click dismisses it - the row's body or its ×, both
+     * durable, through adgcIdle.dismiss (I61).
      */
     function IdleWarningDock(props) {
       const t = typeof props.t === "function" ? props.t : ((key) => key);
@@ -2663,19 +2781,22 @@ window.__ModuleLoader__.load({
         tick();
         return () => { live = false; if (timer !== null) clearTimeout(timer); };
       }, [latest, sessionId, running]);
+      const dismissClick = async () => { try { if (dismiss && await dismiss(sessionId)) setRecord(null); } catch (error) { void error; } };
+      // The body is the target, not only the cross (I61): both call the one handler,
+      // so a click anywhere writes the one dismissal the store knows about.
+      const row = useRowDismiss(dismissClick);
       const view = idleWarningView(record, t);
       if (!view) return null;
-      const dismissClick = async () => { try { if (dismiss && await dismiss(sessionId)) setRecord(null); } catch (error) { void error; } };
-      return h("div", {
+      return h("div", Object.assign({
         role: "status",
         "aria-live": "polite",
         "data-adgc-idle-warning": "",
         title: view.title,
-        style: Object.assign({}, n.root, { borderLeftColor: "var(--dsw-alias-state-warn-primary)" }),
-      },
+        style: Object.assign({}, n.root, { borderLeftColor: "var(--dsw-alias-state-warn-primary)" }, row.style),
+      }, rowHandlers(row)),
         h("span", { style: Object.assign({}, n.icon, { color: "var(--dsw-alias-state-warn-primary)" }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
         h("span", { style: n.text }, view.text),
-        h("button", { type: "button", "aria-label": t("idleWarningDismiss"), title: t("idleWarningDismiss"), onClick: dismissClick, style: n.close }, "×"));
+        h("button", { type: "button", "aria-label": t("idleWarningDismiss"), title: t("idleWarningDismiss"), onClick: row.close || dismissClick, style: n.close }, "×"));
     }
 
     function apply(ctx) {
@@ -2884,7 +3005,8 @@ window.__ModuleLoader__.load({
       ctx.effect(
         () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-health", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-health", order: 6, locale: NS, inject: () => ({ healthRemote: healthHandle }) }, HealthDock))),
         "dsh-adg-compact: health dock");
-      // The idle-preheat cache warning: only this Session sees it and only its × hides it.
+      // The idle-preheat cache warning: only this Session sees it, and a click on the
+      // row or on its × hides it.
       ctx.effect(
         () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-idle-warning", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-idle-warning", order: 7, locale: NS, inject: () => ({ latest: latestIdle, dismiss: dismissIdle }) }, IdleWarningDock))),
         "dsh-adg-compact: idle warning dock");
@@ -2896,6 +3018,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock };
   },
 });
