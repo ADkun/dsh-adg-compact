@@ -17,7 +17,7 @@ last_reviewed: 2026-12-16
 | --- | --- | --- | --- |
 | `idleFoldMode` | `choice`：`off` / `warm` / `cold`，**固定按这个顺序** | `off` | `off`＝关；`warm`＝闲置预热折叠；`cold`＝闲置唤醒冷折叠。三者互斥。 |
 | `idleFoldAfterMinutes` | 整数，最小 1，**无默认** | 空 | 两种模式共用的闲置时间（分钟）。选了非 `off` 的模式就必须填，空着保存被拒（`idleFoldMinutesRequired`）。内部以 0 代表未设，表单显示空。 |
-| `idleFoldWarmTrigger` | `choice`：`session` / `direct`（**固定按这个顺序**） | `session` | 只对 `warm` 有效，决定这一次预热**由谁发起**：`session`＝投一条英文合成 user 消息、请主会话模型自己调 `fold`（旧行为，多花一圈前台往返，换来模型自己挑 focus）；`direct`＝插件自己跑与 `/hotfold` 空输入相同的那次折叠（无 focus、不写消息、不开轮、一次请求）。 |
+| `idleFoldWarmTrigger` | `choice`：`session` / `direct`（**固定按这个顺序**） | `direct` | 只对 `warm` 有效，决定这一次预热**由谁发起**：`session`＝投一条英文合成 user 消息、请主会话模型自己调 `fold`（旧行为，多花一圈前台往返，换来模型自己挑 focus）；`direct`＝插件自己跑与 `/hotfold` 空输入相同的那次折叠（无 focus、不写消息、不开轮、一次请求）。 |
 | `idleFoldIncludeSubagents` | bool | `false` | 只对 `warm` 有效：默认不预热子代理会话；勾上后也预热。子代理只按 `session.header.origin === 'subagent'` 判（不能看 `parentSession`：side / rewind 也有它）。 |
 | `summaryModel` / `summaryEffort` | 原样 | 空 | **只用于冷折叠**（含热路走不通时的回退），与预热无关；文案已改「只用于冷折叠」。 |
 

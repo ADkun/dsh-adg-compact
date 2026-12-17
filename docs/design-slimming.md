@@ -21,9 +21,9 @@ last_reviewed: 2026-12-12
 - **恢复提示内联、精确子区间、不重复**：JS 把每个描述符就地渲染成把手，放在**省略处**而非内容末尾（末尾离缺口太远，实测模型宁可重读也不回头用它）。已暂存 + `L`：`… N lines elided (~T tokens)[unfold <block> from_line A to_line B] …`（行号即原文行号，切片逐行精确）；已暂存 + `B`/`C`/`I`/`S`：`[unfold <block> to retrieve]`（整块，逐字节准确）；重读类工具（read/glob，不暂存）：`[re-read with offset/limit, lines A–B]`（`B` 则 `[re-read with offset/limit or re-run narrower]`）；暂存失败（非重读工具）：`(lines A–B, ~T tokens)`（`B` 则 `(~T tokens)[re-run narrower or re-read a narrower range]`）。行号只出现在把手一处，不再于内容末尾追加。
 
 ## 两段式与保留算法
-- **入口先放行**：本插件自己的五个工具、`result.isError`、非文本结果在入口原样返回；配置的 `slimSkipTools`（免减重工具列表）再整条放行——不裁剪、不暂存、不加把手。它与 `slimSpillSkipTools`（免暂存）是两回事：后者仍裁剪，只是不落盘、给的是重读提示。
+- **入口先放行**：本插件自己的五个工具、`skill`（整份任务指令）、`result.isError`、非文本结果在入口原样返回；配置的 `slimSkipTools`（免减重工具列表）再整条放行——不裁剪、不暂存、不加把手。它与 `slimSpillSkipTools`（免暂存）是两回事：后者仍裁剪，只是不落盘、给的是重读提示。
 - **lossless 恒做**（`≥512` 字节、非报错 / 检索 / 非零退出）。
-- **lossy 仅在 token 超过 `slimThresholdTokens`（默认 `4096`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
+- **lossy 仅在 token 超过 `slimThresholdTokens`（默认 `8192`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
 
 ## PTC（`run_code`）分块
 - **模式前提**：PTC 是一种**呈现模式**——模型只看到 `run_code` 一个工具（值形如 `{logs, result?, sandbox?}`，模型在程序里写 TypeScript 调 `tools.*`），**不是某个预设的名字**。内置 `ptc` 预设用 `dsh-tool-executor-ptc`（`ptc.patch.yml`）取代 `native` 执行器来得到它；自定义预设则用 `@deepseek-ai/dsh-agent-tool-presentation` 的 `mode: ptc`（=`ctx.tools.presentAs('ptc')`）声明——**任意自定义 PTC 预设都同样生效**（本机默认 `adg-ptc` 及其 `-bili`/`-save-token`/`-weave` 等变体都是自定义 PTC 预设，见 `cordis.patch.yml` 的 `selectedDefault: adg-ptc`）。DSH 四个**内置**预设是 `standard`/`minimal`/`cordis`/`ptc`（`@deepseek-ai/dsh-agent-preset-registry` 的 `BUILT_IN_PRESET_KEYS`）。本节减重只按「工具名 `run_code` + `{logs,…}` 值形状」判定（`plugin/index.js` 的 `runCodeLogs`），与预设名无关。

@@ -12,7 +12,7 @@ Slim / ToolSpill / 台账的用例总表。方法与真相见 [design-slimming](
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
 | T-S01 | Slim | 宽结果被削、头尾保留、其余字段原样 | — | `plugin.test`「slims a large text result and keeps the rest of the decision」 |
-| T-S02 | Slim | 小结果、失败结果、本插件自己的输出不动 | R10 | `plugin.test`「leaves small results, failures and its own output alone」/「a failed command keeps its output, and a search result is never cut」 |
+| T-S02 | Slim | 小结果、失败结果、`skill` 加载的整份指令、本插件自己的输出不动 | R10 | `plugin.test`「leaves small results, failures, the skill loader and its own output alone」/「a failed command keeps its output, and a search result is never cut」 |
 | T-S03 | Slim | 门槛以 token 计，调大就放行更多 | — | `plugin.test`「the threshold is in tokens, and a bigger setting lets more through」 |
 | T-S04 | Slim | 多块结果逐块判断，只削宽的那些 | — | `plugin.test`「a multi-block result keeps its blocks and only shortens the wide ones」 |
 | T-S05 | Slim | 报错、非零退出、检索类不削；进度条与 ANSI 无损；坏 UTF-8 不 panic | R10 | `adgc` 的 `slim::tests` 多条 |
@@ -35,4 +35,4 @@ Slim / ToolSpill / 台账的用例总表。方法与真相见 [design-slimming](
 | T-S22 | Slim·PTC | run_code 每个 log 块与渲染返回值各为独立单元裁：超门槛者各自落独立块、可按块号取回；sandbox 提示（若有）原样保留不裁；程序 `value` 原样不动；各单元都不超门槛则整段原样（不退回整段一刀） | R4 / R20 | `plugin.test`「a run_code result is trimmed chunk by chunk, and its value is left whole」/「a run_code of many small chunks is left whole, never cut as one blob」/「a run_code return value is trimmed like a log chunk, and unfold reads it back」/「a run_code return is trimmed but a sandbox notice in the tail is kept」/「a run_code with no logs still trims a huge return value」 |
 | T-S23 | Slim 接缝 | JS↔内核 slim 的字节契约：item 的 `len`=单元 UTF-8 字节数、payload 按序拼接、`none` 不占字节；解码按 outcomes 顺序消费，`id` 与索引不符 / `len` 越界 / 数量或 `mode` 不符 / 末尾余字节即抛 | — | `slim-protocol.test`（8 例：编码字节数/多字节、none 穿插、char_cut 透传、id 乱序、len 越界、数量/未知 mode、trailing 余字节） |
 | T-S24 | Slim→JS 渲染 | 描述符被 JS 就地渲染成内联取回把手：已暂存+`L`→`[unfold <block> from_line A to_line B]`（行号经 origin 映射回原文，切片逐行精确）；已暂存+`B`/`C`/`I`/`S`→`[unfold <block> to retrieve]`（整块）；重读工具→`[re-read with offset/limit, lines A–B]`（`B` 则 or re-run narrower）；暂存失败→`(lines A–B, ~t tokens)`（`B` 则 [re-run …]）；末尾不再追加提示 | R20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」「a read result is trimmed but never spilled」「a spilled from_line/to_line handle cuts the stored original exactly, despite lossless line folding」 |
-| T-S25 | Slim 入口 | `slimSkipTools` 命中的工具（不分大小写）整条结果原样透传；同一结果不命中时会被削。本插件五工具、报错与非零退出、检索类、非文本结果仍先被拦下 | R10 | `plugin.test`「a tool the config exempts from slimming is handed over exactly as produced」 |
+| T-S25 | Slim 入口 | `slimSkipTools` 命中的工具（不分大小写）整条结果原样透传；同一结果不命中时会被削。本插件五工具、`skill`、报错与非零退出、检索类、非文本结果仍先被拦下 | R10 | `plugin.test`「a tool the config exempts from slimming is handed over exactly as produced」 |

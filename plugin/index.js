@@ -52,6 +52,13 @@ export const inject = ['tools']
 
 const NS = 'dsh-adg-compact'
 const TOOLS = ['fold', 'unfold', 'recall', 'budget', 'delay']
+/**
+ * A tool that hands the model a whole procedure (a skill's instructions): every line
+ * matters, so cutting its middle would hand the model a partial procedure. It is
+ * hardcoded, not a config default - a saved config value would otherwise silently
+ * drop the protection.
+ */
+const READ_WHOLE = ['skill']
 const SCHEMA_SPECIFIER = '@deepseek-ai/schemastery'
 
 // DEFAULTS is derived from the single config descriptor in lib/config.mjs.
@@ -2207,10 +2214,11 @@ function createSlimmer({ cfg, kernel, log, stats, meter }) {
   return async function slim(exec, result, next) {
     const decision = await next()
     if (!cfg.enabled || !result || result.isError) return decision
-    // Our own tools, and every tool the config names, are handed over exactly as
-    // produced: a note, an archived line or a budget figure is only useful verbatim.
+    // Our own tools, the skill loader, and every tool the config names, are handed over
+    // exactly as produced: a note, an archived line, a procedure or a budget figure is
+    // only useful verbatim.
     const name = String(exec.name || '')
-    if (TOOLS.includes(name) || slimExemptTools(cfg).has(name.toLowerCase())) return decision
+    if (TOOLS.includes(name) || READ_WHOLE.includes(name.toLowerCase()) || slimExemptTools(cfg).has(name.toLowerCase())) return decision
     const content = decision.kind === 'accept' && Array.isArray(decision.content) ? decision.content : result.content
     if (!allText(content)) return decision
 

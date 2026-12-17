@@ -139,10 +139,10 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   assert.equal(zh.idleFoldMode_cold, '闲置唤醒冷折叠')
   assert.equal(en.idleFoldMode_warm, 'Idle pre-warm fold')
   assert.equal(en.idleFoldMode_cold, 'Idle wake cold fold')
-  assert.equal(zh.idleFoldWarmTrigger_session, '会话模型发起（默认）')
-  assert.equal(zh.idleFoldWarmTrigger_direct, '插件直接发起')
-  assert.equal(en.idleFoldWarmTrigger_session, 'Session model (default)')
-  assert.equal(en.idleFoldWarmTrigger_direct, 'Plugin, directly')
+  assert.equal(zh.idleFoldWarmTrigger_session, '会话模型发起')
+  assert.equal(zh.idleFoldWarmTrigger_direct, '插件直接发起（默认）')
+  assert.equal(en.idleFoldWarmTrigger_session, 'Session model')
+  assert.equal(en.idleFoldWarmTrigger_direct, 'Plugin, directly (default)')
   // The launcher choice only means something for the warm mode: the hint has to say so.
   assert.match(zh.idleFoldWarmTriggerHint, /只对闲置预热折叠有效/)
   assert.match(en.idleFoldWarmTriggerHint, /For Idle pre-warm fold only/)
@@ -908,7 +908,7 @@ test('the restore button asks twice, then fills the form with the defaults; save
     const find = (key) => ops.find((op) => op.path[0] === key)
     assert.equal(find('enabled').value, true)
     assert.equal(find('minFoldTokens').value, 8000, 'a number arrives in storage units')
-    assert.equal(find('softGrowthRatio').value, 0.1, 'a percent arrives stored: the form value divided by 100')
+    assert.equal(find('softGrowthRatio').value, 0.4, 'a percent arrives stored: the form value divided by 100')
     assert.equal(find('slimSpillSkipTools').value, 'read, glob')
   }
 
@@ -2071,7 +2071,7 @@ test('the idle fold setting is one ordered three-way choice with shared optional
   const trigger = field('idleFoldWarmTrigger')
   assert.equal(trigger.kind, 'choice')
   assert.deepEqual([...trigger.options], ['session', 'direct'], 'who starts the warm fold: the session model, or the plugin itself')
-  assert.equal(trigger.default, 'session', 'the old launcher stays the default')
+  assert.equal(trigger.default, 'direct', 'the plugin launcher is the default now')
   assert.equal(client.FIELDS.some((entry) => entry.key === 'coldCompactAfterMinutes'), false, 'the old key is not a visible field')
   const order = client.FIELDS.map((entry) => entry.key)
   assert.ok(order.indexOf('idleFoldMode') < order.indexOf('idleFoldAfterMinutes') && order.indexOf('idleFoldAfterMinutes') < order.indexOf('idleFoldWarmTrigger'), 'the launcher follows the idle time it belongs to')
@@ -2122,7 +2122,7 @@ test('a snapshot missing idleFoldMode also shows a legacy cold value, not off', 
   const field = (key) => { mount.rerender(); return walk(mount.tree, (node) => node.props && node.props.id === 'dsh-adg-compact-' + key) }
   assert.equal(field('idleFoldMode').props.value, 'cold')
   assert.equal(field('idleFoldAfterMinutes').props.value, '15')
-  assert.equal(field('softGrowthRatio').props.value, '10', 'the descriptor default is display units, not a stored share')
+  assert.equal(field('softGrowthRatio').props.value, '40', 'the descriptor default is display units, not a stored share')
   assert.match(JSON.stringify(mount.tree), /idleWarnCold/, 'the legacy cold value shows the cold warning hint')
 })
 

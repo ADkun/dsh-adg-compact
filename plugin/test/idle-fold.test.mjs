@@ -58,7 +58,7 @@ function controller(cfg, clock, more = {}) {
   })
 }
 
-const warmCfg = (over = {}) => ({ enabled: true, idleFoldMode: 'warm', idleFoldAfterMinutes: 10, idleFoldIncludeSubagents: false, minFoldTokens: 100, ...over })
+const warmCfg = (over = {}) => ({ enabled: true, idleFoldMode: 'warm', idleFoldWarmTrigger: 'session', idleFoldAfterMinutes: 10, idleFoldIncludeSubagents: false, minFoldTokens: 100, ...over })
 const flush = async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve() }
 
 test('the billed input is the three exclusive buckets, and excludes output', () => {
@@ -442,7 +442,7 @@ test('a foreign fold report cannot consume the direct attempt, and a turn does n
   assert.equal(warnings.length, 1, 'the attempt outlived the turn opening and judged its own fold')
 })
 
-test('the session launcher is the default: it wakes the model and never folds in the background', async () => {
+test('the session launcher wakes the model and never folds in the background', async () => {
   const clock = fakeClock(1_000_000)
   const session = fakeSession()
   const agent = fakeAgent(session)

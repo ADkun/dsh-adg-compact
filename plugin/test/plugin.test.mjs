@@ -578,7 +578,7 @@ test('slims a large text result and keeps the rest of the decision', async (t) =
   assert.match(shown, /^line 0 of a long command output/)
 })
 
-test('leaves small results, failures and its own output alone', async (t) => {
+test('leaves small results, failures, the skill loader and its own output alone', async (t) => {
   const { handlers } = mount(t)
   const slim = handlers.get('tools/post-execute')
   const small = { isError: false, content: [{ type: 'text', text: 'ok' }] }
@@ -587,6 +587,8 @@ test('leaves small results, failures and its own output alone', async (t) => {
   const big = { isError: false, content: [{ type: 'text', text: 'x'.repeat(20000) }] }
   assert.deepEqual(await slim({ name: 'bash', signal: new AbortController().signal }, { ...big, isError: true }, async () => ({ kind: 'accept' })), { kind: 'accept' })
   assert.deepEqual(await slim({ name: 'unfold', signal: new AbortController().signal }, big, async () => ({ kind: 'accept' })), { kind: 'accept' })
+  // The skill loader hands over a whole procedure: hardcoded, never cut, whatever the config says.
+  assert.deepEqual(await slim({ name: 'skill', signal: new AbortController().signal }, big, async () => ({ kind: 'accept' })), { kind: 'accept' })
 })
 
 test('a tool the config exempts from slimming is handed over exactly as produced', async (t) => {
@@ -895,9 +897,9 @@ test('the soft threshold scales with the window and stops at the ceiling', async
   const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent) // first look only records the baseline
-  readings.tokens = 1000 + 19999
+  readings.tokens = 1000 + 79999
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 1000 + 20000 // 10% of a 200k window
+  readings.tokens = 1000 + 80000 // 40% of a 200k window
   assert.equal((await settle(handlers, agent)).messages.length, 1)
 
   const wide = { tokens: 1000, window: 1000000 }
@@ -906,15 +908,15 @@ test('the soft threshold scales with the window and stops at the ceiling', async
   await settle(other.handlers, { session })
   wide.tokens = 1000 + 99999
   assert.deepEqual((await settle(other.handlers, { session })).messages, [])
-  wide.tokens = 1000 + 100000 // the ceiling, not 10% of a million
+  wide.tokens = 1000 + 100000 // the ceiling: 40% of a million would be 400k
   assert.equal((await settle(other.handlers, { session })).messages.length, 1)
 })
 
 test('the unheeded ladder escalates soft, half-forced, then forced', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
   // noteLanguage 'zh' would make the note Chinese; the reminder text itself stays English.
-  // Default: soft at 30k, half-forced at 60k, forced at 90k.
-  const { handlers } = mount(t, { noteLanguage: 'zh' }, { tokenMeter: fakeMeter(readings) })
+  // softGrowthRatio 0.1: soft at 30k, half-forced at 60k, forced at 90k.
+  const { handlers } = mount(t, { noteLanguage: 'zh', softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000 // grown 30,000
@@ -938,7 +940,7 @@ test('the unheeded ladder escalates soft, half-forced, then forced', async (t) =
 
 test('a step wider than the first threshold is clamped to it', async (t) => {
   const readings = { tokens: 1000, window: 200000 }
-  const { handlers } = mount(t, { noticeStep: 500000 }, { tokenMeter: fakeMeter(readings) })
+  const { handlers } = mount(t, { noticeStep: 500000, softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 1000 + 20000 // soft at 10% of 200k
@@ -1112,7 +1114,7 @@ test('a warm idle timer reaches the session-event hook and wakes its live agent 
   }
   const agent = { session, status: 'idle', followup(message) { calls.push(message) } }
   const lines = []
-  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }), lines })
+  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldWarmTrigger: 'session', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }), lines })
   await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
   const original = globalThis.setTimeout
   let held = null
@@ -1135,7 +1137,7 @@ test('a confirmed warm preheat fold concludes the turn; an ordinary fold does no
   const events = []
   const session = { id: 'idle-conclude-sess', header: {}, surface: { nodes: [] }, get seq() { return events.length }, eventAt(i) { return events[i] } }
   const agent = { session, status: 'idle', followup(message) { calls.push(message) } }
-  const { handlers, tools } = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
+  const { handlers, tools } = mount(t, { idleFoldMode: 'warm', idleFoldWarmTrigger: 'session', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
   await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
   const original = globalThis.setTimeout
   let held = null
@@ -1163,7 +1165,7 @@ test('a thrown preheat fold spends the turn and the next pre-step is rejected', 
   const events = []
   const session = { id: 'idle-reject-sess', header: {}, surface: { nodes: [] }, get seq() { return events.length }, eventAt(i) { return events[i] } }
   const agent = { session, status: 'idle', followup(message) { calls.push(message) } }
-  const { handlers, tools } = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
+  const { handlers, tools } = mount(t, { idleFoldMode: 'warm', idleFoldWarmTrigger: 'session', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
   await handlers.get('agent/pre-step')({ agent, step: 1, turn: 1, signal: new AbortController().signal }, async () => ({ kind: 'reject' }))
   const original = globalThis.setTimeout
   let held = null
@@ -1188,7 +1190,7 @@ test('agent/created re-arms a resumed idle session from its last turn/end', (t) 
     get seq() { return events.length }, eventAt(i) { return events[i] },
   }
   const agent = { session, status: 'idle', followup() {} }
-  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
+  const { handlers } = mount(t, { idleFoldMode: 'warm', idleFoldWarmTrigger: 'session', idleFoldAfterMinutes: 10, minFoldTokens: 100 }, { tokenMeter: fakeMeter({ tokens: 50000, window: 1000000 }) })
   const original = globalThis.setTimeout
   let held = null
   globalThis.setTimeout = (fn, ms) => { held = { fn, ms }; return { unref() {} } }
@@ -1352,8 +1354,8 @@ test('a reloaded plugin reads its counters back out of the archive', async (t) =
 
 test('the soft reminder fires first, then a delay lands the half-forced second rung', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
-  // Default: soft first = 10% of the window = 30,000; step = 30,000.
-  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  // softGrowthRatio 0.1: soft first = 10% of the window = 30,000; step = 30,000.
+  const { handlers, tools } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000 // grown 30,000 = the soft first threshold
@@ -1398,8 +1400,8 @@ test('delay refuses the two ends and cannot schedule', async (t) => {
 
 test('the half-forced rung closes scheduling for the rest of the cycle', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
-  // Default: soft at 30k, half-forced at 60k.
-  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  // softGrowthRatio 0.1: soft at 30k, half-forced at 60k.
+  const { handlers, tools } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000
@@ -1414,21 +1416,17 @@ test('the half-forced rung closes scheduling for the rest of the cycle', async (
   assert.match(blocked.detail, /half-forced reminder has already fired/)
 })
 
-test('by default the soft rung is 10% of the window capped at 100k, and rungs step by one threshold', async (t) => {
+test('by default the soft rung is 40% of the window, still capped at 100k', async (t) => {
   const narrow = { tokens: 1000, window: 200000 }
   const a = mount(t, {}, { tokenMeter: fakeMeter(narrow) })
   const sa = { session: { surface: { nodes: [] } } }
   await settle(a.handlers, sa)
-  narrow.tokens = 1000 + 19999
+  narrow.tokens = 1000 + 79999
   assert.deepEqual((await settle(a.handlers, sa)).messages, [])
-  narrow.tokens = 1000 + 20000 // 10% of 200k
+  narrow.tokens = 1000 + 80000 // 40% of 200k
   assert.match((await settle(a.handlers, sa)).messages[0].content[0].text, /Soft reminder 1:/)
-  narrow.tokens = 1000 + 39999
-  assert.deepEqual((await settle(a.handlers, sa)).messages, [], 'step = T1, so 40k is the next rung')
-  narrow.tokens = 1000 + 40000
-  assert.match((await settle(a.handlers, sa)).messages[0].content[0].text, /Reminder 2 \(half-forced\):/)
 
-  // On a 1M window the soft first threshold hits the 100k ceiling, not 10% (=100k) either.
+  // On a 1M window 40% would be 400k; the 100k ceiling binds first.
   const big = { tokens: 1000, window: 1000000 }
   const c = mount(t, {}, { tokenMeter: fakeMeter(big) })
   const sc = { session: { surface: { nodes: [] } } }
@@ -1441,7 +1439,7 @@ test('by default the soft rung is 10% of the window capped at 100k, and rungs st
 
 test('delay after the second rung reports scheduling is closed', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
-  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  const { handlers, tools } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000
@@ -1455,7 +1453,7 @@ test('delay after the second rung reports scheduling is closed', async (t) => {
 
 test('delay refuses a projection past the forced-fold / engine ceiling, and a fitting share still schedules', async (t) => {
   const readings = { tokens: 1000, window: 300000 }           // ceiling 80% = 240,000
-  const { handlers, tools } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
+  const { handlers, tools } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000                                      // soft rung (grown 30k)

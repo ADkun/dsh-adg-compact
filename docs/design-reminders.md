@@ -30,7 +30,7 @@ last_reviewed: 2026-12-13
 
 ## 渐进升级阶梯
 阈值都以 grown = 当前 token − 基线计：
-- 软首阈值：`T1 = max(minFoldTokens, min(window × softGrowthRatio, softGrowthCeiling))`（默认 10% 与 100k，下限为最小可折叠量 8k）；**`window` 未知时 `T1 = softGrowthCeiling`**（比例兜底到绝对上限）。
+- 软首阈值：`T1 = max(minFoldTokens, min(window × softGrowthRatio, softGrowthCeiling))`（默认 40% 与 100k，下限为最小可折叠量 8k）；**`window` 未知时 `T1 = softGrowthCeiling`**（比例兜底到绝对上限）。
 - 档间距：`step = noticeStep > 0 ? min(noticeStep, T1) : round(T1)`（默认每多涨一个 T1 升一档；手动 step 被钳到不超过 T1）。
 - 第 1 档（软）：`grown ≥ T1` 发软提醒，只发一次；模型必须 `fold` 或 `delay` 二选一（措辞即压力：忽略就会被半强制接管、失去排期权）。
 - 第 2 档（半强制）：`delay` 过就落在 `grown×100/p` 的落点，没 delay 就落在 `T1 + step`；落点（基线+next 的绝对占用）不得超过强制折叠阈值（`forceFoldAt×window`）与压缩引擎阈值（`thresholdRatio×window`）中的较小者，超过则拒绝并给出可填的完成度区间（至少报多少 %）与拆细建议（窗口未知时不设此上限，同 I31）；此后 `delay` 拒绝，措辞更直白、明说"排期已关闭"。

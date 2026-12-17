@@ -38,7 +38,7 @@ export const CONFIG_KEYS = [
   { key: 'noticeStep', kind: 'number', default: 0, min: 0, group: 'advanced' },
   { key: 'halfForcedRatio', kind: 'percent', default: 0, min: 0, max: 1, group: 'advanced' },
   { key: 'halfForcedCeiling', kind: 'number', default: 0, min: 0, group: 'advanced' },
-  { key: 'softGrowthRatio', kind: 'percent', default: 0.1, min: 0.01, max: 1, group: 'folding' },
+  { key: 'softGrowthRatio', kind: 'percent', default: 0.4, min: 0.01, max: 1, group: 'folding' },
   { key: 'softGrowthCeiling', kind: 'number', default: 100000, min: 1000, group: 'folding' },
   { key: 'forceFoldAt', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'folding' },
   { key: 'thresholdRatio', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'advanced' },
@@ -47,7 +47,7 @@ export const CONFIG_KEYS = [
   { key: 'instructionResyncEvery', kind: 'number', default: 0, min: 0, group: 'advanced' },
   { key: 'noteLanguage', kind: 'text', default: '', group: 'folding' },
   { key: 'summaryBudgetPercent', kind: 'number', default: 50, min: 1, group: 'folding' },
-  { key: 'slimThresholdTokens', kind: 'number', default: 4096, min: 200, group: 'slimming' },
+  { key: 'slimThresholdTokens', kind: 'number', default: 8192, min: 200, group: 'slimming' },
   { key: 'slimSkipTools', kind: 'list', default: '', group: 'slimming' },
   { key: 'slimSpillSkipTools', kind: 'list', default: 'read, glob', group: 'slimming' },
   { key: 'contextLines', kind: 'number', default: 5, min: 0, group: 'slimming' },
@@ -56,7 +56,7 @@ export const CONFIG_KEYS = [
   // Who starts the warm preheat fold: the session model, woken by one synthetic user
   // message (the original behaviour), or the plugin itself, running the same fold
   // `/hotfold` runs and spending no foreground turn on it. Only `warm` reads it.
-  { key: 'idleFoldWarmTrigger', kind: 'choice', options: ['session', 'direct'], default: 'session', group: 'idle' },
+  { key: 'idleFoldWarmTrigger', kind: 'choice', options: ['session', 'direct'], default: 'direct', group: 'idle' },
   { key: 'idleFoldIncludeSubagents', kind: 'bool', default: false, group: 'idle' },
   { key: 'summaryModel', kind: 'model', default: '', group: 'idle' },
   { key: 'summaryEffort', kind: 'effort', default: '', group: 'idle' },

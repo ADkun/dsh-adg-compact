@@ -25,16 +25,17 @@ test('the client form block is generated from the descriptor (no hand drift)', (
 test('DEFAULTS is derived one value per key', () => {
   assert.equal(CONFIG_KEYS.length, 28)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
-  assert.equal(DEFAULTS.softGrowthRatio, 0.1)
+  assert.equal(DEFAULTS.softGrowthRatio, 0.4)
   assert.equal(DEFAULTS.softGrowthCeiling, 100000)
   assert.equal(DEFAULTS.minFoldTokens, 8000)
+  assert.equal(DEFAULTS.slimThresholdTokens, 8192)
   assert.equal(DEFAULTS.retainRatio, 0.16)
   assert.equal(DEFAULTS.halfForcedRatio, 0)
   assert.equal(DEFAULTS.halfForcedCeiling, 0)
   assert.equal(DEFAULTS.slimSkipTools, '')
   assert.equal(DEFAULTS.idleFoldMode, 'off')
   assert.equal(DEFAULTS.idleFoldAfterMinutes, 0)
-  assert.equal(DEFAULTS.idleFoldWarmTrigger, 'session')
+  assert.equal(DEFAULTS.idleFoldWarmTrigger, 'direct')
   assert.equal(DEFAULTS.idleFoldIncludeSubagents, false)
 })
 
@@ -62,7 +63,7 @@ test('buildConfig clamps and coerces exactly as before', () => {
   assert.equal(buildConfig({ softGrowthCeiling: 500 }).softGrowthCeiling, 100000) // below the floor -> default
   assert.equal(buildConfig({ softGrowthCeiling: 2000.9 }).softGrowthCeiling, 2000) // floored
   assert.equal(buildConfig({ protectMessages: 'x' }).protectMessages, 0) // not a number -> default
-  assert.equal(buildConfig({ softGrowthRatio: 1.5 }).softGrowthRatio, 0.1) // share out of range -> default
+  assert.equal(buildConfig({ softGrowthRatio: 1.5 }).softGrowthRatio, 0.4) // share out of range -> default
   assert.equal(buildConfig({ slimSpillSkipTools: '  read  ' }).slimSpillSkipTools, '  read  ') // kept verbatim
   assert.equal(buildConfig({ summaryEffort: 'HIGH' }).summaryEffort, 'high') // lowercased
   assert.equal(buildConfig({ summaryModel: '  m/x ' }).summaryModel, 'm/x') // trimmed
@@ -74,9 +75,9 @@ test('buildConfig clamps and coerces exactly as before', () => {
   assert.equal(buildConfig({ idleFoldMode: 'warm', idleFoldAfterMinutes: 0 }).idleFoldAfterMinutes, 0)
   // The warm fold's launcher: a free-form value is not a launcher, so it falls back
   // to the old behaviour rather than to an empty string.
-  assert.equal(buildConfig({}).idleFoldWarmTrigger, 'session')
+  assert.equal(buildConfig({}).idleFoldWarmTrigger, 'direct')
   assert.equal(buildConfig({ idleFoldWarmTrigger: 'DIRECT' }).idleFoldWarmTrigger, 'direct')
-  assert.equal(buildConfig({ idleFoldWarmTrigger: 'plugin' }).idleFoldWarmTrigger, 'session')
+  assert.equal(buildConfig({ idleFoldWarmTrigger: 'plugin' }).idleFoldWarmTrigger, 'direct')
 })
 
 test('a live getter entry is read through', () => {
@@ -131,11 +132,12 @@ test('the form field list covers exactly the descriptor keys', () => {
   assert.equal(fields.enabled.default, true)
   assert.equal(fields.minFoldTokens.default, '8000')
   assert.equal(fields.retainRatio.default, '16')
-  assert.equal(fields.softGrowthRatio.default, '10')
+  assert.equal(fields.softGrowthRatio.default, '40')
   assert.equal(fields.forceFoldAt.default, '80')
   assert.equal(fields.slimSpillSkipTools.default, 'read, glob')
+  assert.equal(fields.slimThresholdTokens.default, '8192')
   assert.equal(fields.slimSkipTools.default, '')
-  assert.equal(fields.idleFoldWarmTrigger.default, 'session')
+  assert.equal(fields.idleFoldWarmTrigger.default, 'direct')
   for (const f of clientFields()) {
     if (f.optional) { assert.equal(f.default, '', f.key + ' is an empty box, not a zero'); continue }
     if (f.kind === 'percent') assert.match(String(f.default), /^\d+(\.\d{1,2})?$/, f.key + ' shows the stored share in percent, to two decimals at most')
