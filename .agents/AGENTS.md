@@ -24,4 +24,3 @@
 |---|---|---|---|
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
 | `tool-limit` | 1 | 2026-12-18 | `findings/doc-gate-red-from-tmp-scratch.md` |
-| `verification` | 1 | 2026-12-18 | `findings/settings-panels-missing-on-second-host.md` |
