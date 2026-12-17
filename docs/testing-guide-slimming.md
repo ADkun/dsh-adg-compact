@@ -17,7 +17,7 @@ Slim / ToolSpill / 台账的用例总表。方法与真相见 [design-slimming](
 | T-S04 | Slim | 多块结果逐块判断，只削宽的那些 | — | `plugin.test`「a multi-block result keeps its blocks and only shortens the wide ones」 |
 | T-S05 | Slim | 报错、非零退出、检索类不削；进度条与 ANSI 无损；坏 UTF-8 不 panic | R10 | `adgc` 的 `slim::tests` 多条 |
 | T-S06 | Slim 观测层 | 每次裁剪切口写英文前缀 + 机器描述符（`L:first:last:tokens`（原文行号，经 origin 映射）/ `B:tokens` / `C:line:from:to:total`（原文行号＋省略字符区间＋总字数） / `I:count` / `S:chars`），由 JS 渲染成最终标记 | — | `adgc` 的 `slim::tests::marker_names_the_line_range`、`char_cut_keeps_line_numbers_true` |
-| T-S07 | Slim 观测层 | 单一超长行无内部分行时按字符留头 260 / 尾 100，`C` 标记带原文行号与省略字符区间 `[260, total-100)`（可从暂存原文按页取回） | — | `adgc` 的 `slim::tests::one_huge_line_is_char_truncated`、`char_cut_marker_names_the_recoverable_char_range`、`char_cut_marker_names_the_original_line` |
+| T-S07 | Slim 观测层 | 单一超长行无内部分行时按字符留头 260 / 尾 100，`C` 标记带原文行号与归一化行的省略字符区间 `[260, total-100)`（`unfold` 对暂存原文同规则归一化后按页取回，与所见一致） | — | `adgc` 的 `slim::tests::one_huge_line_is_char_truncated`、`char_cut_marker_names_the_recoverable_char_range`、`char_cut_marker_names_the_original_line` |
 | T-S08 | Slim 形状 | diff 保留每个 `diff --git` 与 `@@` 头；表格被识别，超门槛时按头尾裁到 ≤ 门槛（保表头） | — | `adgc` 的 `slim::tests::diff_keeps_every_hunk_header`、`shape::tests::detects_table`、`table_shape_lands_under_the_threshold` |
 | T-S09 | ToolSpill | 大输出被削后原文进 `tool_spill`，`unfold` 按块号字节级取回 | I18 / I20 | `plugin.test`「a lossy bash result spills its original and unfold reads it back」 |
 | T-S10 | ToolSpill | 免暂存清单内的工具（默认 read/glob）**整行裁剪**只裁剪不落盘；`recall` 与 `stats` 看不见 spill | I19 | `plugin.test`「a read result is trimmed but never spilled」；`kernel.test`「a spilled tool result stays out of stats and search」 |

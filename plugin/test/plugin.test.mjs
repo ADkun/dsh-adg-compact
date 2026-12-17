@@ -251,7 +251,7 @@ const TOOL_CONTRACTS = {
         },
         char_to: {
           type: 'integer',
-          description: 'One past the last char of this page within its line (char mode).'
+          description: 'Within that line, the end of the requested range (char mode). Echo it back with char_from to read the next page.'
         },
         total_chars: {
           type: 'integer',
@@ -834,6 +834,60 @@ test('a paged char slice fits under the threshold, so inspecting it is not cut a
   const exec2 = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-char-range-2b' } } }
   const again = await slim(exec2, { isError: false, value: { logs: [page] }, content: [{ type: 'text', text: page }] }, async () => ({ kind: 'accept' }))
   assert.equal(again.content, undefined, 'the page is under the threshold, so nothing is cut and the result is untouched')
+})
+
+test('a char cut on a line with ANSI control codes pages back the text that was shown', async (t) => {
+  // The C range is measured on the line AS SHOWN (ANSI/CR stripped). unfold normalizes the
+  // raw archived line the same way before slicing, so the paged middle is exactly the clean
+  // text the model saw - not the raw bytes, and not shifted by the escape-prefix length.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const clean = '0123456789'.repeat(800) // 8000 chars, the stripped body
+  const line = '\u001b[31m' + clean + '\u001b[0m'
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-ansi-1' } } }
+  const result = { isError: false, value: { logs: [line] }, content: [{ type: 'text', text: line }] }
+  const shown = (await slim(exec, result, async () => ({ kind: 'accept' }))).content[0].text
+  const m = shown.match(/unfold (b[0-9a-z]+) from_line (\d+) char_from (\d+) char_to (\d+)/)
+  assert.ok(m, 'an ANSI-bearing long line must still get a char-range handle: ' + shown)
+  const [, block, fromLine, charFrom, charTo] = m
+  assert.equal(Number(charFrom), 260)
+  assert.equal(Number(charTo), 7900, 'the range is measured on the normalized line (8000 - 100)')
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-ansi-1' } }, signal: new AbortController().signal }
+  let got = await unfold.execute({ block, from_line: Number(fromLine), char_from: Number(charFrom), char_to: Number(charTo) }, sess)
+  let rebuilt = got.text
+  let guard = 0
+  while (got.next_char != null && guard++ < 100) {
+    got = await unfold.execute({ block, from_line: Number(fromLine), char_from: got.next_char, char_to: Number(charTo) }, sess)
+    rebuilt += got.text
+  }
+  assert.equal(rebuilt, clean.slice(260, 7900), 'the paged middle is the clean text shown, not shifted raw bytes')
+})
+
+test('a long line ending in a bare carriage return pages back its middle', async (t) => {
+  // line_body strips trailing CR/LF before strip_controls; the reader must too, or a bare
+  // trailing CR looks like a cursor-return to an empty tail and the middle comes back empty.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const clean = 'X'.repeat(6000)
+  const line = clean + '\r'
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-cr-end' } } }
+  const result = { isError: false, value: { logs: [line] }, content: [{ type: 'text', text: line }] }
+  const shown = (await slim(exec, result, async () => ({ kind: 'accept' }))).content[0].text
+  const m = shown.match(/unfold (b[0-9a-z]+) from_line (\d+) char_from (\d+) char_to (\d+)/)
+  assert.ok(m, 'a bare-CR-ended long line must still get a char-range handle: ' + shown)
+  const [, block, fromLine, charFrom, charTo] = m
+  assert.equal(Number(charTo), 5900, 'total is 6000 (trailing CR is a line ending, not content)')
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-cr-end' } }, signal: new AbortController().signal }
+  let got = await unfold.execute({ block, from_line: Number(fromLine), char_from: Number(charFrom), char_to: Number(charTo) }, sess)
+  let rebuilt = got.text
+  let guard = 0
+  while (got.next_char != null && guard++ < 100) {
+    got = await unfold.execute({ block, from_line: Number(fromLine), char_from: got.next_char, char_to: Number(charTo) }, sess)
+    rebuilt += got.text
+  }
+  assert.equal(rebuilt, clean.slice(260, 5900), 'the middle pages back fully, not empty')
 })
 
 test('a run_code result is trimmed chunk by chunk, and its value is left whole', async (t) => {

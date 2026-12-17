@@ -31,7 +31,7 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 3. **R2 · 先摘要、再归档、最后替换**，摘要失败不得留孤儿块。—— 载体 [机检] `fold-e2e` 的「a failed summary writes neither an event nor a block」。
 4. **R6 · 内核必须从会话工作区之外运行**：工作区里的可执行文件会以工作区受限身份被拉起，写 `~/.dsh` 一律"拒绝访问"，与代码无关。发行副本落在 `~/.dsh/state/dsh-adg-compact/bin`。—— 载体 [机检] `stage.test` 四条；[评] `docs/testing-guide.md` 的 M-4。
 5. **R3 · `shadowedTokenCount` 用平台的启发式估值，不用路由价**：用路由价会让压力表系统性少算。—— 载体 [机检] `fold-e2e` 的计价断言。
-6. **R4 / R11 · 工具结果只改模型看到的 `content`**，规范 `value` 与 system 头都不动；报错、非零退出、检索类结果与 `skill` 加载的整份指令一律不削（**直接工具调用**；PTC 下经 `run_code` 呈现时这些豁免按工具名不命中，改用可恢复的行/字符区间坐标补偿，第三方来源不可辨认者属已知限制，见 design-slimming 的 PTC 节）。—— 载体 [机检] `plugin.test`、`slim::tests`、`fold-e2e` 的"不写 `system/message`"断言。
+6. **R4 / R11 · 工具结果只改模型看到的 `content`**，规范 `value` 与 system 头都不动；报错、非零退出、检索类结果与 `skill` 加载的整份指令一律不削（**直接工具调用**；PTC 下经 `run_code` 呈现时这些豁免按工具名不命中，改用可恢复的行/字符区间坐标补偿；单行结构化 JSON 的结构收缩在 PTC 下仍属已知限制，第三方来源不可辨认者亦属已知限制，见 design-slimming 的 PTC 节）。—— 载体 [机检] `plugin.test`、`slim::tests`、`fold-e2e` 的"不写 `system/message`"断言。
 7. **文档引用不写行号、不写本机绝对路径**：锚点用「文件 + 符号名」。—— 载体 [机检] `check-docs`。
 8. **R15 / R16 · 更新资产先过 sha256，自更新不碰开发树**：核心 zip 与插件 tgz 都必须按 asset `digest`（缺失时 `SHA256SUMS.txt`）校验；`link:` 安装与含 `.git` 的源码树一律拒绝。—— 载体 [机检] `update.test` 的校验与拒绝用例；[人] `docs/testing-guide.md` 的 M-8 / M-9。
 9. **R25 · 内核版本以二进制自报为准，更新的内核必须真的接管运行**：卡片报的版本来自 `adgc --version`（读不出就报读不出，绝不猜）；下载的内核只有严格更新才顶替解析到的那份，显式配置的路径永不被顶替；写盘前先停当前内核进程（下载失败一次都不停；只有占用类错误才再停一次，三次为止，仍不进则交 `kernel-busy`，其余写失败原样上抛），写盘后要能说清那份是否接管（`takeover:false` + 真正在跑的路径，绝不把"下载成功"说成"内核已更新"）。—— 载体 [机检] `update.test` 的内核状态/顶替/停内核/占住重试/未接管五条、`kernel.test` 的 `restart` 三条；[人] M-8。
@@ -60,8 +60,8 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 442 通过、0 失败 |
-| 内核用例 | [机检] `cargo test --release` | 97 通过 |
+| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 444 通过、0 失败 |
+| 内核用例 | [机检] `cargo test --release` | 98 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
 | 设置页更新/下载、内核提示条 | [人] `docs/testing-guide.md` 的 M-8 / M-9 / M-18 | 插件版本与内核版本各读各的；检查更新、下载内核、更新内核、更新插件（非 link 安装）都走通；输入框上方那条提示条两支都走通——没有内核时能装上，内核比插件旧时能换上并真的接管 |

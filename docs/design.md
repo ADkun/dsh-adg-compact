@@ -217,7 +217,7 @@ stateDiagram-v2
 | R1 | 折叠必须写全四件套，顺序不可换 | [机检] fold-e2e 的「the log this plugin writes is a log the platform can load」 | 真机上翻过一次：只写 summary 不写 start，会话第二次打不开 |
 | R2 | 先摘要、再归档、后替换 | [机检] fold-e2e 的「a failed summary writes neither an event nor a block」 | 早期先归档后摘要，失败留下无人引用的孤儿块 |
 | R3 | 影子计价用启发式，不用路由价 | [机检] fold-e2e 对 `shadowedTokenCount` 的断言 | 用路由价时压力表少算，一张图差近 950 token |
-| R4 | 工具结果只改 `content`，`value` 不动；本插件能辨认来源的任何削都必须可恢复（行 / 字符区间把手） | [机检] plugin 的削结果用例 + 平台断言 | `assertToolResultRewrite`：程序化调用方要拿完整值 |
+| R4 | 工具结果只改 `content`，`value` 不动；本插件能辨认来源的**逐行 / 逐字符**削必须可恢复（行 / 字符区间把手；单行结构化 JSON 的结构收缩在 PTC 下仍属已知限制，见 design-slimming） | [机检] plugin 的削结果用例 + 平台断言 | `assertToolResultRewrite`：程序化调用方要拿完整值 |
 | R5 | 摘要请求 120 s 上限，超时不动会话 | [机检] summarise 的超时用例 | 真机一次 fold 卡 5 分钟：上游 ECONNRESET、摘要继承了会话的高思考强度、还要重放 8.5 万 token |
 | R6 | 内核必须 stage 到工作区外再运行 | [机检] stage 的四个用例 | 真机 EXITED「拒绝访问」：同一份字节放工作区外就正常 |
 | R7 | 提醒只指位置，不说收工 | [机检] fold 的"检查点不是收工"用例 | 用户指出旧文案会让模型提前收尾；两版文案各跑一次真机对照 |

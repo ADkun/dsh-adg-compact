@@ -1649,6 +1649,45 @@ export async function summarise({ session, span, llm, rules, directive, maxToken
 // --------------------------------------------------------------- unfold tool
 
 /**
+ * One line as the lossless pass leaves it: strip ANSI/OSC escapes, keep only the text
+ * after the last carriage return, trim trailing blanks. Mirrors slim.rs `strip_controls`
+ * so a char page over the RAW archived line matches the NORMALIZED line the model was
+ * shown - the archive keeps the raw bytes, this is used only to slice a page.
+ */
+function stripControlsLine(line) {
+  // Mirror line_body: drop trailing CR/LF FIRST, so a bare trailing CR is a line ending,
+  // not a cursor-return to an empty tail (otherwise a line ending in \r pages back empty).
+  line = line.replace(/[\r\n]+$/, '')
+  const cr = line.lastIndexOf('\r')
+  const body = cr >= 0 ? line.slice(cr + 1) : line
+  let out = ''
+  let i = 0
+  while (i < body.length) {
+    if (body.charCodeAt(i) !== 0x1b) { out += body[i]; i += 1; continue }
+    const next = body[i + 1]
+    if (next === '[') {
+      let p = i + 2
+      while (p < body.length) { const code = body.charCodeAt(p); p += 1; if (code >= 0x40 && code <= 0x7e) break }
+      i = p
+      continue
+    }
+    if (next === ']') {
+      let p = i + 2
+      while (p < body.length) {
+        const code = body.charCodeAt(p)
+        if (code === 0x07) { p += 1; break }
+        if (code === 0x1b && body.charCodeAt(p + 1) === 0x5c) { p += 2; break }
+        p += 1
+      }
+      i = p
+      continue
+    }
+    i += next === undefined ? 1 : 2
+  }
+  return out.replace(/[ \t]+$/, '')
+}
+
+/**
  * How many chars one unfold page may return, sized to stay under the slim threshold
  * so a fetched page put back in a run_code result is not cut again. Worst case is
  * one token per CJK char; 0.8 of the threshold keeps a page safely below it.
@@ -1692,7 +1731,7 @@ function unfoldTool({ cfg, kernel }) {
           from_line: { type: 'integer' },
           to_line: { type: 'integer' },
           char_from: { type: 'integer', description: 'First char of this page within its line (char mode).' },
-          char_to: { type: 'integer', description: 'One past the last char of this page within its line (char mode).' },
+          char_to: { type: 'integer', description: 'Within that line, the end of the requested range (char mode). Echo it back with char_from to read the next page.' },
           total_chars: { type: 'integer', description: 'Chars in the line (char mode).' },
           next_char: { type: 'integer', description: 'Pass as char_from for the next page; absent when the range is fully read.' },
         },
@@ -1728,9 +1767,11 @@ function unfoldTool({ cfg, kernel }) {
       const raw = got.payload.toString('utf8')
       const totalLines = Number(body.total_lines) || 0
       if (charMode) {
-        // Code points, matching the kernel's own char count, so a slice never splits
-        // a multi-byte char and the offsets line up with the C marker.
-        const chars = [...raw.replace(/\n$/, '')]
+        // The C marker's range is measured on the line AS SHOWN (lossless-normalized:
+        // ANSI/CR/trailing blanks stripped). The archive holds the raw line, so normalize
+        // it the same way before slicing - the page is then exactly the characters the
+        // shown head + page + shown tail reassemble, not shifted by noise the display dropped.
+        const chars = [...stripControlsLine(raw.replace(/\r?\n$/, ''))]
         const totalChars = chars.length
         const start = charFrom === null ? 0 : Math.max(0, Math.min(charFrom, totalChars))
         const stop = charTo === null ? totalChars : Math.max(start, Math.min(charTo, totalChars))
@@ -1745,7 +1786,7 @@ function unfoldTool({ cfg, kernel }) {
           from_line: from,
           to_line: from,
           char_from: start,
-          char_to: end,
+          char_to: stop,
           total_chars: totalChars,
         }
         if (end < stop) result.next_char = end

@@ -731,9 +731,10 @@ fn jsonl_cut(input: &[u8], budget: usize, opts: &Options, origin: Option<&[(usiz
 /// carries trailing status/blank lines, or several long lines in a batch.
 ///
 /// The `C` marker carries the ORIGINAL 1-based line (from `origin`, the same map the
-/// line cutters use) and the elided char range `[260, total-100)` inside that line.
-/// That is the one cut a narrower line-read cannot reach, so it must hand the reader
-/// a coordinate that can be paged back out of the archived original a slice at a time.
+/// line cutters use) and the elided char range `[260, total-100)` inside that line,
+/// measured on the line AS SHOWN (the lossless-normalized text). The archive keeps the
+/// raw bytes, so the reader (unfold, char mode) re-normalizes the fetched line the same
+/// way before slicing - then a page is exactly the characters head+page+tail reassemble.
 fn has_marker(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
 }
@@ -1037,6 +1038,27 @@ mod tests {
         assert!(
             text.contains("\u{E000}C:5:260:800:900\u{E001}"),
             "char marker must name the original line 5 with its elided range: {text}"
+        );
+    }
+
+    #[test]
+    fn char_cut_offsets_are_measured_on_the_normalized_line() {
+        // The C range is measured on the line AS SHOWN (lossless-normalized); the reader
+        // re-normalizes the raw archived line before slicing, so a page matches what the
+        // model saw. This line's ANSI prefix is stripped, so it is 8000 chars, not 8009.
+        let mut raw = String::new();
+        raw.push('\u{1b}');
+        raw.push_str("[31m");
+        raw.push_str(&"0123456789".repeat(800));
+        raw.push('\u{1b}');
+        raw.push_str("[0m");
+        let out = slim(raw.as_bytes(), Flags::default(), &Options { threshold_tokens: 200, head_lines: 2, tail_lines: 1, ..opts() });
+        assert_eq!(out.mode, Mode::Lossy);
+        assert!(out.char_cut);
+        let text = String::from_utf8_lossy(&out.bytes);
+        assert!(
+            text.contains("\u{E000}C:1:260:7900:8000\u{E001}"),
+            "char range is measured on the normalized line (8000 chars, ANSI stripped): {text}"
         );
     }
 
