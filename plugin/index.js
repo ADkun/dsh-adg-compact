@@ -517,7 +517,7 @@ export async function apply(ctx, config) {
     }
   }
   ctx.effect(() => registerTracked(foldTool(foldDeps)), NS + ': register fold')
-  ctx.effect(() => registerTracked(unfoldTool({ kernel })), NS + ': register unfold')
+  ctx.effect(() => registerTracked(unfoldTool({ cfg, kernel })), NS + ': register unfold')
   ctx.effect(() => registerTracked(recallTool({ cfg, kernel })), NS + ': register recall')
   ctx.effect(() => registerTracked(budgetTool({ cfg, kernel, meter })), NS + ': register budget')
   ctx.effect(() => registerTracked(delayTool(foldDeps)), NS + ': register delay')
@@ -1648,13 +1648,25 @@ export async function summarise({ session, span, llm, rules, directive, maxToken
 }
 // --------------------------------------------------------------- unfold tool
 
-function unfoldTool({ kernel }) {
+/**
+ * How many chars one unfold page may return, sized to stay under the slim threshold
+ * so a fetched page put back in a run_code result is not cut again. Worst case is
+ * one token per CJK char; 0.8 of the threshold keeps a page safely below it.
+ */
+function unfoldPageChars(cfg) {
+  const threshold = Number(cfg && cfg.slimThresholdTokens)
+  const base = Number.isFinite(threshold) && threshold > 0 ? threshold : 8192
+  return Math.max(200, Math.floor(base * 0.8))
+}
+
+function unfoldTool({ cfg, kernel }) {
   return {
     name: 'unfold',
     description:
       'Read back verbatim what fold archived or what a tool spilled. Use it when you think what you ' +
       'need has been folded or trimmed away. Ask for one line range on a long block rather than the ' +
-      'whole thing.',
+      'whole thing. A single over-long line is paged by char: a char cut names from_line plus ' +
+      'char_from/char_to, and you keep calling from the returned next_char until it is absent.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1662,6 +1674,8 @@ function unfoldTool({ kernel }) {
         block: { type: 'string', description: 'Block id from fold or recall, or the handle of a trimmed tool output.' },
         from_line: { type: 'integer', description: 'First line to read, 1-based. Optional.' },
         to_line: { type: 'integer', description: 'Last line to read, inclusive. Optional.' },
+        char_from: { type: 'integer', description: 'Within the single line from_line: the 0-based char to start at. A char-cut handle names this.' },
+        char_to: { type: 'integer', description: 'Within that line: the char to stop before (exclusive). A char-cut handle names this.' },
       },
       required: ['block'],
     },
@@ -1677,6 +1691,10 @@ function unfoldTool({ kernel }) {
           total_lines: { type: 'integer', description: 'Lines the block holds.' },
           from_line: { type: 'integer' },
           to_line: { type: 'integer' },
+          char_from: { type: 'integer', description: 'First char of this page within its line (char mode).' },
+          char_to: { type: 'integer', description: 'One past the last char of this page within its line (char mode).' },
+          total_chars: { type: 'integer', description: 'Chars in the line (char mode).' },
+          next_char: { type: 'integer', description: 'Pass as char_from for the next page; absent when the range is fully read.' },
         },
         required: ['block', 'found', 'text'],
       },
@@ -1691,8 +1709,14 @@ function unfoldTool({ kernel }) {
       const block = String(args.block)
       const from = Number.isInteger(args.from_line) ? args.from_line : 1
       const to = Number.isInteger(args.to_line) ? args.to_line : 0
+      const charFrom = Number.isInteger(args.char_from) ? args.char_from : null
+      const charTo = Number.isInteger(args.char_to) ? args.char_to : null
+      const charMode = charFrom !== null || charTo !== null
+      // Char mode reads exactly the one line the coordinate names: a char range only
+      // means something inside a single line.
       const fields = { block_id: block, mode: 'lines', from }
-      if (to >= from) fields.lines = to - from + 1
+      if (charMode) fields.lines = 1
+      else if (to >= from) fields.lines = to - from + 1
       let got
       try {
         got = await call(kernel, 'archive.get', fields, undefined, exec.signal)
@@ -1701,7 +1725,33 @@ function unfoldTool({ kernel }) {
         throw error
       }
       const body = got.body || {}
-      const text = got.payload.toString('utf8')
+      const raw = got.payload.toString('utf8')
+      const totalLines = Number(body.total_lines) || 0
+      if (charMode) {
+        // Code points, matching the kernel's own char count, so a slice never splits
+        // a multi-byte char and the offsets line up with the C marker.
+        const chars = [...raw.replace(/\n$/, '')]
+        const totalChars = chars.length
+        const start = charFrom === null ? 0 : Math.max(0, Math.min(charFrom, totalChars))
+        const stop = charTo === null ? totalChars : Math.max(start, Math.min(charTo, totalChars))
+        const cap = unfoldPageChars(cfg)
+        const end = Math.min(stop, start + cap)
+        const result = {
+          block,
+          found: true,
+          text: chars.slice(start, end).join(''),
+          lines: end > start ? 1 : 0,
+          total_lines: totalLines,
+          from_line: from,
+          to_line: from,
+          char_from: start,
+          char_to: end,
+          total_chars: totalChars,
+        }
+        if (end < stop) result.next_char = end
+        return result
+      }
+      const text = raw
       const count = text.length === 0 ? 0 : text.replace(/\n$/, '').split('\n').length
       const first = Number(body.first_line) || from
       return {
@@ -2472,8 +2522,13 @@ function cutClause(descriptor, blockId, skip) {
     return '(~' + tokens + ' tokens)[re-run narrower or re-read a narrower range]'
   }
   if (kind === 'C') {
-    const total = parts[2]
-    return blockId ? '(of ' + total + ')[unfold ' + blockId + ' to retrieve]' : '(of ' + total + ')'
+    const line = parts[1]
+    const from = parts[2]
+    const to = parts[3]
+    const total = parts[4]
+    return blockId
+      ? '(of ' + total + ')[unfold ' + blockId + ' from_line ' + line + ' char_from ' + from + ' char_to ' + to + ']'
+      : '(of ' + total + ')'
   }
   // I (items) / S (string chars): no line range, just point at the block.
   return blockId ? '[unfold ' + blockId + ' to retrieve]' : ''
