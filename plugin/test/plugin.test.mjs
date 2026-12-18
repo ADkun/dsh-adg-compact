@@ -9,6 +9,37 @@ import { apply, inject, name, projectDeclared } from '../index.js'
 const pkg = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(pkg, '_tmp')
 
+// Reconstruct a block's full original through unfold's bounded paging: line pages join
+// with '\n', char pages (a single huge line, or a giant line inside a block) concatenate
+// in place. Used where a test proves the whole original comes back, now that unfold hands
+// back one bounded page at a time instead of the whole block in one call.
+async function readAll(unfold, block, sess, startLine = 1, endLine = 0) {
+  let text = ''
+  let fromLine = startLine
+  let charFrom = null
+  let guard = 0
+  while (guard++ < 100000) {
+    const args = { block, from_line: fromLine }
+    if (endLine) args.to_line = endLine
+    if (charFrom !== null) args.char_from = charFrom
+    const got = await unfold.execute(args, sess)
+    if (!got.found) break
+    if (got.char_from !== undefined) {
+      if (charFrom === null && text.length > 0) text += '\n'
+      text += got.text
+      if (got.next_char != null) { charFrom = got.next_char; continue }
+      charFrom = null
+      if (got.next_line != null) { fromLine = got.next_line; continue }
+      break
+    }
+    if (got.lines > 0 && text.length > 0) text += '\n'
+    text += got.text
+    if (got.next_line != null) { fromLine = got.next_line; continue }
+    break
+  }
+  return text
+}
+
 function fakeContext(disposers, services = {}) {
   const tools = new Map()
   const handlers = new Map()
@@ -260,6 +291,10 @@ const TOOL_CONTRACTS = {
         next_char: {
           type: 'integer',
           description: 'Pass as char_from for the next page; absent when the range is fully read.'
+        },
+        next_line: {
+          type: 'integer',
+          description: 'Pass as from_line for the next page of a long block; absent when the block is fully read.'
         }
       },
       required: [
@@ -591,7 +626,7 @@ test('slims a large text result and keeps the rest of the decision', async (t) =
   const slim = handlers.get('tools/post-execute')
   const text = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output').join('\n')
   const decision = await slim(
-    { name: 'bash', signal: new AbortController().signal },
+    { name: 'bash', signal: new AbortController().signal, agent: { session: { id: 'sess-large-1' } } },
     { isError: false, content: [{ type: 'text', text }] },
     async () => ({ kind: 'accept' }),
   )
@@ -642,7 +677,7 @@ test('the threshold is in tokens, and a bigger setting lets more through', async
   const text = Array.from({ length: 400 }, (_, index) => 'line ' + index + ' of a long command output').join('\n')
   const big = { isError: false, content: [{ type: 'text', text }] }
   const call = (handlers, extra) => handlers.get('tools/post-execute')(
-    { name: 'bash', signal: new AbortController().signal },
+    { name: 'bash', signal: new AbortController().signal, agent: { session: { id: 'sess-threshold-1' } } },
     big,
     async () => ({ kind: 'accept' }),
     extra,
@@ -680,7 +715,7 @@ test('a multi-block result keeps its blocks and only shortens the wide ones', as
   const slim = handlers.get('tools/post-execute')
   const wide = Array.from({ length: 600 }, (_, index) => 'stdout line ' + index).join('\n')
   const decision = await slim(
-    { name: 'bash', signal: new AbortController().signal },
+    { name: 'bash', signal: new AbortController().signal, agent: { session: { id: 'sess-multiblock-1' } } },
     { isError: false, content: [{ type: 'text', text: wide }, { type: 'text', text: 'tail note' }] },
     async () => ({ kind: 'accept' }),
   )
@@ -701,9 +736,8 @@ test('a lossy bash result spills its original and unfold reads it back', async (
   const match = shown.match(/unfold (b[0-9a-z]+)/)
   assert.ok(match, 'the cut text must name the spill block: ' + shown)
   const unfold = tools.get('unfold')
-  const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-spill-1' } }, signal: new AbortController().signal })
-  assert.equal(got.found, true)
-  assert.equal(got.text, wide, 'unfold returns the untouched original from the spill store')
+  const sess = { agent: { session: { id: 'sess-spill-1' } }, signal: new AbortController().signal }
+  assert.equal(await readAll(unfold, match[1], sess), wide, 'paging the block reconstructs the untouched original from the spill store')
 })
 
 test('a spilled from_line/to_line handle cuts the stored original exactly, despite lossless line folding', async (t) => {
@@ -728,17 +762,15 @@ test('a spilled from_line/to_line handle cuts the stored original exactly, despi
   assert.ok(m, 'the cut names a spill block AND an original line range: ' + shown)
   const unfold = tools.get('unfold')
   const sess = { agent: { session: { id: 'sess-drift-1' } }, signal: new AbortController().signal }
-  const whole = await unfold.execute({ block: m[1] }, sess)
-  assert.equal(whole.text, wide, 'whole-block unfold returns the exact original, despite lossless line folding')
+  const whole = await readAll(unfold, m[1], sess)
+  assert.equal(whole, wide, 'paging the block returns the exact original, despite lossless line folding')
   const a = Number(m[2])
   const b = Number(m[3])
   const slice = wide.split('\n').slice(a - 1, b).join('\n')
   assert.ok(slice.length > 0, 'the named range must cover real original lines')
-  const part = await unfold.execute({ block: m[1], from_line: a, to_line: b }, sess)
-  assert.equal(part.found, true)
-  // unfold's line mode terminates the slice with one newline; split/join carries none.
-  assert.equal(part.text.replace(/\n$/, ''), slice, 'from_line/to_line is exact against the stored original')
-  assert.equal(part.text.replace(/\n$/, '').split('\n').length, b - a + 1, 'the slice carries exactly the named lines')
+  const sliceBack = await readAll(unfold, m[1], sess, a, b)
+  assert.equal(sliceBack, slice, 'from_line/to_line (paged) is exact against the stored original')
+  assert.equal(sliceBack.split('\n').length, b - a + 1, 'the paged slice carries exactly the named lines')
 })
 
 test('a read result is trimmed but never spilled: the source is cheap to re-read', async (t) => {
@@ -766,8 +798,8 @@ test('a read result with one huge line is archived, so the cut line reads back w
   const match = shown.match(/unfold (b[0-9a-z]+)/)
   assert.ok(match, 'a character-cut read must still be archived: ' + shown)
   const unfold = tools.get('unfold')
-  const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-read-2' } }, signal: new AbortController().signal })
-  assert.equal(got.text, wide, 'unfold returns the whole original line')
+  const sess = { agent: { session: { id: 'sess-read-2' } }, signal: new AbortController().signal }
+  assert.equal(await readAll(unfold, match[1], sess), wide, 'paging the block returns the whole original line')
 })
 
 test('a character cut with nowhere to archive it is handed back whole', async (t) => {
@@ -890,6 +922,67 @@ test('a long line ending in a bare carriage return pages back its middle', async
   assert.equal(rebuilt, clean.slice(260, 5900), 'the middle pages back fully, not empty')
 })
 
+test('a single-line JSON document that is structurally shrunk pages back to the exact original under PTC', async (t) => {
+  // The reported defect: a single-line JSON tool result is structurally shrunk (I/S markers)
+  // into ONE compact line. Retrieving it whole re-slims into another structural cut and loops
+  // forever, so the information could not be recovered. unfold now pages it, and the page lands
+  // under the threshold so it is not cut again - the document comes back.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const doc = { items: Array.from({ length: 400 }, (_, i) => ({ id: i, name: 'item ' + i, blob: 'x'.repeat(60) })), note: 'end' }
+  const json = JSON.stringify(doc)
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-json-1' } } }
+  const result = { isError: false, value: { logs: [json] }, content: [{ type: 'text', text: json }] }
+  const shown = (await slim(exec, result, async () => ({ kind: 'accept' }))).content[0].text
+  assert.doesNotMatch(shown, /chars elided/, 'a JSON document is shrunk structurally, not by a char cut')
+  const handles = [...shown.matchAll(/unfold (b[0-9a-z]+) from_line 1/g)]
+  assert.equal(handles.length, 1, 'one document-level handle, not one per elided array/string: ' + shown.slice(0, 200))
+  const block = handles[0][1]
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-json-1' } }, signal: new AbortController().signal }
+  assert.equal(await readAll(unfold, block, sess), json, 'paging the block reconstructs the exact single-line JSON')
+  // A page put back through the PTC slim must not be cut again - that is what makes it converge.
+  const page = await unfold.execute({ block, from_line: 1, char_from: 0 }, sess)
+  assert.ok(page.next_char != null, 'the document is bigger than one page, so there is a next_char')
+  const again = await slim(
+    { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-json-2' } } },
+    { isError: false, value: { logs: [page.text] }, content: [{ type: 'text', text: page.text }] },
+    async () => ({ kind: 'accept' }),
+  )
+  assert.equal(again.content, undefined, 'a paged slice is under the threshold, so it is not cut again')
+})
+
+test('a block whose text ends in a newline pages back byte for byte', async (t) => {
+  // Regression: paging must not swallow the block's final newline, across MANY pages too.
+  // Old whole-block unfold returned raw (newline included); the paged path must reproduce
+  // that exactly, or "paged back == original" fails for any fold or spill block ending in a
+  // newline. 2000 lines at this threshold forces dozens of pages, so the multi-page path is
+  // covered, not just a single page.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const wide = Array.from({ length: 2000 }, (_, i) => 'line ' + i + ' of a trailing-newline block').join('\n') + '\n'
+  const exec = { name: 'bash', signal: new AbortController().signal, agent: { session: { id: 'sess-tailnl-1' } } }
+  const shown = (await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))).content[0].text
+  const m = shown.match(/unfold (b[0-9a-z]+)/)
+  assert.ok(m, 'the wide block is spilled: ' + shown)
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-tailnl-1' } }, signal: new AbortController().signal }
+  assert.equal(await readAll(unfold, m[1], sess), wide, 'the trailing newline comes back too, byte for byte')
+})
+
+test('a character cut on a re-readable tool with nowhere to archive is handed back whole', async (t) => {
+  // A char cut cannot be narrowed by re-reading (the same read returns the same cut), so even
+  // a cheap-to-re-read tool (read) must hand the whole result back when no block can hold it,
+  // rather than drop the elided middle behind a re-read hint that cannot reach it.
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const wide = 'Q'.repeat(9000)
+  const exec = { name: 'read', signal: new AbortController().signal } // no session: no spill store
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  assert.equal(decision.content[0].text, wide, 'a char cut with no block and no narrower re-read must hand the whole result back')
+  assert.doesNotMatch(decision.content[0].text, /elided/)
+})
+
 test('a run_code result is trimmed chunk by chunk, and its value is left whole', async (t) => {
   const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
   const slim = handlers.get('tools/post-execute')
@@ -909,8 +1002,8 @@ test('a run_code result is trimmed chunk by chunk, and its value is left whole',
   const ids = [...shown.matchAll(/unfold (b[0-9a-z]+)/g)].map((m) => m[1])
   assert.equal(ids.length, 1, 'only the fat chunk earns a recovery hint')
   const unfold = tools.get('unfold')
-  const got = await unfold.execute({ block: ids[0] }, { agent: { session: { id: 'sess-run-code-1' } }, signal: new AbortController().signal })
-  assert.equal(got.text, bigChunk, 'unfold returns just that chunk, not the whole run_code output')
+  const sess = { agent: { session: { id: 'sess-run-code-1' } }, signal: new AbortController().signal }
+  assert.equal(await readAll(unfold, ids[0], sess), bigChunk, 'paging the block returns just that chunk, not the whole run_code output')
   assert.equal(result.value.logs.length, 2, 'the program value is untouched')
   assert.equal(result.value.logs[0], bigChunk, 'the program value is untouched')
 })
@@ -941,8 +1034,8 @@ test('a run_code return value is trimmed like a log chunk, and unfold reads it b
   const match = shown.match(/unfold (b[0-9a-z]+)/)
   assert.ok(match, 'the trimmed return names its block: ' + shown)
   const unfold = tools.get('unfold')
-  const got = await unfold.execute({ block: match[1] }, { agent: { session: { id: 'sess-run-code-ret' } }, signal: new AbortController().signal })
-  assert.equal(got.text, bigReturn, 'unfold returns the full return value')
+  const sess = { agent: { session: { id: 'sess-run-code-ret' } }, signal: new AbortController().signal }
+  assert.equal(await readAll(unfold, match[1], sess), bigReturn, 'paging the block returns the full return value')
   assert.equal(result.value.result, bigReturn, 'value untouched')
 })
 

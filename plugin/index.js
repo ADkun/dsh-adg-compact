@@ -1734,6 +1734,7 @@ function unfoldTool({ cfg, kernel }) {
           char_to: { type: 'integer', description: 'Within that line, the end of the requested range (char mode). Echo it back with char_from to read the next page.' },
           total_chars: { type: 'integer', description: 'Chars in the line (char mode).' },
           next_char: { type: 'integer', description: 'Pass as char_from for the next page; absent when the range is fully read.' },
+          next_line: { type: 'integer', description: 'Pass as from_line for the next page of a long block; absent when the block is fully read.' },
         },
         required: ['block', 'found', 'text'],
       },
@@ -1790,19 +1791,87 @@ function unfoldTool({ cfg, kernel }) {
           total_chars: totalChars,
         }
         if (end < stop) result.next_char = end
+        else if (stop >= totalChars && from < totalLines) result.next_line = from + 1
         return result
       }
-      const text = raw
-      const count = text.length === 0 ? 0 : text.replace(/\n$/, '').split('\n').length
-      const first = Number(body.first_line) || from
-      return {
-        block,
-        found: true,
-        text,
-        lines: count,
-        total_lines: Number(body.total_lines) || count,
-        ...(count > 0 ? { from_line: first, to_line: first + count - 1 } : {}),
+      // Whole-block retrieval is bounded to ONE page, the same convergence the char-cut
+      // pages already get: a page that lands under the slim threshold is not cut when it is
+      // put back in a run_code result, so fetching never turns into retrieve -> re-slim -> a
+      // new block. This is what makes a structurally-shrunk single-line JSON document
+      // recoverable: its original is one compact line, retrieving it whole re-slims into
+      // another structural cut and loops; paged, it fits under the threshold and stops.
+      const cap = unfoldPageChars(cfg)
+      // archive.get returns the window that STARTS at body.first_line (or `from`), so index
+      // into `raw` from 0 and label pages with baseLine + local index - never from-1 again.
+      // Keep the block's exact bytes: slice the RAW text (no normalization) and carry the
+      // trailing newline onto the LAST page, so paging a block back reproduces it byte for
+      // byte - including a fold or spill block whose text ends in one newline.
+      const nl = (raw.match(/(\r?\n)$/) || [''])[0]
+      const bounded = to >= from
+      // A bounded range (explicit to_line) comes back with an archive.get serialization newline
+      // that is not part of the original; only a whole-rest retrieval carries the real one.
+      const tailNl = bounded ? '' : nl
+      const rawBody = nl ? raw.slice(0, raw.length - nl.length) : raw
+      const baseLine = Number(body.first_line) || from
+      const lines = rawBody.split('\n')
+      const windowEnd = baseLine + lines.length - 1
+      const singleLine = !rawBody.includes('\n')
+      if (singleLine) {
+        const chars = [...rawBody]
+        const totalChars = chars.length
+        const start = charFrom === null ? 0 : Math.max(0, Math.min(charFrom, totalChars))
+        const stop = charTo === null ? totalChars : Math.max(start, Math.min(charTo, totalChars))
+        const end = Math.min(stop, start + cap)
+        let text = chars.slice(start, end).join('')
+        if (end >= stop && tailNl) text += tailNl
+        const result = {
+          block,
+          found: true,
+          text,
+          lines: end > start ? 1 : 0,
+          total_lines: totalLines || baseLine,
+          from_line: baseLine,
+          to_line: baseLine,
+          char_from: start,
+          char_to: stop,
+          total_chars: totalChars,
+        }
+        if (end < stop) result.next_char = end
+        return result
       }
+      // Multi-line: page whole lines up to the cap; a single line longer than the cap is
+      // itself sliced by char (its own next_char), then the rest resumes by line.
+      let idx = 0
+      let used = 0
+      const picked = []
+      while (idx < lines.length) {
+        const seg = lines[idx]
+        const segChars = [...seg].length
+        const add = (picked.length ? 1 : 0) + segChars
+        if (picked.length && used + add > cap) break
+        if (!picked.length && segChars > cap) {
+          const chars = [...seg]
+          const end = Math.min(chars.length, cap)
+          const line = baseLine + idx
+          const base = { block, found: true, lines: 1, total_lines: totalLines || windowEnd, from_line: line, to_line: line, char_from: 0, char_to: chars.length, total_chars: chars.length }
+          if (end < chars.length) return { ...base, text: chars.slice(0, end).join(''), next_char: end }
+          const lastLine = line >= windowEnd
+          return { ...base, text: chars.join('') + (lastLine && tailNl ? tailNl : ''), ...(lastLine ? {} : { next_line: line + 1 }) }
+        }
+        picked.push(seg)
+        used += add
+        idx += 1
+      }
+      const firstPicked = baseLine
+      const lastPicked = baseLine + picked.length - 1
+      const terminal = picked.length > 0 && lastPicked >= windowEnd
+      const result = { block, found: true, text: picked.join('\n') + (terminal && tailNl ? tailNl : ''), lines: picked.length, total_lines: totalLines || windowEnd }
+      if (picked.length) {
+        result.from_line = firstPicked
+        result.to_line = lastPicked
+        if (lastPicked < windowEnd) result.next_line = lastPicked + 1
+      }
+      return result
     },
   }
 }
@@ -2338,7 +2407,6 @@ function createSlimmer({ cfg, kernel, log, stats, meter }) {
       exitCode: exitCodeOf(result),
       recall: RECALL_LIKE.test(exec.name),
       alwaysSpill: false,
-      keepOriginalWhenUnrecoverable: false,
     })
     if (!res) return decision
     await recordSlimRun({ kernel, stats, log }, exec, res)
@@ -2362,7 +2430,7 @@ async function recordSlimRun({ kernel, stats, log }, exec, res) {
  * Returns the rebuilt units and the ledger of what it cut, or null when the kernel
  * shaped nothing (every unit already fits) or could not be reached.
  */
-async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitCode, recall, alwaysSpill, keepOriginalWhenUnrecoverable }) {
+async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitCode, recall, alwaysSpill }) {
   const { items, payload } = slimRequest(units, { exitCode, recall })
 
   let out
@@ -2438,8 +2506,16 @@ async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitC
           }
         }
       }
-      // Never show text the model cannot get back: hand the unit back whole.
-      if (!blockId && (charCut || keepOriginalWhenUnrecoverable)) {
+      // Never show a cut the model cannot get back: if a unit was shortened but no
+      // archived block holds its original, hand the whole unit back - for every kind of
+      // cut, not just char cuts. A cheap-to-re-read tool (skip) may instead point at a
+      // re-read, so its missing block is not silent loss. This keeps the promise that any
+      // trimmed information stays retrievable.
+      // Hand the whole unit back whenever a lossy cut has no recoverable block AND the text
+      // cannot be recovered another way: a cheap-to-re-read tool (skip) still points at a
+      // re-read, but a CHARACTER cut cannot be narrowed by re-reading (same read -> same cut),
+      // so it must be handed back whole even for a skip tool, or its middle is silently lost.
+      if (!blockId && (!skipThis || charCut)) {
         rebuilt.push(units[index])
         continue
       }
@@ -2502,7 +2578,7 @@ async function slimRunCode({ cfg, kernel, log, meter, exec, result, contentText,
   let lead = ''
   if (rest.startsWith('\n')) { lead = '\n'; rest = rest.slice(1) }
   const units = rest.length > 0 ? logs.concat([rest]) : logs.slice()
-  const res = await slimUnits({ cfg, kernel, log, meter, exec, units, skipThis: false, alwaysSpill: true, keepOriginalWhenUnrecoverable: true })
+  const res = await slimUnits({ cfg, kernel, log, meter, exec, units, skipThis: false, alwaysSpill: true })
   if (!res) return null
   const trimmedLogs = res.rebuilt.slice(0, logs.length).join('\n')
   const trimmedRest = rest.length > 0 ? res.rebuilt[logs.length] : ''
@@ -2535,13 +2611,33 @@ function nameSet(raw) {
  * chars. This replaces each with a handle pointing at the block the unit was spilled
  * to. The line range lives only in the handle (never repeated in the marker's brackets):
  * spilled L -> "(~t tokens)[unfold <block> from_line A to_line B]", spilled B/C/I/S ->
- * "(~t tokens)[unfold <block> to retrieve]"; a cheap-to-re-read tool (skip) -> "(~t
+ * "(~t tokens)[unfold <block> from_line 1]"; a cheap-to-re-read tool (skip) -> "(~t
  * tokens)[re-read with offset/limit, lines A–B]"; a failed spill -> "(lines A–B, ~t
  * tokens)" for L and "(~t tokens)[re-run narrower …]" for B.
  */
 function renderCutMarkers(text, { blockId, skip }) {
   if (text.indexOf('\uE000') < 0) return text
-  return text.replace(/\uE000([^\uE000\uE001]*)\uE001/g, (whole, descriptor) => cutClause(descriptor, blockId, skip))
+  // A structurally-shrunk JSON document carries MANY I/S descriptors (one per elided
+  // string / array), all pointing at the same archived block. Rendering a handle at each
+  // would litter the text with dozens of identical pointers, each paging from the start.
+  // Keep the structural marker where the omission is, but put ONE document-level handle at
+  // the first one and drop the rest (the inline "…(N chars)" / "… N more items" already say
+  // what was omitted where).
+  let structuredShown = false
+  return text.replace(/\uE000([^\uE000\uE001]*)\uE001/g, (whole, descriptor) => {
+    const kind = String(descriptor).split(':')[0]
+    if (kind === 'I' || kind === 'S') {
+      if (structuredShown) return ''
+      structuredShown = true
+      return structuredClause(descriptor, blockId, skip)
+    }
+    return cutClause(descriptor, blockId, skip)
+  })
+}
+
+function structuredClause(descriptor, blockId, skip) {
+  if (blockId) return '[unfold ' + blockId + ' from_line 1]'
+  return skip ? '[re-read or re-run narrower]' : ''
 }
 
 function cutClause(descriptor, blockId, skip) {
@@ -2558,7 +2654,7 @@ function cutClause(descriptor, blockId, skip) {
   }
   if (kind === 'B') {
     const tokens = parts[1]
-    if (blockId) return '(~' + tokens + ' tokens)[unfold ' + blockId + ' to retrieve]'
+    if (blockId) return '(~' + tokens + ' tokens)[unfold ' + blockId + ' from_line 1]'
     if (skip) return '(~' + tokens + ' tokens)[re-read with offset/limit or re-run narrower]'
     return '(~' + tokens + ' tokens)[re-run narrower or re-read a narrower range]'
   }
@@ -2571,8 +2667,8 @@ function cutClause(descriptor, blockId, skip) {
       ? '(of ' + total + ')[unfold ' + blockId + ' from_line ' + line + ' char_from ' + from + ' char_to ' + to + ']'
       : '(of ' + total + ')'
   }
-  // I (items) / S (string chars): no line range, just point at the block.
-  return blockId ? '[unfold ' + blockId + ' to retrieve]' : ''
+  // I (items) / S (string chars): handled by structuredClause (deduped, one per document).
+  return ''
 }
 
 /** A tool result's own exit code, when the tool reports one. */
