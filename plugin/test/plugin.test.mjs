@@ -1352,7 +1352,7 @@ test('a warm idle timer reaches the session-event hook and wakes its live agent 
   held.fn()
   for (let i = 0; i < 6; i += 1) await Promise.resolve()
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].content[0].text, 'call the fold tool once now with a focus you choose, and do nothing else.')
+  assert.equal(calls[0].content[0].text, 'You may first save important work to a file, then call the fold tool once with a focus you choose, and do nothing else.')
   assert.match(calls[0].content[0].text, /fold tool once/)
   assert.equal(calls[0].source.kind, 'dsh-adg-compact')
 })

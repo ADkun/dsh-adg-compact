@@ -880,10 +880,10 @@ export function newCompactionId() {
 
 /**
  * The one English user message the idle-preheat timer puts into a quiet session.
- * It says one thing: call the fold tool once, with a focus of the model's own,
- * and do nothing else. No idle time or cache preface - the working model does
- * not need them.
+ * It says two things, in order: the model may first save important work to a
+ * file, then call the fold tool once with a focus of its own - and do nothing
+ * else. No idle time or cache preface - the working model does not need them.
  */
 export function renderIdlePreheat() {
-  return 'call the fold tool once now with a focus you choose, and do nothing else.'
+  return 'You may first save important work to a file, then call the fold tool once with a focus you choose, and do nothing else.'
 }

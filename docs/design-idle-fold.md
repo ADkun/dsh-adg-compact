@@ -37,7 +37,7 @@ last_reviewed: 2026-12-18
 - **预热轮**（只属于 `session` 支）：下一条 `turn/start` 之后，`agent/pre-step` 的 claimed 消息只有这条 `pendingPreheatId` 时，才标为 `preheatTurn`（不看 turn 序号）。预热轮自己的 `turn/end` **不重臂**。这轮没调 `fold`、折被拒或抛错时只记日志，**不重试**。
 - **每段闲置只触发一次**：到点（不论发没发、没得折）该段耗尽；只有一个新的非预热 `turn/start` 之后的 `turn/end` 才开下一段。
 - **重载**：定时器全丢，日志还在。启动时 `reconcile` 对每个 live idle 会话读日志的最后 `turn/end`：未到点按剩余时间重排，已过点**逾期作废**（不补）。
-- **消息**（只属于 `session` 支；`direct` 支不写这条合成消息，折叠落地照常写 checkpoint 的 `user/message`）：唯一一条英文合成 `user` 消息，`source = { kind: 'dsh-adg-compact', form: 'idle-preheat' }`，写进会话并可见；正文只有一句 `call the fold tool once now with a focus you choose, and do nothing else.`（`renderIdlePreheat`，不带闲置分钟/缓存前缀）。它走 `agent.followup` 开一轮，之后主会话模型自己调 `fold`、自己写 focus、走默认热路；**不是**插件直接调 `foldSpan`（那样 focus 为空）。
+- **消息**（只属于 `session` 支；`direct` 支不写这条合成消息，折叠落地照常写 checkpoint 的 `user/message`）：唯一一条英文合成 `user` 消息，`source = { kind: 'dsh-adg-compact', form: 'idle-preheat' }`，写进会话并可见；正文只有一句 `You may first save important work to a file, then call the fold tool once with a focus you choose, and do nothing else.`（`renderIdlePreheat`，不带闲置分钟/缓存前缀）。它走 `agent.followup` 开一轮，之后主会话模型自己调 `fold`、自己写 focus、走默认热路；**不是**插件直接调 `foldSpan`（那样 focus 为空）。
 
 ### 不变量
 
