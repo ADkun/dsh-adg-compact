@@ -15,6 +15,8 @@
  *   cut cannot be recovered by re-reading a narrower range).
  */
 
+import { defineRemoteService } from './remote-service.mjs'
+
 export const STATS_SERVICE_KEY = 'adgcStats'
 
 /** The counters, in the order a persisted record carries them. */
@@ -146,7 +148,6 @@ export function createSessionStats({ loadAll } = {}) {
 class StatsService {
   constructor(stats) {
     this.stats = stats
-    this.typertRemote = Object.freeze({ service: this, serviceKey: STATS_SERVICE_KEY, namespace: STATS_SERVICE_KEY })
   }
 
   async latest() {
@@ -158,14 +159,6 @@ class StatsService {
     }
   }
 }
-
-Object.defineProperty(StatsService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
-  configurable: true,
-  value: Object.freeze({
-    version: 1,
-    methods: Object.freeze([Object.freeze({ method: 'latest', invocation: Object.freeze({ kind: 'direct' }) })]),
-  }),
-})
 
 /**
  * Whether the kernel on the other end knows the ledger's slot.
@@ -204,18 +197,9 @@ export function createSlotGate(call) {
  * Register the service on this plugin's context. A Host without a Gateway keeps
  * folding and trimming and simply never shows the counters.
  */
-export function registerStatsService(ctx, { stats, log, onResult }) {
-  const report = typeof onResult === 'function' ? onResult : () => {}
-  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
-  const service = new StatsService(stats)
-  try {
-    const dispose = ctx.provide(STATS_SERVICE_KEY, service)
-    report(true)
-    return dispose
-  } catch (error) {
-    const text = error instanceof Error ? error.message : String(error)
-    log('stats service not registered: ' + text)
-    report(false, text)
-    return () => {}
-  }
-}
+export const registerStatsService = defineRemoteService({
+  key: STATS_SERVICE_KEY,
+  label: 'stats',
+  methods: ['latest'],
+  build: ({ stats }) => new StatsService(stats),
+})

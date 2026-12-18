@@ -12,6 +12,8 @@
  * to the log, and nothing waits on it.
  */
 
+import { defineRemoteService } from './remote-service.mjs'
+
 export const NEWS_SERVICE_KEY = 'adgcNews'
 
 /**
@@ -107,7 +109,6 @@ export function createFoldNews({ now = () => Date.now() } = {}) {
 class NewsService {
   constructor(news) {
     this.news = news
-    this.typertRemote = Object.freeze({ service: this, serviceKey: NEWS_SERVICE_KEY, namespace: NEWS_SERVICE_KEY })
   }
 
   latest() {
@@ -120,35 +121,15 @@ class NewsService {
   }
 }
 
-// The Gateway reads this descriptor off the prototype's own property; writing it
-// by hand keeps the service usable from plain JavaScript, with no decorator
-// compiler and no Cordis import (see lib/update-service.mjs for the same trick).
-Object.defineProperty(NewsService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
-  configurable: true,
-  value: Object.freeze({
-    version: 1,
-    methods: Object.freeze([Object.freeze({ method: 'latest', invocation: Object.freeze({ kind: 'direct' }) })]),
-  }),
-})
-
 /**
  * Register the service on this plugin's context.
  *
  * @returns a disposer; the service leaves with the plugin fiber. A Host without
  * a Gateway keeps the fold and simply never shows the banner.
  */
-export function registerNewsService(ctx, { news, log, onResult }) {
-  const report = typeof onResult === 'function' ? onResult : () => {}
-  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
-  const service = new NewsService(news)
-  try {
-    const dispose = ctx.provide(NEWS_SERVICE_KEY, service)
-    report(true)
-    return dispose
-  } catch (error) {
-    const text = error instanceof Error ? error.message : String(error)
-    log('news service not registered: ' + text)
-    report(false, text)
-    return () => {}
-  }
-}
+export const registerNewsService = defineRemoteService({
+  key: NEWS_SERVICE_KEY,
+  label: 'news',
+  methods: ['latest'],
+  build: ({ news }) => new NewsService(news),
+})

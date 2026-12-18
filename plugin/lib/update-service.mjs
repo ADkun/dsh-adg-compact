@@ -11,6 +11,7 @@
 import { join } from 'node:path'
 
 import { checkUpdate, downloadCore, installUpdate, localStatus } from './update.mjs'
+import { defineRemoteService } from './remote-service.mjs'
 
 export const UPDATE_SERVICE_KEY = 'adgcUpdate'
 
@@ -36,7 +37,6 @@ class UpdateService {
   constructor(ctx, options) {
     this.ctx = ctx
     this.options = options
-    this.typertRemote = Object.freeze({ service: this, serviceKey: UPDATE_SERVICE_KEY, namespace: UPDATE_SERVICE_KEY })
   }
 
   status() {
@@ -97,17 +97,6 @@ class UpdateService {
   }
 }
 
-// The Gateway reads this descriptor off the prototype's own property. Writing it
-// by hand keeps the service usable from a plain-JavaScript plugin, without the
-// decorator compiler the Host packages are built with.
-Object.defineProperty(UpdateService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
-  configurable: true,
-  value: Object.freeze({
-    version: 1,
-    methods: Object.freeze(METHODS.map((method) => Object.freeze({ method, invocation: Object.freeze({ kind: 'direct' }) }))),
-  }),
-})
-
 /**
  * Where this bundle was installed from, as the Host's plugin manager reports it
  * (`link:` for a local working copy). Undefined when the manager cannot say.
@@ -132,18 +121,9 @@ export async function bundleSource(ctx) {
  * @returns a disposer; the service leaves with the plugin fiber. `onResult` lets
  * the health probe record whether the provide call landed (and why not).
  */
-export function registerUpdateService(ctx, options) {
-  const report = typeof options.onResult === 'function' ? options.onResult : () => {}
-  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
-  const service = new UpdateService(ctx, Object.assign({ stateDir: join(options.binDir, '..') }, options))
-  try {
-    const dispose = ctx.provide(UPDATE_SERVICE_KEY, service)
-    report(true)
-    return dispose
-  } catch (error) {
-    const text = error instanceof Error ? error.message : String(error)
-    options.log('update service not registered: ' + text)
-    report(false, text)
-    return () => {}
-  }
-}
+export const registerUpdateService = defineRemoteService({
+  key: UPDATE_SERVICE_KEY,
+  label: 'update',
+  methods: METHODS,
+  build: (options, ctx) => new UpdateService(ctx, Object.assign({ stateDir: join(options.binDir, '..') }, options)),
+})

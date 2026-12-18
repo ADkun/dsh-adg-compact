@@ -4,7 +4,8 @@ status: open
 sources:
   - 2026-12-18 实测 `node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .`：exit 1、9 条 ERROR 全部落在 `_tmp/handoff-slim-char-cut/HANDOFF.md`（ABSPATH 2 条、LINENO 7 条）
   - 2026-12-18 实测：把该文件临时 `mv` 走，同一命令 `ERROR 0，WARN 14`、exit 0；`mv` 回来即复现
-updated: 2026-12-18
+  - 2026-12-19 复现同类：本轮架构重构的 `_tmp/architecture-explorer` 与 `_tmp/architecture-refactor/PLAN.md` 因行号/绝对路径报 17 条 ERROR；删掉子代理 findings、把 PLAN 的绝对路径改成本机临时说明后，check-docs 回到 ERROR 0、exit 0
+updated: 2026-12-19
 topic: tool-limit
 ---
 

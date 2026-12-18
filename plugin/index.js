@@ -46,6 +46,8 @@ import { IDLE_SERVICE_KEY, createIdleWarnings, registerIdleService } from './lib
 import { createCompactionEngine, loadCompactionSeam } from './lib/compaction-engine.mjs'
 import { createHealth } from './lib/health.mjs'
 import { registerHealthService } from './lib/health-service.mjs'
+import { renderCutMarkers } from './lib/cut-markers.mjs'
+import { appendFourEvents } from './lib/fold-run.mjs'
 
 export const name = 'dsh-adg-compact'
 export const inject = ['tools']
@@ -1192,49 +1194,21 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
       turn: state.openTurn !== undefined ? state.openTurn : null,
       ...(sourceCommandId !== undefined ? { sourceCommandId } : {}),
     }
-    const startEvent = session.append('compaction/start', lifecycle)
-    let summarySeq
-    let endSeq
-    try {
-      const summaryEvent = session.append('compaction/summary', {
-        compactionId,
-        ...(sourceCommandId !== undefined ? { sourceCommandId } : {}),
-        summary: [{ type: 'text', text: note }],
-        shadowedRange: { start: firstSeq, end: lastSeq },
-        shadowedSeqs,
-        // The platform subtracts this from its own heuristic total, so it must be
-        // the same estimator's price - not the routed one the model was billed.
-        shadowedTokenCount: shadowedHeuristic,
-        provider: summary.provider,
-        model: summary.model,
-        maxTokens: summary.maxTokens,
-        // The platform's own field for this request's cost. Without it the fold's
-        // tokens are invisible in the UI and absent from the host's usage projection.
-        ...(summary.usage ? { usage: summary.usage } : {}),
-        rawOutput: [{ type: 'text', text: note }],
-        llmStreamCall: true,
-      })
-      summarySeq = summaryEvent.seq
-      session.append('user/message', noteMessage, {
-        surfaceOp: { op: 'replace', startSeq: firstSeq, endSeq: lastSeq },
-        sourceEventSeqs: [summaryEvent.seq, ...shadowedSeqs],
-      })
-    } catch (error) {
-      // One closing attempt: a dangling start would block every later compaction.
-      try {
-        session.append('compaction/end', { ...lifecycle, error: message(error) })
-      } catch {
-        // the log refused every write; nothing left to say
-      }
-      throw stageError(error, 'commit')
-    }
-    try {
-      endSeq = session.append('compaction/end', lifecycle).seq
-    } catch (error) {
-      // The replacement already landed: the fold is real even if the closing
-      // marker is missing, so this is reported and not thrown.
-      log('folded, but the closing compaction/end could not be written: ' + message(error))
-    }
+    // The durable bracket (R1/I15) is one tested unit in lib/fold-run.mjs: start ->
+    // summary -> replace, any failure after start closes with an error end before it
+    // re-throws, and a failed closing end is only logged (the replacement landed).
+    const { startEvent, summarySeq, endSeq } = appendFourEvents(session, {
+      lifecycle,
+      summary,
+      note,
+      noteMessage,
+      firstSeq,
+      lastSeq,
+      shadowedSeqs,
+      shadowedHeuristic,
+      sourceCommandId,
+      log,
+    })
 
     if (news) news.landed(session)
     // The fold is real, so the ledger takes it: one fold, and the tokens it took
@@ -2733,77 +2707,6 @@ function slimExemptTools(cfg) {
 /** A comma-separated tool-name list as a lowercase set; blank means none. */
 function nameSet(raw) {
   return new Set(String(raw == null ? '' : raw).split(',').map((name) => name.trim().toLowerCase()).filter(Boolean))
-}
-
-/**
- * Render the kernel's cut descriptors into the model-visible inline retrieval
- * handle, placed AT the elision rather than as a trailing footnote the model skips.
- *
- * The kernel marks every elision with a private-use-delimited descriptor
- * "\uE000<kind>:<fields>\uE001": L = line range (first:last:tokens, already in the
- * STORED original's line numbers via the kernel's origin map), B = block only (a
- * derived-buffer cut with no original line range), C = char cut, I = items, S = string
- * chars. This replaces each with a handle pointing at the block the unit was spilled
- * to. The line range lives only in the handle (never repeated in the marker's brackets):
- * spilled L -> "(~t tokens)[unfold <block> from_line A to_line B]", spilled B/C/I/S ->
- * "(~t tokens)[unfold <block> from_line 1]"; a cheap-to-re-read tool (skip) -> "(~t
- * tokens)[re-read with offset/limit, lines A–B]"; a failed spill -> "(lines A–B, ~t
- * tokens)" for L and "(~t tokens)[re-run narrower …]" for B.
- */
-function renderCutMarkers(text, { blockId, skip }) {
-  if (text.indexOf('\uE000') < 0) return text
-  // A structurally-shrunk JSON document carries MANY I/S descriptors (one per elided
-  // string / array), all pointing at the same archived block. Rendering a handle at each
-  // would litter the text with dozens of identical pointers, each paging from the start.
-  // Keep the structural marker where the omission is, but put ONE document-level handle at
-  // the first one and drop the rest (the inline "…(N chars)" / "… N more items" already say
-  // what was omitted where).
-  let structuredShown = false
-  return text.replace(/\uE000([^\uE000\uE001]*)\uE001/g, (whole, descriptor) => {
-    const kind = String(descriptor).split(':')[0]
-    if (kind === 'I' || kind === 'S') {
-      if (structuredShown) return ''
-      structuredShown = true
-      return structuredClause(descriptor, blockId, skip)
-    }
-    return cutClause(descriptor, blockId, skip)
-  })
-}
-
-function structuredClause(descriptor, blockId, skip) {
-  if (blockId) return '[unfold ' + blockId + ' from_line 1]'
-  return skip ? '[re-read or re-run narrower]' : ''
-}
-
-function cutClause(descriptor, blockId, skip) {
-  const parts = String(descriptor).split(':')
-  const kind = parts[0]
-  if (kind === 'L') {
-    const first = parts[1]
-    const last = parts[2]
-    const tokens = parts[3]
-    const range = first === last ? 'line ' + first : 'lines ' + first + '–' + last
-    if (blockId) return '(~' + tokens + ' tokens)[unfold ' + blockId + ' from_line ' + first + ' to_line ' + last + ']'
-    if (skip) return '(~' + tokens + ' tokens)[re-read with offset/limit, ' + range + ']'
-    return '(' + range + ', ~' + tokens + ' tokens)'
-  }
-  if (kind === 'B') {
-    const tokens = parts[1]
-    if (blockId) return '(~' + tokens + ' tokens)[unfold ' + blockId + ' from_line 1]'
-    if (skip) return '(~' + tokens + ' tokens)[re-read with offset/limit or re-run narrower]'
-    return '(~' + tokens + ' tokens)[re-run narrower or re-read a narrower range]'
-  }
-  if (kind === 'C') {
-    const line = parts[1]
-    const from = parts[2]
-    const to = parts[3]
-    const total = parts[4]
-    return blockId
-      ? '(of ' + total + ')[unfold ' + blockId + ' from_line ' + line + ' char_from ' + from + ' char_to ' + to + ']'
-      : '(of ' + total + ')'
-  }
-  // I (items) / S (string chars): handled by structuredClause (deduped, one per document).
-  return ''
 }
 
 /** A tool result's own exit code, when the tool reports one. */

@@ -8,6 +8,7 @@
 | 主题 | 条目 | 更新 | 去处 |
 |---|---|---|---|
 | `—` | 1 | 2026-12-16 | `knowledge/dsh-minimum-release-age.md` |
+| `architecture` | 1 | 2026-12-19 | `knowledge/architecture-seams-refactor.md` |
 | `context-image` | 5 | 2026-12-18 | `knowledge/context-image/` |
 | `dsh-market` | 1 | 2026-12-16 | `knowledge/dsh-market-version-source.md` |
 | `idle-fold` | 1 | 2026-12-16 | `knowledge/idle-preheat-fold.md` |
@@ -24,4 +25,5 @@
 | 主题 | 条目 | 更新 | 去处 |
 |---|---|---|---|
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
-| `tool-limit` | 1 | 2026-12-18 | `findings/doc-gate-red-from-tmp-scratch.md` |
+| `tool-limit` | 1 | 2026-12-19 | `findings/doc-gate-red-from-tmp-scratch.md` |
+| `verification` | 1 | 2026-12-19 | `findings/verification-real-machine-pitfalls.md` |
