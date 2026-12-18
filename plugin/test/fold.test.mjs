@@ -554,6 +554,50 @@ test('the empty message a rewind writes is not work', () => {
   assert.equal(idleMinutes(rewound), 204)
 })
 
+test('an image-only user message inside an interrupted turn is work', () => {
+  // A user can send only a picture. If that is the last thing before an
+  // interruption, skipping it reads the silence from an earlier tool call and can
+  // fire the cold fold too early. Rewind placeholders are still excluded by source.
+  const now = 1_700_000_000_000
+  const imageOnly = {
+    get seq() {
+      return 5
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 4 * 3600000 },
+        { type: 'turn/start', time: now - 3.5 * 3600000 },
+        { type: 'tool/call', time: now - 3.4 * 3600000 },
+        { type: 'user/message', time: now - 5 * 60000, data: { source: { kind: 'user' }, content: [{ type: 'image', attachment: { attachmentId: 'sha256:' + 'ab'.repeat(32), mediaType: 'image/png', width: 640, height: 480 } }] } },
+        { type: 'turn/start', time: now },
+      ][seq]
+    },
+  }
+  assert.equal(idleMinutes(imageOnly), 5)
+})
+
+test('a file-only user message is work while blank text and rewind stay out', () => {
+  const now = 1_700_000_000_000
+  const session = (data) => ({
+    get seq() {
+      return 5
+    },
+    eventAt(seq) {
+      return [
+        { type: 'turn/end', time: now - 4 * 3600000 },
+        { type: 'turn/start', time: now - 3.5 * 3600000 },
+        { type: 'tool/call', time: now - 3.4 * 3600000 },
+        { type: 'user/message', time: now - 5 * 60000, data },
+        { type: 'turn/start', time: now },
+      ][seq]
+    },
+  })
+  assert.equal(idleMinutes(session({ content: [{ type: 'file', attachment: { attachmentId: 'sha256:' + 'cd'.repeat(32), name: 'notes.txt', bytes: 12 } }], source: { kind: 'user' } })), 5)
+  assert.equal(idleMinutes(session({ content: [{ type: 'text', text: '   ' }], source: { kind: 'user' } })), 204)
+  assert.equal(idleMinutes(session({ content: [{ type: 'image' }], source: { kind: 'dsh-rewind' } })), 204)
+  assert.equal(idleMinutes(session({ content: [], source: { kind: 'user' } })), 204)
+})
+
 test('the previous turn is found however far behind it ended', () => {
   // The two scans used the same 40-event window, so for a long agentic turn the
   // previous boundary was never reached: 3,574 real turn/start events produced zero

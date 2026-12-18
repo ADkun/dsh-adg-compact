@@ -2,7 +2,7 @@
 title: 闲置折叠（IdleFold）与缓存失效警告
 owner: adg
 status: current
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-18
 ---
 
 # 闲置折叠（IdleFold）
@@ -31,6 +31,7 @@ last_reviewed: 2026-12-16
 每个会话一份内存状态：`timer`（在臂的定时器）、`dueAt`、`endedAt`、`pendingPreheatId`（待确认的那条消息 id）、`preheatTurn`、`attempt`。调度器只观察 `session/event` 的轮回边界；`agent/pre-step` 的 claimed 消息 id 才确认预热轮。`session` 支只投一条合成消息、本身不发模型调用；`direct` 支经 `foldNow` → `runFold` 走一次真实折叠（一次摘要请求 + 四件套事件）。
 
 - **起算点**：上一轮 `turn/end` 的 `event.time`。不是最后事件时间（唤醒记账、装载时间戳不算），也不在回合进行中计时。
+- **上一轮被中断**：没有 `turn/end` 时，冷折叠的 `idleMinutes` 回溯该轮最后一个真实活动事件——工具调用/结果、审批、命令等，或带非空文字块/任意非文字内容块（图片、文件等）的 `user/message`；唤醒记账不算，`source.kind` 为 `dsh-rewind` 的 `user/message` 一律不算（不看内容）。
 - **`turn/start`**：取消该会话的定时器。除预热轮外的任何 `turn/start` 都会清掉旧计时；该轮 `turn/end` 再按新的 `endedAt` 重新计时。
 - **到点**（`warm` 且 `enabled` 且通过子代理门）：先做**无模型**的粗筛——`currentTokens(session) < minFoldTokens` 就静默作废，只记日志。粗筛过了按 `idleFoldWarmTrigger` 分两支：`session` 支 `agent.followup(message)`；`direct` 支 `await foldNow(session)`（即 `runFold`，无 focus；共享折叠锁由 `foldNow` 自己拿，被占就 `{busy:true}` 跳过）。两支到点都先把这一段的 `attempt` 记上——它才是缓存判定的凭据。
 - **预热轮**（只属于 `session` 支）：下一条 `turn/start` 之后，`agent/pre-step` 的 claimed 消息只有这条 `pendingPreheatId` 时，才标为 `preheatTurn`（不看 turn 序号）。预热轮自己的 `turn/end` **不重臂**。这轮没调 `fold`、折被拒或抛错时只记日志，**不重试**。

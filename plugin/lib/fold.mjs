@@ -183,6 +183,11 @@ const ACTIVITY = new Set([
  * found between a turn boundary and the next `turn/start` in real logs are exactly
  * that, `source.kind: "dsh-rewind"`, text `(empty message)`. Counting one as work
  * would read an interrupted-plus-rewound session as "just active" and never fold it.
+ *
+ * Past that exclusion, the user is working whenever the message carries a non-empty
+ * text block or any other content block: an image-only message is still a person at
+ * the keyboard, and skipping it would make an interrupted turn's silence look older
+ * than it is.
  */
 function isActivity(event) {
   if (!ACTIVITY.has(event.type)) return false
@@ -191,7 +196,10 @@ function isActivity(event) {
   const source = data.source ? String(data.source.kind || '') : ''
   if (source.split('/')[0] === 'dsh-rewind') return false
   const content = Array.isArray(data.content) ? data.content : []
-  return content.some((block) => block && block.type === 'text' && String(block.text || '').trim() !== '')
+  return content.some((block) => {
+    if (!block || typeof block.type !== 'string' || block.type === '') return false
+    return block.type === 'text' ? String(block.text || '').trim() !== '' : true
+  })
 }
 
 /**

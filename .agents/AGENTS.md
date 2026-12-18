@@ -23,6 +23,5 @@
 
 | 主题 | 条目 | 更新 | 去处 |
 |---|---|---|---|
-| `context-image` | 1 | 2026-12-18 | `findings/image-only-user-message-not-activity.md` |
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
 | `tool-limit` | 1 | 2026-12-18 | `findings/doc-gate-red-from-tmp-scratch.md` |

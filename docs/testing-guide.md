@@ -13,7 +13,7 @@ last_reviewed: 2026-12-18
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 463 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 465 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 99 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -116,7 +116,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | --- | --- | --- | --- | --- |
 | T-T01 | 闲置唤醒冷折叠 | 静默够久就在这一步之前折；短静默、非首步、关模式都不折；自定义闲置时间移动触发点 | — | `plugin.test`「a session that wakes up after the cache expired folds before the step runs」/「a short silence, a later step and a zero setting all leave the cache alone」/「a custom cache lifetime moves the trigger」 |
 | T-T03 | 静默计量 | 静默从上一轮结束量到本轮开始；本轮自己认领的消息不遮蔽它；唤醒期的记账、装载时间戳、重启写入的空消息都不算活动 | — | `fold.test`「a silence is measured from the end of the last turn to the start of this one」/「what the turn claimed after its own start does not hide the silence」/「bookkeeping stamped at the wake-up does not count as activity」/「a load-time stamp inside an interrupted turn is not activity」/「the empty message a rewind writes is not work」 |
-| T-T05 | 静默计量 | 被打断的轮从最后一次真活动量起；审批、工具派发算活动；扫不到边界就答"不知道"，不猜 | — | `fold.test`「an interrupted turn is measured from its last activity, not its start」/「an approval asked inside an interrupted turn is work」/「a turn start further back than the scan reaches answers nothing」/「a log too short to hold a turn, or with no clock, answers nothing」 |
+| T-T05 | 静默计量 | 被打断的轮从最后一次真活动量起；审批、工具派发、纯图片/纯文件用户消息算活动，空白文字与 rewind 不算；扫不到边界就答"不知道"，不猜 | — | `fold.test`「an interrupted turn is measured from its last activity, not its start」/「an approval asked inside an interrupted turn is work」/「an image-only user message inside an interrupted turn is work」/「a file-only user message is work while blank text and rewind stay out」/「a turn start further back than the scan reaches answers nothing」/「a log too short to hold a turn, or with no clock, answers nothing」 |
 | T-T07 | 提醒 | 软首阈值随窗口缩放并止于 softGrowthCeiling | — | `plugin.test`「the soft threshold scales with the window and stops at the ceiling」 |
 | T-T08 | 提醒 | 未理睬则逐档升级（软→半强制→强制），语气更直白；软提醒只谈检查点 | I51 | `plugin.test`「the unheeded ladder escalates soft, half-forced, then forced」；`fold.test`「a reminder is a checkpoint, never an ending」 |
 | T-T09 | 提醒 | 步长过宽被钳到软首阈值；无读数时不发 | — | `plugin.test`「a step wider than the first threshold is clamped to it」/「the growth notice stays silent without a meter」 |
