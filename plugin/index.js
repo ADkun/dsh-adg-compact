@@ -29,7 +29,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, KernelError } from './lib/kernel.mjs'
-import { detectLanguage, describeReason, formatStamp, idleMinutes, newCompactionId, planNodes, planPayload, planTail, readSurface, renderIdlePreheat, renderNote, spanText, turnState } from './lib/fold.mjs'
+import { applyImageRefs, detectLanguage, describeReason, formatImageList, formatStamp, idleMinutes, imagePlaceholder, newCompactionId, planNodes, planPayload, planTail, readSurface, renderIdlePreheat, renderNote, spanDocument, turnState } from './lib/fold.mjs'
 import { foldVerdict } from './lib/plan.mjs'
 import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
@@ -413,6 +413,32 @@ export async function apply(ctx, config) {
   const meter = () => ctx.get('tokenMeter')
   const llm = () => ctx.get('llm')
 
+  /**
+   * The execution-world path of an attachment, when this host can name one.
+   *
+   * The attachment store owns where its objects live (a profile may put the
+   * dshHome somewhere else), so the path is asked for rather than assembled.
+   * A missing service or a bad reference is simply no readable path: the archive
+   * keeps the id and the fold still runs.
+   */
+  const readablePath = (kind, ref) => {
+    try {
+      const attachments = ctx.get('attachments')
+      const fs = ctx.get('fs')
+      if (!attachments || !fs) return undefined
+      const hostPath = kind === 'file' ? attachments.fileHostPath : attachments.imageHostPath
+      if (typeof hostPath !== 'function' || typeof fs.processPathFromHostPath !== 'function') return undefined
+      const host = hostPath.call(attachments, ref)
+      if (typeof host !== 'string' || !host) return undefined
+      const path = fs.processPathFromHostPath(host)
+      return typeof path === 'string' && path ? path : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const imagePath = (ref) => readablePath('image', ref)
+  const filePath = (ref) => readablePath('file', ref)
+
   // The reminder module owns the growth baseline (GrowthState) and its archive
   // persistence, the two hard notices, the soft reminder, and the `delay` lever. It
   // is handed a measure and a store so it never touches the kernel or the host
@@ -503,7 +529,7 @@ export async function apply(ctx, config) {
   })
   ctx.effect(() => () => idleFold.dispose(), NS + ': idle fold timers')
 
-  const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats, idleFold, folding }
+  const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats, idleFold, folding, imagePath, filePath }
   // Each registration is recorded for the health check before its error (if any)
   // goes on to the platform: a host that stops accepting a tool must not be silent.
   const registerTracked = (tool) => {
@@ -547,8 +573,8 @@ export async function apply(ctx, config) {
     return slimmer(exec, result, next)
   })
 
-  const forceFold = createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats })
-  const coldFold = createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats })
+  const forceFold = createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats, imagePath, filePath })
+  const coldFold = createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats, imagePath, filePath })
 
   // A notice rides the step it was computed for: appending after the inner
   // listener lets every other context source settle first.
@@ -793,10 +819,10 @@ function registerTool(ctx, tool) {
  * resume from the stale archive self-heals the same way.
  */
 async function runFold(deps, session, focus, signal, extra) {
-  const { cfg, kernel, meter, llm, log, reminder, news, stats } = deps
+  const { cfg, kernel, meter, llm, log, reminder, news, stats, imagePath, filePath } = deps
   let result
   try {
-    result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats, ...(extra || {}) })
+    result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats, imagePath, filePath, ...(extra || {}) })
   } catch (error) {
     if (deps.idleFold && !(extra && extra.idleReport === false)) deps.idleFold.afterFoldError(session, error)
     throw error
@@ -920,7 +946,7 @@ function foldCommands(deps) {
  * only irreversible act - the append - comes last, after the note is known to be
  * smaller than what it replaces.
  */
-async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, range = null, sourceCommandId, signal, log, news = null, stats = null }) {
+async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, range = null, sourceCommandId, signal, log, news = null, stats = null, imagePath, filePath }) {
   const nodes = readSurface(session, meter)
   // An empty surface is not a kernel error: it is the ordinary answer for a
   // session that has barely started, and saying so beats a failed round trip.
@@ -987,7 +1013,8 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
   }
 
   // 1. Summarise against the conversation's own prefix, so the span is a cache hit.
-  const original = Buffer.from(spanText(span), 'utf8')
+  const document = spanDocument(span, { imagePath, filePath })
+  const original = Buffer.from(document.text, 'utf8')
   const before = span.reduce((total, node) => total + node.tokens, 0)
   const shadowedHeuristic = span.reduce((total, node) => total + (node.heuristic || node.tokens), 0)
   // The fold output cap: a configurable share of the span (default 50%), with no
@@ -1045,6 +1072,8 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
         prefix,
         signal,
         log,
+        imagePath,
+        filePath,
       })
     } catch (error) {
       // Which stage a failure belongs to is what the compaction engine names it
@@ -1055,7 +1084,12 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     // is invisible unless it is said out loud.
     log('summary on ' + summary.provider + '/' + summary.model + ' (' + (summary.warm ? 'warm' : 'cold') + '): ' +
       describeUsage(summary.usage))
-    const note = summary.text.trim()
+    const rawNote = summary.text.trim()
+    if (!rawNote) throw stageError(new Error('the summariser returned nothing; the conversation was not changed'), 'summary')
+    const referenced = applyImageRefs(rawNote, document.images, { language: frame })
+    if (referenced.dropped.length > 0) log('summary cited ' + referenced.dropped.length + ' unknown image reference(s); ignored')
+    const imageList = formatImageList(referenced.entries, frame)
+    const note = (imageList ? imageList + '\n\n' : '') + referenced.text.trim()
     if (!note) throw stageError(new Error('the summariser returned nothing; the conversation was not changed'), 'summary')
     // The trailing ask is the only part of a warm request that was not already
     // cached: its size is what separates the expected cache share from 100%.
@@ -1525,7 +1559,45 @@ function trailingAsk(rules, directive) {
  * A warm fold falls back to a cold one when the session has no route or no
  * readable surface. That costs money, not correctness.
  */
-export async function summarise({ session, span, llm, rules, directive, maxTokens, model, effort, cold = false, prefix, signal, timeoutMs = SUMMARISE_TIMEOUT_MS, log = () => {} }) {
+/** Replace image blocks with their archive placeholders, leaving the rest of the request alone. */
+function stripImages(messages, imagePath) {
+  return messages.map((message) => {
+    if (!message || !Array.isArray(message.content) || !message.content.some((block) => block && block.type === 'image')) return message
+    return {
+      ...message,
+      content: message.content.map((block) => {
+        if (!block || block.type !== 'image') return block
+        let path
+        try { path = typeof imagePath === 'function' ? imagePath(block.attachment) : undefined } catch { path = undefined }
+        return { type: 'text', text: imagePlaceholder(block, typeof path === 'string' && path ? path : undefined) }
+      }),
+    }
+  })
+}
+
+/** Whether an error looks like a model or transport refusing an image-bearing request. */
+function isImageFailure(error) {
+  if (!error) return false
+  const codes = []
+  const texts = []
+  let status
+  const visit = (value, depth) => {
+    if (!value || typeof value !== 'object' || depth > 4) return
+    if (typeof value.code === 'string') codes.push(value.code)
+    if (typeof value.message === 'string') texts.push(value.message)
+    if (typeof value.status === 'number') status = value.status
+    if (typeof value.httpStatus === 'number') status = value.httpStatus
+    if (value.failure) visit(value.failure, depth + 1)
+    if (value.cause) visit(value.cause, depth + 1)
+  }
+  visit(error, 0)
+  if (codes.includes('UNSUPPORTED_CONTENT') || codes.includes('IMAGE_OFFLOAD_REQUIRED')) return true
+  const text = texts.join(' ')
+  if (!/image|vision|image_url|multimodal/i.test(text)) return false
+  return status === 400 || status === 422 || codes.includes('INVALID_REQUEST') || /unsupported|not support/i.test(text)
+}
+
+export async function summarise({ session, span, llm, rules, directive, maxTokens, model, effort, cold = false, prefix, signal, timeoutMs = SUMMARISE_TIMEOUT_MS, log = () => {}, imagePath }) {
   if (!llm || typeof llm.stream !== 'function') {
     throw new Error('no LLM service is mounted, so this session cannot summarise a fold')
   }
@@ -1542,38 +1614,36 @@ export async function summarise({ session, span, llm, rules, directive, maxToken
 
   const header = typeof session.requestHeader === 'function' ? session.requestHeader() : undefined
   const route = header && header.config ? header.config : undefined
-  let options
-  let warm = false
+  // `prefix === null` is the caller's verdict ("no warm request can be built"), and
+  // it is final. `undefined` means nobody decided, so it is worked out here.
+  const usable = cold ? undefined : (prefix === null ? undefined : prefix || warmShape(session, span))
 
-  if (!cold) {
-    // `prefix === null` is the caller's verdict ("no warm request can be built"), and
-    // it is final. `undefined` means nobody decided, so it is worked out here.
-    const usable = prefix === null ? undefined : prefix || warmShape(session, span)
-    if (usable) {
-      // Spread the whole config: provider, model, effort, temperature. Anything
-      // that shapes the request header is part of the cache key, so restating it
-      // from our own settings would defeat the fold.
-      options = {
-        ...route,
-        messages: [...usable, trailingAsk(rules, directive)],
-        // Ours, not the session's: this call has to leave room for the note.
-        maxTokens,
-        sessionId: session.id,
-        purpose: 'compaction',
-        signal: gate.signal,
-      }
-      // A stop sequence from the session would cut the note mid-sentence.
-      delete options.stop
-      if (typeof session.toolHistory === 'function') {
-        const history = session.toolHistory()
-        if (history !== undefined) options.toolHistory = history
-      }
-      if (header.tools) options.tools = header.tools
-      warm = true
+  const makeWarmOptions = (strip) => {
+    const messages = strip ? stripImages(usable, imagePath) : usable
+    // Spread the whole config: provider, model, effort, temperature. Anything
+    // that shapes the request header is part of the cache key, so restating it
+    // from our own settings would defeat the fold.
+    const options = {
+      ...route,
+      messages: [...messages, trailingAsk(rules, directive)],
+      // Ours, not the session's: this call has to leave room for the note.
+      maxTokens,
+      sessionId: session.id,
+      purpose: 'compaction',
+      signal: gate.signal,
     }
+    // A stop sequence from the session would cut the note mid-sentence.
+    delete options.stop
+    if (typeof session.toolHistory === 'function') {
+      const history = session.toolHistory()
+      if (history !== undefined) options.toolHistory = history
+    }
+    if (header && header.tools) options.tools = header.tools
+    return options
   }
 
-  if (!options) {
+  let coldContext
+  const resolveColdContext = async () => {
     const { target, follow } = await coldTarget({ llm, model, session, log })
     if (!target) throw new Error('no provider/model is routed for this session, so the fold has no model to write the note')
     // A chosen model with no chosen effort starts at the bottom rung rather than
@@ -1583,7 +1653,17 @@ export async function summarise({ session, span, llm, rules, directive, maxToken
     // session's effort.
     const asked = EFFORTS.has(effort) ? effort : follow ? sessionEffort(header) : 'low'
     const reasoningEffort = await nearestEffort(llm, target.provider, target.model, asked)
-    const region = span.map(replayMessage).filter(Boolean)
+    return { target, reasoningEffort }
+  }
+  const getColdContext = () => {
+    if (!coldContext) coldContext = resolveColdContext()
+    return coldContext
+  }
+
+  const makeColdOptions = async (strip) => {
+    const { target, reasoningEffort } = await getColdContext()
+    const rawRegion = span.map(replayMessage).filter(Boolean)
+    const region = strip ? stripImages(rawRegion, imagePath) : rawRegion
     // Anthropic and Gemini refuse a conversation that does not open with a user
     // message, and a span that starts mid-turn opens with the model. Measured: 41%
     // of real folds start that way (an "after" span, or a span whose first message
@@ -1592,7 +1672,7 @@ export async function summarise({ session, span, llm, rules, directive, maxToken
     const opening = region.length > 0 && region[0].role !== 'user'
       ? [Object.freeze({ role: 'user', content: [{ type: 'text', text: MID_TURN_OPENER }] })]
       : []
-    options = {
+    return {
       provider: target.provider,
       model: target.model,
       messages: [
@@ -1611,39 +1691,94 @@ export async function summarise({ session, span, llm, rules, directive, maxToken
     }
   }
 
-  const parts = []
-  let usage
-  const drain = async () => {
-    for await (const chunk of llm.stream(options)) {
-      if (!chunk) continue
-      // The one number that says whether a warm fold really reused the prefix:
-      // cached tokens are billed apart from new input.
-      if (chunk.type === 'usage' && chunk.usage) usage = chunk.usage
-      if (chunk.type === 'text-delta' && typeof chunk.text === 'string') parts.push(chunk.text)
-      else if (chunk.type === 'finish' && chunk.reason && chunk.reason.kind && chunk.reason.kind !== 'stop' && chunk.reason.kind !== 'tool-calls') {
-        const why = describeFinish(chunk.reason)
-        throw new Error('the summariser stopped early (' + why + '); the conversation was not changed')
+  /** Whether the target model declares image input; unknown is trusted to send as-is. */
+  const coldAcceptsImages = async (target) => {
+    if (typeof llm.resolveModelInfo !== 'function') return true
+    try {
+      const info = await llm.resolveModelInfo(target.provider, target.model)
+      if (info && Array.isArray(info.inputModalities)) return info.inputModalities.includes('image')
+    } catch { /* unknown modality list: send the request as the route expects */ }
+    return true
+  }
+
+  let options
+  let warm = false
+  let shape = 'cold'
+  let stripped = false
+  if (usable) {
+    options = makeWarmOptions(false)
+    warm = true
+    shape = 'warm'
+  } else {
+    const { target } = await getColdContext()
+    stripped = !(await coldAcceptsImages(target))
+    options = await makeColdOptions(stripped)
+  }
+
+  const streamOnce = async (request) => {
+    const parts = []
+    let usage
+    const drain = async () => {
+      for await (const chunk of llm.stream(request)) {
+        if (!chunk) continue
+        // The one number that says whether a warm fold really reused the prefix:
+        // cached tokens are billed apart from new input.
+        if (chunk.type === 'usage' && chunk.usage) usage = chunk.usage
+        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') parts.push(chunk.text)
+        else if (chunk.type === 'finish' && chunk.reason && chunk.reason.kind && chunk.reason.kind !== 'stop' && chunk.reason.kind !== 'tool-calls') {
+          const why = describeFinish(chunk.reason)
+          const error = new Error('the summariser stopped early (' + why + '); the conversation was not changed')
+          if (chunk.reason.failure && typeof chunk.reason.failure.code === 'string') error.code = chunk.reason.failure.code
+          if (chunk.reason.failure) error.failure = chunk.reason.failure
+          throw error
+        }
       }
     }
+    const expiry = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('the summariser did not finish within ' + Math.max(1, Math.round(timeoutMs / 1000)) + 's; the conversation was not changed')), timeoutMs)
+    })
+    try {
+      // The race is the guarantee, the abort is the courtesy: a transport that
+      // ignores the signal still cannot hold the tool hostage.
+      await Promise.race([drain(), expiry])
+    } finally {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    return { text: parts.join(''), usage }
   }
-  const expiry = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error('the summariser did not finish within ' + Math.max(1, Math.round(timeoutMs / 1000)) + 's; the conversation was not changed')), timeoutMs)
-  })
+
+  let result
+  let used = options
+  let usedWarm = warm
   try {
-    // The race is the guarantee, the abort is the courtesy: a transport that
-    // ignores the signal still cannot hold the tool hostage.
-    await Promise.race([drain(), expiry])
+    try {
+      result = await streamOnce(options)
+    } catch (error) {
+      if (stripped || !isImageFailure(error) || gate.signal.aborted) throw error
+      log('summary request hit an image limitation (' + (error.code || error.message) + '); retrying once with placeholders')
+      let retry
+      if (shape === 'warm' && !(typeof model === 'string' && model.trim())) {
+        retry = makeWarmOptions(true)
+        usedWarm = true
+      } else {
+        retry = await makeColdOptions(true)
+        usedWarm = false
+      }
+      used = retry
+      result = await streamOnce(retry)
+    }
   } finally {
-    clearTimeout(timer)
     gate.abort()
   }
+
   return {
-    text: parts.join(''),
-    provider: String(options.provider),
-    model: String(options.model),
+    text: result.text,
+    provider: String(used.provider),
+    model: String(used.model),
     maxTokens,
-    warm,
-    usage,
+    warm: usedWarm,
+    usage: result.usage,
   }
 }
 // --------------------------------------------------------------- unfold tool
@@ -2281,7 +2416,7 @@ function quietSessionOf(exec) {
  * fails leaves the conversation untouched and lets the step proceed - an
  * exception here would turn a full window into a stopped session.
  */
-function createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats }) {
+function createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats, imagePath, filePath }) {
   const running = new WeakSet()
   return async function forceFold(session, signal) {
     if (!cfg.enabled || !session) return undefined
@@ -2296,7 +2431,7 @@ function createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats 
     try {
       // A forced fold drops the soft window: at the ceiling the choice is folding
       // or overflowing, and the newest user message is still protected.
-      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, relax: true, signal, log, news, stats })
+      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, relax: true, signal, log, news, stats, imagePath, filePath })
       if (result.status === 'folded') await reminder.reset(session)
       log('forced fold at ' + Math.round(share * 100) + '% of the window: ' + describeFold(result))
       return result
@@ -2323,7 +2458,7 @@ function createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats 
  * It fires at the first step of a turn and nowhere else: mid-turn the cache is
  * warm by definition, and the ordinary forced fold owns that decision.
  */
-function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats }) {
+function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats, imagePath, filePath }) {
   const running = new WeakSet()
   return async function coldFold(session, payload) {
     if (!cfg.enabled || !session || !payload) return false
@@ -2341,7 +2476,7 @@ function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats 
     const quiet = Math.round(idle)
     try {
       const service = meter()
-      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, cold: true, signal: payload.signal, log, news, stats })
+      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, cold: true, signal: payload.signal, log, news, stats, imagePath, filePath })
       if (result.status === 'folded') await reminder.reset(session)
       log('cold fold after ' + quiet + ' min idle: ' + describeFold(result))
       // Only a real fold settles the question; nothing foldable leaves the

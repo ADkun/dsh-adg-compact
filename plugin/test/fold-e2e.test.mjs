@@ -113,7 +113,7 @@ function fakeLlm(seen) {
   }
 }
 
-function mount({ meter, llm, config }) {
+function mount({ meter, llm, config, services = {} }) {
   mkdirSync(scratch, { recursive: true })
   const disposers = []
   const tools = new Map()
@@ -139,6 +139,7 @@ function mount({ meter, llm, config }) {
     get(service) {
       if (service === 'tokenMeter') return meter
       if (service === 'llm') return llm
+      if (Object.prototype.hasOwnProperty.call(services, service)) return services[service]
       return undefined
     },
     // This fixture composes no command registry, so the plugin's optional fold commands
@@ -326,6 +327,46 @@ test('a fold prices its span, then replaces it', async (t) => {
   assert.match(last.content[0].text, /\u201cwe need a rust kernel for folding\u201d/)
   assert.match(last.content[0].text, /Fold that stretch into the note your instructions describe\.$/)
   assert.doesNotMatch(last.content[0].text, /you are a tool/)
+})
+
+test('a folded image keeps a readable path in the archive and the note maps its citation to that line', async (t) => {
+  const { session, appends, events } = fakeSession()
+  const id = 'sha256:' + 'ab'.repeat(32)
+  const image = { type: 'image', attachment: { attachmentId: id, mediaType: 'image/png', width: 640, height: 480, bytes: 1234 } }
+  events[3].data.content = [{ type: 'text', text: 'look at this screenshot' }, image]
+  const seen = []
+  const llm = {
+    async *stream(options) {
+      seen.push(options)
+      yield { type: 'text-delta', text: 'The button is misaligned (see [image: ' + id + ']). Ignore [image: deadbeef].' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const path = 'C:\\work\\img\\ab.png'
+  const services = {
+    attachments: { imageHostPath: (ref) => ref === image.attachment ? 'C:\\host\\attachments\\ab\\object' : undefined },
+    fs: { processPathFromHostPath: (host) => host === 'C:\\host\\attachments\\ab\\object' ? path : undefined },
+  }
+  const mount_ = mount({ meter: fakeMeter(), llm, services })
+  t.after(mount_.close)
+  const exec = { agent: { session }, signal: new AbortController().signal }
+  const value = await mount_.tools.get('fold').execute({}, exec)
+  assert.equal(value.status, 'folded')
+  // The warm request carried the real image block to the summary model.
+  assert.ok(seen[0].messages.some((message) => Array.isArray(message.content) && message.content.some((block) => block.type === 'image')))
+
+  const unfolded = await mount_.tools.get('unfold').execute({ block: value.block }, exec)
+  const archiveLines = unfolded.text.split('\n')
+  const at = archiveLines.findIndex((line) => line.includes(id))
+  assert.ok(at >= 0, unfolded.text)
+  const lineNo = (unfolded.from_line || 1) + at
+  assert.ok(archiveLines[at].includes('[image png 640x480 · ' + id + ' · path "' + path + '"]'), archiveLines[at])
+
+  const replacement = appends.find((event) => event.type === 'user/message')
+  const text = replacement.data.content[0].text
+  assert.match(text, /\[image 1\]/)
+  assert.doesNotMatch(text, /deadbeef/)
+  assert.match(text, new RegExp('Images the note refers to:\\n1\\) archive line ' + lineNo + ' · user message "look at this screenshot" · path "C:\\\\work\\\\img\\\\ab\\.png"'))
 })
 
 test('the fold leaves its cost in the log and a record the banner can read', async (t) => {

@@ -15,6 +15,20 @@ function node(role, kind, text) {
   return { message: { id: role + '-1', role, source: { kind }, content: [{ type: 'text', text }] } }
 }
 
+function imageNode(hex, text = 'look at this') {
+  return {
+    message: {
+      id: 'u-img',
+      role: 'user',
+      source: { kind: 'user' },
+      content: [
+        { type: 'text', text },
+        { type: 'image', attachment: { attachmentId: 'sha256:' + hex.repeat(64), mediaType: 'image/png', width: 640, height: 480 } },
+      ],
+    },
+  }
+}
+
 function record(seen) {
   return {
     async *stream(options) {
@@ -475,6 +489,194 @@ test('a real resolveModelInfo failure is surfaced, not papered over by a fallbac
   )
 })
 
+
+test('a cold summary on a text-only route replaces images with placeholders before sending', async () => {
+  const seen = []
+  const llm = {
+    async resolveModelInfo() { return { provider: 'magpie', id: 'group/never-stuck', inputModalities: ['text'] } },
+    async *stream(options) { seen.push(options); yield { type: 'finish', reason: { kind: 'stop' } } },
+  }
+  const result = await summarise({
+    session: session(), span: [imageNode('aa')], llm, rules: 'RULES', directive: 'go', maxTokens: 100,
+    model: '', effort: undefined, cold: true,
+    imagePath: (ref) => 'C:\\img\\' + String(ref.attachmentId).slice(-4),
+  })
+  assert.equal(seen.length, 1)
+  const sent = JSON.stringify(seen[0].messages)
+  assert.ok(!sent.includes('"type":"image"'))
+  assert.match(sent, /\[image png 640x480 · sha256:aaaa/)
+  const text = seen[0].messages.flatMap((m) => m.content).filter((b) => b.type === 'text').map((b) => b.text).join('\n')
+  assert.match(text, /path "C:\\img\\aaaa"/)
+  assert.equal(result.warm, false)
+})
+
+test('a warm summary that hits an image limitation retries once with placeholders and keeps the warm shape', async () => {
+  const { messages, session: warm } = warmSession()
+  messages[1] = imageNode('cc', 'see the screenshot').message
+  const seen = []
+  const llm = {
+    async *stream(options) {
+      seen.push(options)
+      if (seen.length === 1) {
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'UNSUPPORTED_CONTENT', message: 'image blocks are not supported' } } }
+        return
+      }
+      yield { type: 'text-delta', text: 'note text' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const span = [{ seq: 1, message: messages[1] }, { seq: 2, message: messages[2] }]
+  const result = await summarise({ session: warm, span, llm, rules: 'RULES', directive: 'go', maxTokens: 900, model: '', effort: undefined, imagePath: (ref) => 'C:\\img\\' + String(ref.attachmentId).slice(-4) })
+  assert.equal(seen.length, 2)
+  assert.ok(seen[0].messages.some((m) => m.content.some((b) => b.type === 'image')))
+  assert.ok(!seen[1].messages.some((m) => m.content.some((b) => b.type === 'image')))
+  assert.match(JSON.stringify(seen[1].messages), /\[image png 640x480 · sha256:cccc/)
+  assert.equal(seen[1].messages.length, seen[0].messages.length)
+  assert.equal(seen[1].messages[0].content[0].text, 'you are a coding agent with tools')
+  assert.equal(result.warm, true)
+  assert.equal(result.text, 'note text')
+})
+
+test('a warm summary with a chosen summary model retries an image failure cold with placeholders', async () => {
+  const { messages, session: warm } = warmSession()
+  messages[1] = imageNode('dd', 'see the screenshot').message
+  const seen = []
+  const llm = {
+    async resolveModelInfo() { return { inputModalities: ['image', 'text'] } },
+    async *stream(options) {
+      seen.push(options)
+      if (seen.length === 1) {
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'UNSUPPORTED_CONTENT', message: 'image blocks are not supported' } } }
+        return
+      }
+      yield { type: 'text-delta', text: 'cold note' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const span = [{ seq: 1, message: messages[1] }, { seq: 2, message: messages[2] }]
+  const result = await summarise({ session: warm, span, llm, rules: 'RULES', directive: 'go', maxTokens: 900, model: 'magpie/cheap', effort: undefined, imagePath: (ref) => 'C:\\img\\' + String(ref.attachmentId).slice(-4) })
+  assert.equal(seen.length, 2)
+  assert.equal(seen[0].provider, 'deepseek')
+  assert.equal(seen[1].provider, 'magpie')
+  assert.equal(seen[1].model, 'cheap')
+  assert.equal(seen[1].messages[0].role, 'system')
+  assert.equal(seen[1].messages[0].content[0].text, 'RULES')
+  assert.ok(!seen[1].messages.some((m) => m.content.some((b) => b.type === 'image')))
+  assert.match(JSON.stringify(seen[1].messages), /\[image png 640x480 · sha256:dddd/)
+  assert.equal(result.warm, false)
+  assert.equal(result.model, 'cheap')
+})
+
+test('a cold summary that hits a multimodal error retries once with placeholders', async () => {
+  const seen = []
+  const llm = {
+    async *stream(options) {
+      seen.push(options)
+      if (seen.length === 1) {
+        yield { type: 'finish', reason: { kind: 'error', failure: { code: 'IMAGE_OFFLOAD_REQUIRED', message: 'too many image tokens' } } }
+        return
+      }
+      yield { type: 'text-delta', text: 'cold note' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const result = await summarise({
+    session: session(), span: [imageNode('bb')], llm, rules: 'RULES', directive: 'go', maxTokens: 100,
+    model: '', effort: undefined, cold: true, imagePath: () => 'C:\\img\\bb.png',
+  })
+  assert.equal(seen.length, 2)
+  assert.ok(seen[0].messages.some((m) => m.content.some((b) => b.type === 'image')))
+  assert.ok(!seen[1].messages.some((m) => m.content.some((b) => b.type === 'image')))
+  assert.match(JSON.stringify(seen[1].messages), /\[image png 640x480 · sha256:bbbb/)
+  assert.equal(result.text, 'cold note')
+})
+
+test('a non-image summary error is not retried', async () => {
+  const seen = []
+  const llm = {
+    async *stream(options) {
+      seen.push(options)
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'TRANSPORT', message: 'connection lost mid-reply' } } }
+    },
+  }
+  await assert.rejects(
+    () => summarise({ session: session(), span: [imageNode('ee')], llm, rules: 'RULES', directive: 'go', maxTokens: 100, model: '', effort: undefined, cold: true }),
+    /connection lost mid-reply/,
+  )
+  assert.equal(seen.length, 1)
+})
+
+test('a non-image 400 is not treated as an image failure', async () => {
+  const seen = []
+  const llm = {
+    async *stream(options) {
+      seen.push(options)
+      throw Object.assign(new Error('unsupported content type: application/octet-stream'), { status: 400 })
+    },
+  }
+  await assert.rejects(
+    () => summarise({ session: session(), span: [imageNode('ee')], llm, rules: 'RULES', directive: 'go', maxTokens: 100, model: '', effort: undefined, cold: true, imagePath: () => 'C:\\img\\ee.png' }),
+    /unsupported content type/,
+  )
+  assert.equal(seen.length, 1)
+})
+
+test('an image rejection nested in a cause is still retried once', async () => {
+  const seen = []
+  const llm = {
+    async *stream(options) {
+      seen.push(options)
+      if (seen.length === 1) {
+        throw new Error('request failed', { cause: { failure: { status: 400, code: 'INVALID_REQUEST', message: 'image input not supported' } } })
+      }
+      yield { type: 'text-delta', text: 'cold note' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const result = await summarise({
+    session: session(), span: [imageNode('ac')], llm, rules: 'RULES', directive: 'go', maxTokens: 100,
+    model: '', effort: undefined, cold: true, imagePath: () => 'C:\\img\\ac.png',
+  })
+  assert.equal(seen.length, 2)
+  assert.ok(!seen[1].messages.some((m) => m.content.some((b) => b.type === 'image')))
+  assert.equal(result.text, 'cold note')
+})
+
+test('a real image rejection with 400 still retries once with placeholders', async () => {
+  const seen = []
+  const llm = {
+    async *stream(options) {
+      seen.push(options)
+      if (seen.length === 1) throw Object.assign(new Error('image input is not supported by this model'), { status: 400 })
+      yield { type: 'text-delta', text: 'note text' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  }
+  const result = await summarise({
+    session: session(), span: [imageNode('ef')], llm, rules: 'RULES', directive: 'go', maxTokens: 100,
+    model: '', effort: undefined, cold: true, imagePath: () => 'C:\\img\\ef.png',
+  })
+  assert.equal(seen.length, 2)
+  assert.ok(seen[0].messages.some((m) => m.content.some((b) => b.type === 'image')))
+  assert.ok(!seen[1].messages.some((m) => m.content.some((b) => b.type === 'image')))
+  assert.equal(result.text, 'note text')
+})
+
+test('a cold request already stripped by the modality precheck is not retried again', async () => {
+  let calls = 0
+  const llm = {
+    async resolveModelInfo() { return { inputModalities: ['text'] } },
+    async *stream() {
+      calls += 1
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'IMAGE_OFFLOAD_REQUIRED', message: 'too many image tokens' } } }
+    },
+  }
+  await assert.rejects(
+    () => summarise({ session: session(), span: [imageNode('ff')], llm, rules: 'RULES', directive: 'go', maxTokens: 100, model: '', effort: undefined, cold: true }),
+    /IMAGE_OFFLOAD_REQUIRED|too many image tokens|stopped early/,
+  )
+  assert.equal(calls, 1)
+})
 
 test('a chosen model is used as written when the host cannot say what it offers', async () => {
   // No resolveModelInfo to consult: trust the setting rather than refuse the

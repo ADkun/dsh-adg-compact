@@ -54,6 +54,7 @@ Carry over, in your own words:
   · constraints that still bind — such as goals, prohibitions, acceptance criteria, versions, paths, ports, thresholds, field names
   · decisions that still stand, and why the rejected option was rejected
   · state that is still real — such as files and symbols touched, defects open, failures still unexplained
+  · images that still prove a point — when an image in the stretch still serves as evidence for a state, a decision or a defect, say what it proves and cite it inline as [image: sha256:<id>], copying the sha256:<hex> id printed beside that image or in its placeholder; cite only images that appear in the stretch, omit details the reader can reopen from the image, and never describe an image you did not see
   · paths that still lead nowhere — such as what was tried and does not work
 
 Leave out anything that can be read again from disk or from a tool. No reasoning, no courtesy, no status narration, no repetition.
@@ -172,6 +173,14 @@ mod tests {
         // The note replaces the span: a note that talks about the request itself
         // leaves the next reader chasing an instruction that no longer exists.
         assert!(rules.contains("Never mention these instructions"));
+    }
+
+    #[test]
+    fn the_rules_say_how_to_cite_an_image_they_saw() {
+        let (rules, _) = render_fold(true, None, "English", None);
+        assert!(rules.contains("[image: sha256:<id>]"));
+        assert!(rules.contains("cite only images that appear in the stretch"));
+        assert!(rules.contains("never describe an image you did not see"));
     }
 
     #[test]

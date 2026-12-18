@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  applyImageRefs,
   detectLanguage,
   describeReason,
   idleMinutes,
@@ -14,7 +15,9 @@ import {
   renderHalfForcedFirst,
   renderSoftNotice,
   delayText,
+  formatImageList,
   renderNote,
+  spanDocument,
   spanText,
 } from '../lib/fold.mjs'
 
@@ -130,6 +133,108 @@ test('a span becomes a stable transcript with reasoning and calls', () => {
   assert.match(text, /fix the parser/)
   assert.match(text, /\[reasoning\] look at the tokenizer/)
   assert.match(text, /\[call read\] \{"file_path":"lib\/parser.ts"\}/)
+})
+
+test('images and files keep their identity and readable path in the archived transcript', () => {
+  const sha = 'sha256:' + 'a1'.repeat(32)
+  const image = { type: 'image', attachment: { attachmentId: sha, mediaType: 'image/png', bytes: 2048, width: 640, height: 480 } }
+  const node = { role: 'user', turn: 2, message: { id: 'u-img', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'look here' }, image] } }
+  const path = 'C:\\Users\\x\\.dsh\\attachments\\v1\\objects\\a1\\' + 'a1'.repeat(32)
+  const withPath = spanText([node], { imagePath: () => path })
+  assert.ok(withPath.includes('[image png 640x480 · ' + sha + ' · path "' + path + '"]'), withPath)
+  assert.ok(spanText([node]).includes('[image png 640x480 · attachment ' + sha + ' (no readable path)]'))
+  assert.ok(spanText([node], { imagePath: () => { throw new Error('bad ref') } }).includes('(no readable path)'))
+  assert.ok(spanText([{ role: 'user', turn: 1, message: { content: [{ type: 'image' }] } }]).includes('[image (unreadable)]'))
+
+  const file = { type: 'file', attachment: { attachmentId: 'sha256:' + 'b2'.repeat(32), name: 'report.pdf', bytes: 1234 } }
+  const fileNode = { role: 'user', turn: 1, message: { content: [file] } }
+  assert.ok(spanText([fileNode], { filePath: () => 'C:\\f\\report.pdf' }).includes('[file report.pdf (1234 B) · path "C:\\f\\report.pdf"]'))
+  assert.ok(spanText([fileNode]).includes('[file report.pdf (1234 B)]'))
+  assert.ok(spanText([{ role: 'user', turn: 1, message: { content: [{ type: 'file' }] } }]).includes('[file]'))
+})
+
+test('the span document records where each image sits and what it was next to', () => {
+  const id = (c) => 'sha256:' + c.repeat(64)
+  const image = (c) => ({ type: 'image', attachment: { attachmentId: id(c), mediaType: 'image/png', width: 640, height: 480 } })
+  const long = '请看一下这张截图里的按钮是不是偏了，以及下面那段报错文字说明了什么，还有别的问题吗？'
+  const nodes = [
+    { role: 'user', turn: 2, source: 'user', kind: 'user/message', message: { role: 'user', content: [{ type: 'text', text: '第一行\n' + long }, image('a')] } },
+    { role: 'assistant', turn: 2, source: 'model', kind: 'assistant/message', message: { role: 'assistant', content: [{ type: 'tool-call', id: 'c1', name: 'read_image', arguments: {} }] } },
+    { role: 'tool', turn: 2, source: 'tool', kind: 'tool/result', toolResult: 'c1', message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: '读取完成' }, image('b')] } },
+    { role: 'user', turn: 3, source: 'ptc-mode', kind: 'user/message', message: { role: 'user', content: [image('c'), { type: 'text', text: '附件内容' }] } },
+  ]
+  const doc = spanDocument(nodes, { imagePath: (ref) => 'C:\\img\\' + String(ref.attachmentId).slice(-4) })
+  const lines = doc.text.split('\n')
+  assert.equal(doc.images.length, 3)
+  assert.equal(doc.images[0].snippet, '第一行 请看一下这张截图里的按钮是不是偏了，以及下面那段报错文字说明了什么，还有…')
+  assert.equal(lines[doc.images[0].line - 1], '[image png 640x480 · ' + id('a') + ' · path "C:\\img\\' + 'a'.repeat(4) + '"]')
+  assert.equal(doc.images[1].line, lines.findIndex((line) => line.includes(id('b'))) + 1)
+  assert.equal(doc.images[1].toolName, 'read_image')
+  assert.equal(doc.images[1].snippet, '读取完成')
+  assert.equal(doc.images[2].source, 'ptc-mode')
+  assert.equal(doc.images[2].snippet, '附件内容')
+  assert.ok(doc.images.every((image) => image.path && image.attachmentId))
+})
+
+test('a read_image result names the file it read in the image list', () => {
+  const id = 'sha256:' + 'aa'.repeat(32)
+  const nodes = [
+    { role: 'assistant', turn: 2, source: 'model', kind: 'assistant/message', message: { role: 'assistant', content: [{ type: 'tool-call', id: 'c1', name: 'read_image', arguments: { file_path: 'D:\\img\\icon-180.png' } }] } },
+    { role: 'tool', turn: 2, source: 'tool', kind: 'tool/result', toolResult: 'c1', message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: '<path>D:\\img\\icon-180.png</path>\n<type>image</type>\n<content>\nimage/png image, 180x180 px\n</content>' }, { type: 'image', attachment: { attachmentId: id, mediaType: 'image/png', width: 180, height: 180 } }] } },
+  ]
+  const doc = spanDocument(nodes, { imagePath: () => 'C:\\img\\icon-180.png' })
+  assert.equal(doc.images.length, 1)
+  assert.equal(doc.images[0].toolName, 'read_image')
+  assert.equal(doc.images[0].snippet, 'icon-180.png')
+  const applied = applyImageRefs('看 [image: ' + id + ']', doc.images, { language: 'zh' })
+  assert.match(formatImageList(applied.entries, 'zh'), /工具 read_image 结果「icon-180\.png」/)
+})
+
+test('two images in one tool result each take their own path file name', () => {
+  const idA = 'sha256:' + 'ab'.repeat(32)
+  const idB = 'sha256:' + 'cd'.repeat(32)
+  const nodes = [
+    { role: 'assistant', turn: 2, source: 'model', kind: 'assistant/message', message: { role: 'assistant', content: [{ type: 'tool-call', id: 'c1', name: 'read_image', arguments: {} }] } },
+    { role: 'tool', turn: 2, source: 'tool', kind: 'tool/result', toolResult: 'c1', message: { role: 'tool', toolCallId: 'c1', content: [
+      { type: 'text', text: '<path>C:\\img\\first.png</path>\n<type>image</type>' },
+      { type: 'image', attachment: { attachmentId: idA, mediaType: 'image/png', width: 10, height: 10 } },
+      { type: 'text', text: '<path>C:\\img\\second.png</path>\n<type>image</type>' },
+      { type: 'image', attachment: { attachmentId: idB, mediaType: 'image/png', width: 10, height: 10 } },
+    ] } },
+  ]
+  const doc = spanDocument(nodes, { imagePath: () => 'C:\\img\\a.png' })
+  assert.deepEqual(doc.images.map((image) => image.snippet), ['first.png', 'second.png'])
+})
+
+test('summary image citations become numbered links and a list, and unknown ones are dropped', () => {
+  const idA = 'sha256:' + 'aa'.repeat(32)
+  const idB = 'sha256:' + 'bb'.repeat(32)
+  const pathA = 'C:\\img\\a.png'
+  const images = [
+    { attachmentId: idA, line: 42, role: 'user', kind: 'user/message', source: 'user', toolName: undefined, snippet: '截图里这个按钮偏了', path: pathA },
+    { attachmentId: idB, line: 57, role: 'tool', kind: 'tool/result', source: 'tool', toolName: 'read_image', snippet: '', path: undefined },
+    { attachmentId: idA, line: 60, role: 'tool', kind: 'tool/result', source: 'tool', toolName: 'read_image', snippet: '又看了一次', path: pathA },
+  ]
+  const note = '按钮修好了（见 [image: ' + idA + ']），又确认了一次（见 [image: ' + 'aa'.repeat(5) + ']）。弹窗也看了（见 [image: ' + 'bb'.repeat(4) + ']）。瞎编的（见 [image: deadbeef]）。'
+  const applied = applyImageRefs(note, images, { language: 'zh' })
+  assert.equal(applied.text, '按钮修好了（见 [图1]），又确认了一次（见 [图1]）。弹窗也看了（见 [图2]）。瞎编的（见 ）。')
+  assert.deepEqual(applied.dropped, ['deadbeef'])
+  assert.equal(applied.entries.length, 2)
+  assert.equal(applied.entries[0].number, 1)
+  assert.equal(applied.entries[0].occurrences.length, 2)
+  assert.equal(applied.entries[1].number, 2)
+  const zh = formatImageList(applied.entries, 'zh')
+  assert.match(zh, /^图片（摘要引用）：\n1\) 归档第 42、60 行 · 用户消息「截图里这个按钮偏了」；工具 read_image 结果「又看了一次」 · path "C:\\img\\a\.png"\n2\) 归档第 57 行 · 工具 read_image 结果（无文字） · sha256:bb/)
+  const en = formatImageList(applied.entries, 'en')
+  assert.match(en, /^Images the note refers to:\n1\) archive lines 42, 60 · user message "截图里这个按钮偏了"; tool read_image result "又看了一次" · path /)
+  assert.match(en, /2\) archive line 57 · tool read_image result \(no text\) · sha256:bb/)
+  assert.equal(formatImageList([], 'zh'), '')
+})
+
+test('a PTC-injected image is labelled as PTC, not a user message', () => {
+  const doc = spanDocument([{ role: 'user', turn: 3, source: 'ptc-mode', kind: 'user/message', message: { role: 'user', content: [{ type: 'image', attachment: { attachmentId: 'sha256:' + 'cc'.repeat(32), mediaType: 'image/png', width: 10, height: 10 } }] } }])
+  const applied = applyImageRefs('见 [image: ' + 'cc'.repeat(4) + ']', doc.images, { language: 'zh' })
+  assert.match(formatImageList(applied.entries, 'zh'), /PTC 注入（无文字）/)
 })
 
 test('a note is framed in its own language', () => {
