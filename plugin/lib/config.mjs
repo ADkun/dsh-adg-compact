@@ -54,12 +54,15 @@ export const CONFIG_KEYS = [
   { key: 'idleFoldMode', kind: 'choice', options: ['off', 'warm', 'cold'], default: 'off', group: 'idle', noSchemaDefault: true },
   { key: 'idleFoldAfterMinutes', kind: 'number', default: 0, min: 1, optional: true, group: 'idle' },
   // Who starts the warm preheat fold: the session model, woken by one synthetic user
-  // message (the original behaviour), or the plugin itself, running the same fold
-  // `/hotfold` runs and spending no foreground turn on it. Only `warm` reads it.
-  { key: 'idleFoldWarmTrigger', kind: 'choice', options: ['session', 'direct'], default: 'direct', group: 'idle' },
+  // message (the original and default behaviour), or the plugin itself, running the
+  // same fold `/hotfold` runs and spending no foreground turn on it. Only `warm` reads it.
+  { key: 'idleFoldWarmTrigger', kind: 'choice', options: ['session', 'direct'], default: 'session', group: 'idle' },
   { key: 'idleFoldIncludeSubagents', kind: 'bool', default: false, group: 'idle' },
   { key: 'summaryModel', kind: 'model', default: '', group: 'idle' },
-  { key: 'summaryEffort', kind: 'effort', default: '', group: 'idle' },
+  // The cold fold's thinking effort. Empty keeps the old auto rule (low with a
+  // chosen summary model, the session's own without one); the default sits one
+  // rung lower so a cold summary is cheap whether or not a model was picked.
+  { key: 'summaryEffort', kind: 'effort', default: 'minimal', group: 'idle' },
   { key: 'coldCompactAfterMinutes', kind: 'number', default: 0, min: 0, group: 'idle', legacy: true },
   { key: 'binary', kind: 'text', default: '', group: 'storage' },
   { key: 'archive', kind: 'text', default: '', group: 'storage' },
@@ -127,7 +130,9 @@ export function buildConfig(raw) {
         return k.options.includes(choice) ? choice : k.default
       }
       case 'list': return typeof v === 'string' ? v : k.default
-      case 'effort': return text(v, '').toLowerCase()
+      // Missing means the descriptor default; an explicit empty string still means
+      // "follow the session", so the two cannot share text()'s empty-as-missing rule.
+      case 'effort': return typeof v === 'string' ? v.trim().toLowerCase() : k.default
       case 'model': return text(v, '')
       case 'text':
       default: return text(v, '')

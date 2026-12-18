@@ -8,8 +8,9 @@
 # instructionDiff 开着 = 指令文件改了只发改动（行级 diff），改一次塞一次全文的日子到此为止；
 # instructionResyncEvery 是每发几次 diff 补一次全文，0 = 一直发 diff。
 # forceFoldAt 是窗口占比：用量到这一步就不再问模型，插件自己折一次（先归档，仍可 unfold）。默认 0.8——小窗口留两成余量，硬顶太迟挡不住溢出。
-# idleFoldMode: off | warm | cold；warm 闲置时预热折叠（默认由插件直接发起，见 idleFoldWarmTrigger），cold 唤醒时用便宜模型冷折。选了模式还得填 idleFoldAfterMinutes（无默认）。
-# idleFoldWarmTrigger: session | direct；warm 由谁发起——session 投一条英文合成 user 消息让模型自己折（旧行为），direct 由插件自己跑与 /hotfold 空输入相同的那次折叠（无 focus、不写合成消息、一次请求）。
+# idleFoldMode: off | warm | cold；warm 闲置时预热折叠（默认由会话模型发起，见 idleFoldWarmTrigger），cold 唤醒时用便宜模型冷折。选了模式还得填 idleFoldAfterMinutes（无默认）。
+# idleFoldWarmTrigger: session | direct；warm 由谁发起——session 投一条英文合成 user 消息让模型自己折（默认，旧行为），direct 由插件自己跑与 /hotfold 空输入相同的那次折叠（无 focus、不写合成消息、一次请求）。
+# summaryEffort: 冷折叠摘要的思考档位，默认 minimal；留空 = 选了摘要模型用 low、没选则跟随会话。
 - insert:
     - id: dsh-adg-compact
       name: dsh-adg-compact
@@ -30,7 +31,7 @@
         idleFoldIncludeSubagents: false
         contextLines: 5
         summaryModel: ''
-        summaryEffort: ''
+        summaryEffort: 'minimal'
         summaryBudgetPercent: 50
         noteLanguage: ''
         binary: ''

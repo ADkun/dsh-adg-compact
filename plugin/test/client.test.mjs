@@ -118,14 +118,16 @@ test('the form refuses exactly what the schema refuses', () => {
 
 test('the hints that changed with the behaviour say so in both languages', () => {
   // The English side drifted once already (it still promised that the effort always
-  // follows the session after the default became "lowest"). These three phrases are
-  // the load-bearing half of the sentence, so they are pinned.
+  // follows the session after the default became "lowest"). These phrases are the
+  // load-bearing half of the sentence, so they are pinned.
   const client = loadClient()
   const { ctx } = fakeContext()
   client.apply(ctx)
   const { zh, en } = ctx.dictionaries
-  assert.match(zh.summaryEffortHint, /最低档/)
-  assert.match(en.summaryEffortHint, /lowest level/)
+  assert.match(zh.summaryEffortHint, /默认 minimal/)
+  assert.match(zh.summaryEffortHint, /就用 low/)
+  assert.match(en.summaryEffortHint, /Default minimal/)
+  assert.match(en.summaryEffortHint, /left empty: low/)
   assert.match(zh.summaryModelHint, /回退/)
   assert.match(en.summaryModelHint, /fallback/)
   assert.match(zh.idleWarnWarm, /还没过期/)
@@ -139,10 +141,10 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   assert.equal(zh.idleFoldMode_cold, '闲置唤醒冷折叠')
   assert.equal(en.idleFoldMode_warm, 'Idle pre-warm fold')
   assert.equal(en.idleFoldMode_cold, 'Idle wake cold fold')
-  assert.equal(zh.idleFoldWarmTrigger_session, '会话模型发起')
-  assert.equal(zh.idleFoldWarmTrigger_direct, '插件直接发起（默认）')
-  assert.equal(en.idleFoldWarmTrigger_session, 'Session model')
-  assert.equal(en.idleFoldWarmTrigger_direct, 'Plugin, directly (default)')
+  assert.equal(zh.idleFoldWarmTrigger_session, '会话模型发起（默认）')
+  assert.equal(zh.idleFoldWarmTrigger_direct, '插件直接发起')
+  assert.equal(en.idleFoldWarmTrigger_session, 'Session model (default)')
+  assert.equal(en.idleFoldWarmTrigger_direct, 'Plugin, directly')
   // The launcher choice only means something for the warm mode: the hint has to say so.
   assert.match(zh.idleFoldWarmTriggerHint, /只对闲置预热折叠有效/)
   assert.match(en.idleFoldWarmTriggerHint, /For Idle pre-warm fold only/)
@@ -968,8 +970,8 @@ test('the restore button asks twice, then fills the form with the defaults; save
   assert.equal(mutations[0].ops.map((op) => op.op + ' ' + op.path[0]).join(','), 'set retainRatio')
   assert.equal(mutations[0].ops[0].value, 0.16, 'the share is stored at its own resolution')
 
-  // An empty picker means "follow the session", which the schema spells as unset:
-  // writing "" would store a value where the default is the absence of one.
+  // Restoring defaults fills each picker with its own: the model picker has no
+  // default, so it is unset; the effort picker defaults to "minimal", so it is written.
   mutations.length = 0
   snapshotValue = Object.assign({}, stored, { summaryModel: 'acme/pro', summaryEffort: 'high' })
   mount = render(section.component, props)
@@ -977,7 +979,9 @@ test('the restore button asks twice, then fills the form with the defaults; save
   buttonWith('save').props.onClick()
   await flush()
   assert.equal(mutations.length, 1)
-  assert.equal(mutations[0].ops.map((op) => op.op + ' ' + op.path[0]).sort().join(','), 'unset summaryEffort,unset summaryModel', 'the two pickers are cleared, not blanked')
+  const ops = mutations[0].ops
+  assert.equal(ops.map((op) => op.op + ' ' + op.path[0]).sort().join(','), 'set summaryEffort,unset summaryModel', 'each picker returns to its own default')
+  assert.equal(ops.find((op) => op.op === 'set').value, 'minimal')
 
   // The spill list ships a non-empty default ("read, glob"), so its empty box is
   // a value the user meant: unsetting it would put the default straight back.
@@ -2192,7 +2196,7 @@ test('the idle fold setting is one ordered three-way choice with shared optional
   const trigger = field('idleFoldWarmTrigger')
   assert.equal(trigger.kind, 'choice')
   assert.deepEqual([...trigger.options], ['session', 'direct'], 'who starts the warm fold: the session model, or the plugin itself')
-  assert.equal(trigger.default, 'direct', 'the plugin launcher is the default now')
+  assert.equal(trigger.default, 'session', 'the session model starts the warm fold by default')
   assert.equal(client.FIELDS.some((entry) => entry.key === 'coldCompactAfterMinutes'), false, 'the old key is not a visible field')
   const order = client.FIELDS.map((entry) => entry.key)
   assert.ok(order.indexOf('idleFoldMode') < order.indexOf('idleFoldAfterMinutes') && order.indexOf('idleFoldAfterMinutes') < order.indexOf('idleFoldWarmTrigger'), 'the launcher follows the idle time it belongs to')

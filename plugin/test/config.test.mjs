@@ -35,8 +35,9 @@ test('DEFAULTS is derived one value per key', () => {
   assert.equal(DEFAULTS.slimSkipTools, '')
   assert.equal(DEFAULTS.idleFoldMode, 'off')
   assert.equal(DEFAULTS.idleFoldAfterMinutes, 0)
-  assert.equal(DEFAULTS.idleFoldWarmTrigger, 'direct')
+  assert.equal(DEFAULTS.idleFoldWarmTrigger, 'session')
   assert.equal(DEFAULTS.idleFoldIncludeSubagents, false)
+  assert.equal(DEFAULTS.summaryEffort, 'minimal')
 })
 
 test('the knobs nobody touches by default live in the advanced group', () => {
@@ -66,6 +67,8 @@ test('buildConfig clamps and coerces exactly as before', () => {
   assert.equal(buildConfig({ softGrowthRatio: 1.5 }).softGrowthRatio, 0.4) // share out of range -> default
   assert.equal(buildConfig({ slimSpillSkipTools: '  read  ' }).slimSpillSkipTools, '  read  ') // kept verbatim
   assert.equal(buildConfig({ summaryEffort: 'HIGH' }).summaryEffort, 'high') // lowercased
+  assert.equal(buildConfig({}).summaryEffort, 'minimal')
+  assert.equal(buildConfig({ summaryEffort: '' }).summaryEffort, '', 'an explicit follow-the-session stays empty')
   assert.equal(buildConfig({ summaryModel: '  m/x ' }).summaryModel, 'm/x') // trimmed
   // The old single number is read in place: > 0 means cold mode with those minutes.
   assert.equal(buildConfig({ coldCompactAfterMinutes: 15 }).idleFoldMode, 'cold')
@@ -74,10 +77,10 @@ test('buildConfig clamps and coerces exactly as before', () => {
   assert.equal(buildConfig({ idleFoldMode: 'WARM', idleFoldAfterMinutes: 7 }).idleFoldMode, 'warm')
   assert.equal(buildConfig({ idleFoldMode: 'warm', idleFoldAfterMinutes: 0 }).idleFoldAfterMinutes, 0)
   // The warm fold's launcher: a free-form value is not a launcher, so it falls back
-  // to the old behaviour rather than to an empty string.
-  assert.equal(buildConfig({}).idleFoldWarmTrigger, 'direct')
+  // to the session launcher (the default) rather than to an empty string.
+  assert.equal(buildConfig({}).idleFoldWarmTrigger, 'session')
   assert.equal(buildConfig({ idleFoldWarmTrigger: 'DIRECT' }).idleFoldWarmTrigger, 'direct')
-  assert.equal(buildConfig({ idleFoldWarmTrigger: 'plugin' }).idleFoldWarmTrigger, 'direct')
+  assert.equal(buildConfig({ idleFoldWarmTrigger: 'plugin' }).idleFoldWarmTrigger, 'session')
 })
 
 test('a live getter entry is read through', () => {
@@ -137,7 +140,8 @@ test('the form field list covers exactly the descriptor keys', () => {
   assert.equal(fields.slimSpillSkipTools.default, 'read, glob')
   assert.equal(fields.slimThresholdTokens.default, '8192')
   assert.equal(fields.slimSkipTools.default, '')
-  assert.equal(fields.idleFoldWarmTrigger.default, 'direct')
+  assert.equal(fields.idleFoldWarmTrigger.default, 'session')
+  assert.equal(fields.summaryEffort.default, 'minimal')
   for (const f of clientFields()) {
     if (f.optional) { assert.equal(f.default, '', f.key + ' is an empty box, not a zero'); continue }
     if (f.kind === 'percent') assert.match(String(f.default), /^\d+(\.\d{1,2})?$/, f.key + ' shows the stored share in percent, to two decimals at most')

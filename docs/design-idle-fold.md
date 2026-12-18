@@ -2,7 +2,7 @@
 title: 闲置折叠（IdleFold）与缓存失效警告
 owner: adg
 status: current
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-19
 ---
 
 # 闲置折叠（IdleFold）
@@ -17,9 +17,10 @@ last_reviewed: 2026-12-18
 | --- | --- | --- | --- |
 | `idleFoldMode` | `choice`：`off` / `warm` / `cold`，**固定按这个顺序** | `off` | `off`＝关；`warm`＝闲置预热折叠；`cold`＝闲置唤醒冷折叠。三者互斥。 |
 | `idleFoldAfterMinutes` | 整数，最小 1，**无默认** | 空 | 两种模式共用的闲置时间（分钟）。选了非 `off` 的模式就必须填，空着保存被拒（`idleFoldMinutesRequired`）。内部以 0 代表未设，表单显示空。 |
-| `idleFoldWarmTrigger` | `choice`：`session` / `direct`（**固定按这个顺序**） | `direct` | 只对 `warm` 有效，决定这一次预热**由谁发起**：`session`＝投一条英文合成 user 消息、请主会话模型自己调 `fold`（旧行为，多花一圈前台往返，换来模型自己挑 focus）；`direct`＝插件自己跑与 `/hotfold` 空输入相同的那次折叠（无 focus、不写消息、不开轮、一次请求）。 |
+| `idleFoldWarmTrigger` | `choice`：`session` / `direct`（**固定按这个顺序**） | `session` | 只对 `warm` 有效，决定这一次预热**由谁发起**：`session`＝投一条英文合成 user 消息、请主会话模型自己调 `fold`（默认，即旧行为；多花一圈前台往返，换来模型自己挑 focus）；`direct`＝插件自己跑与 `/hotfold` 空输入相同的那次折叠（无 focus、不写消息、不开轮、一次请求）。 |
 | `idleFoldIncludeSubagents` | bool | `false` | 只对 `warm` 有效：默认不预热子代理会话；勾上后也预热。子代理只按 `session.header.origin === 'subagent'` 判（不能看 `parentSession`：side / rewind 也有它）。 |
-| `summaryModel` / `summaryEffort` | 原样 | 空 | **只用于冷折叠**（含热路走不通时的回退），与预热无关；文案已改「只用于冷折叠」。 |
+| `summaryModel` | 原样 | 空 | **只用于冷折叠**（含热路走不通时的回退），与预热无关；空＝跟随会话路由。 |
+| `summaryEffort` | `effort`：`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max` | `minimal` | 只用于冷折叠；空＝选了摘要模型就用 `low`（思考常常比模型本身更贵），没选模型就跟随会话。模型只支持部分档位时取最接近的一档，同样接近取更低那档。 |
 
 - 旧的 `coldCompactAfterMinutes` 不再出现在表单里，只留作迁移读取：`> 0` 读作 `idleFoldMode: 'cold'` 加上该分钟数；显式的 `idleFoldMode` 优先。旧键仍在 schema 里（不报 unknown config key）。
 - 选 `warm` 时的组内警告：**必须设成你确定上游 TTL 还没过期的时间，最好略短于 TTL，让折叠赶在缓存过期之前发生。**

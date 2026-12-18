@@ -153,7 +153,7 @@ export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTim
   const mode = () => String(cfg.idleFoldMode || 'off')
   // Who starts the preheat: the session model (default, the original behaviour) or
   // this module folding the session itself, with no focus.
-  const trigger = () => String(cfg.idleFoldWarmTrigger || 'direct')
+  const trigger = () => String(cfg.idleFoldWarmTrigger || 'session')
   const minutes = () => { const value = Math.floor(Number(cfg.idleFoldAfterMinutes) || 0); return value >= 1 ? value : 0 }
   const enabled = () => cfg.enabled !== false
   const allowed = (session) => cfg.idleFoldIncludeSubagents === true || !isSubagent(session)
