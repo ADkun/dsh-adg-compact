@@ -12,8 +12,6 @@
  * could not be computed.
  */
 
-import { defineRemoteService } from './remote-service.mjs'
-
 export const IDLE_SERVICE_KEY = 'adgcIdle'
 
 const keyOf = (session) => {
@@ -110,14 +108,35 @@ export function createIdleWarnings({ loadAll, save, now = () => Date.now() } = {
 class IdleService {
   constructor(warnings) {
     this.warnings = warnings
+    this.typertRemote = Object.freeze({ service: this, serviceKey: IDLE_SERVICE_KEY, namespace: IDLE_SERVICE_KEY })
   }
   async latest() { try { return await this.warnings.latest() } catch { return { sessions: {} } } }
   async dismiss(sessionId) { try { return await this.warnings.dismiss(sessionId) } catch { return false } }
 }
 
-export const registerIdleService = defineRemoteService({
-  key: IDLE_SERVICE_KEY,
-  label: 'idle',
-  methods: ['latest', 'dismiss'],
-  build: ({ warnings }) => new IdleService(warnings),
+Object.defineProperty(IdleService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
+  configurable: true,
+  value: Object.freeze({
+    version: 1,
+    methods: Object.freeze([
+      Object.freeze({ method: 'latest', invocation: Object.freeze({ kind: 'direct' }) }),
+      Object.freeze({ method: 'dismiss', invocation: Object.freeze({ kind: 'direct' }) }),
+    ]),
+  }),
 })
+
+export function registerIdleService(ctx, { warnings, log, onResult }) {
+  const report = typeof onResult === 'function' ? onResult : () => {}
+  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
+  const service = new IdleService(warnings)
+  try {
+    const dispose = ctx.provide(IDLE_SERVICE_KEY, service)
+    report(true)
+    return dispose
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error)
+    log('idle service not registered: ' + text)
+    report(false, text)
+    return () => {}
+  }
+}

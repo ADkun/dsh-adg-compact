@@ -27,7 +27,7 @@
  * The words themselves stay in fold.mjs - this module decides when to speak and
  * which rung, fold.mjs decides what it says.
  */
-import { DELAY_REFUSAL, delayRefusal, delayText, renderForcedNotice, renderHalfForcedFirst, renderHalfForcedNotice, renderSoftNotice } from './fold.mjs'
+import { delayRefusal, delayText, renderForcedNotice, renderHalfForcedFirst, renderHalfForcedNotice, renderSoftNotice } from './fold.mjs'
 
 export function createReminder({ cfg, measure, store, log = () => {} }) {
   const cache = new WeakMap()
@@ -336,25 +336,25 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
    */
   async function delay(session, percent) {
     const p = percent
-    if (!cfg.enabled) return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.DISABLED) }
+    if (!cfg.enabled) return { recorded: false, percent: p, detail: delayRefusal('disabled') }
     try {
       await ensure(session)
     } catch (error) {
       log('growth notice skipped: ' + messageOf(error))
-      return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.NO_BASELINE) }
+      return { recorded: false, percent: p, detail: delayRefusal('no-baseline') }
     }
     const state = cache.get(session)
-    if (!state) return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.NO_BASELINE) }
-    if (manualForced()) return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.FIXED_HALF) }
-    if ((Number(state.notices) || 0) >= 2) return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.ESCALATED) }
-    if (state.delayed) return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.ONCE) }
-    if (p === 100) return { recorded: false, percent: 100, detail: delayRefusal(DELAY_REFUSAL.DONE) }
-    if (p === 0) return { recorded: false, percent: 0, detail: delayRefusal(DELAY_REFUSAL.ZERO) }
-    if ((Number(state.notices) || 0) < 1) return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.TOO_EARLY) }
+    if (!state) return { recorded: false, percent: p, detail: delayRefusal('no-baseline') }
+    if (manualForced()) return { recorded: false, percent: p, detail: delayRefusal('fixed-half') }
+    if ((Number(state.notices) || 0) >= 2) return { recorded: false, percent: p, detail: delayRefusal('escalated') }
+    if (state.delayed) return { recorded: false, percent: p, detail: delayRefusal('once') }
+    if (p === 100) return { recorded: false, percent: 100, detail: delayRefusal('done') }
+    if (p === 0) return { recorded: false, percent: 0, detail: delayRefusal('zero') }
+    if ((Number(state.notices) || 0) < 1) return { recorded: false, percent: p, detail: delayRefusal('too-early') }
     const m = measure(session)
-    if (!m) return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.NO_BASELINE) }
+    if (!m) return { recorded: false, percent: p, detail: delayRefusal('no-baseline') }
     const grown = (Number(m.tokens) || 0) - Number(state.tokens || 0)
-    if (grown <= 0) return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.NO_GROWTH) }
+    if (grown <= 0) return { recorded: false, percent: p, detail: delayRefusal('no-growth') }
     const next = Math.round(grown * 100 / p)
     // The next reminder fires when growth reaches `next`, i.e. at absolute tokens
     // `baseline + next`. That landing must stay strictly below the ceiling where the
@@ -379,9 +379,9 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
         }
         const minPercent = minShareToFit(grown, limitGrown)
         if (minPercent >= 1 && minPercent <= 99) {
-          return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.OVER_CEILING, { ...common, landing: baseline + next, minPercent }) }
+          return { recorded: false, percent: p, detail: delayRefusal('over-ceiling', { ...common, landing: baseline + next, minPercent }) }
         }
-        return { recorded: false, percent: p, detail: delayRefusal(DELAY_REFUSAL.OVER_CEILING_PAST, common) }
+        return { recorded: false, percent: p, detail: delayRefusal('over-ceiling-past', common) }
       }
     }
     state.next = next
