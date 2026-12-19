@@ -21,7 +21,7 @@ last_reviewed: 2026-12-18
 
 ## 用例总表
 
-ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。健康检查的期望清单、五态判定与报告口径见 [design-health](design-health.md)，用例 T-H01–T-H08 在 [testing-guide-health](testing-guide-health.md)，真机判据是 M-22。闲置折叠的用例 T-ID01–T-ID15 见 [testing-guide-idle-fold](testing-guide-idle-fold.md)，真机判据是 M-24；图片与附件的用例 T-IMG01–T-IMG03 见 [testing-guide-images](testing-guide-images.md)，真机判据是 M-25。
+ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。健康检查的期望清单、五态判定与报告口径见 [design-health](design-health.md)，用例 T-H01–T-H08 在 [testing-guide-health](testing-guide-health.md)，真机判据是 M-22。闲置折叠的用例 T-ID01–T-ID15 见 [testing-guide-idle-fold](testing-guide-idle-fold.md)，真机判据是 M-24；图片与附件的用例 T-IMG01–T-IMG03 见 [testing-guide-images](testing-guide-images.md)，真机判据是 M-25；技能重注入的用例 T-SK01–T-SK08 见 [testing-guide-skill-reinject](testing-guide-skill-reinject.md)，真机判据是 M-26。
 
 ### 归档与块
 

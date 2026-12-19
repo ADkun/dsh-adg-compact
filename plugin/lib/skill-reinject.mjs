@@ -1,0 +1,370 @@
+/**
+ * Re-inject into context the skills a fold has just removed.
+ *
+ * A fold replaces a span of messages with one note and archives the originals. If
+ * that span held skill loads - a user's /skill invocation, or a skill the model
+ * loaded through the `skill` tool - the model loses the full instructions and,
+ * two folds later, may be working on a summary of a procedure it can no longer
+ * read. This module finds exactly those loads, once per fold, and hands back one
+ * message per still-relevant skill to splice back into the request.
+ *
+ * It is deliberately log-derived and stateless in effect: the set is read from the
+ * hull of the most recent `compaction/summary`'s `shadowedSeqs`, so a resume
+ * rebuilds it and the injected copies (which are themselves folded next time) keep
+ * it sticky without any durable ledger.
+ *
+ * The three load shapes, all recorded in the session log:
+ *   - user  : role user, source.kind 'skill-invocation', name in source
+ *   - model : top-level `skill` tool result (classic) - call args carry the name
+ *   - model : 'tool/ptc-dispatch' with name 'skill' (PTC / run_code), content is
+ *             the rendered `<skill_content>` block
+ * Every injected copy is re-emitted with source.kind = the plugin namespace and
+ * form 'skill-reinvoke', so this module recognises its own output on the next fold.
+ */
+import { randomUUID } from 'node:crypto'
+
+/** The plugin namespace; mirrors NS in index.js (the injected source kind). */
+export const SELF_KIND = 'dsh-adg-compact'
+/** The source.form that marks a re-injected skill message (distinct from reminders). */
+export const SKILL_SOURCE_FORM = 'skill-reinvoke'
+
+function kindOf(source) {
+  return source ? String(source.kind || '').split('/')[0] : ''
+}
+
+function textOf(blocks) {
+  if (!Array.isArray(blocks)) return ''
+  const parts = []
+  for (const b of blocks) if (b && b.type === 'text' && typeof b.text === 'string') parts.push(b.text)
+  return parts.join('\n')
+}
+
+/** The name carried by a rendered <skill_content name="..."> block, if any. */
+export function nameFromContent(text) {
+  const m = /<skill_content\s+name="([^"]+)"/.exec(String(text || ''))
+  return m ? m[1] : undefined
+}
+
+/**
+ * The skill loads one event records, as `{ name, category, text, seq }`.
+ *
+ * `callNames` is threaded across a scan so a classic `skill` tool result can be
+ * matched to the tool/call that named it (tool/result carries only a callId).
+ */
+export function loadsOfEvent(event, callNames) {
+  if (!event || typeof event !== 'object') return []
+  const type = event.type
+  const data = event.data || {}
+  const seq = Number(event.seq) || 0
+  if (type === 'user/message') {
+    const src = data.source || {}
+    const kind = kindOf(src)
+    if (kind === 'skill-invocation' && src.name) {
+      return [{ name: String(src.name), category: 'user', text: textOf(data.content), seq }]
+    }
+    if (kind === SELF_KIND && src.form === SKILL_SOURCE_FORM && src.name) {
+      const category = src.category === 'user' ? 'user' : 'model'
+      return [{ name: String(src.name), category, text: textOf(data.content), seq }]
+    }
+    return []
+  }
+  if (type === 'tool/ptc-dispatch') {
+    if (String(data.name) === 'skill' && !data.isError) {
+      const text = textOf(data.content)
+      const name = (data.arguments && data.arguments.name) || nameFromContent(text)
+      if (name) return [{ name: String(name), category: 'model', text, seq }]
+    }
+    return []
+  }
+  if (type === 'tool/call') {
+    if (String(data.name) === 'skill' && data.callId != null) {
+      let name
+      try {
+        const args = typeof data.arguments === 'string' ? JSON.parse(data.arguments) : data.arguments
+        name = args && args.name
+      } catch {
+        name = undefined
+      }
+      if (callNames) callNames.set(data.callId, name)
+    }
+    return []
+  }
+  if (type === 'tool/result') {
+    const msg = data.message || {}
+    const src = msg.source || {}
+    const callId = msg.toolCallId != null ? msg.toolCallId : src.callId
+    if (kindOf(src) === 'tool' && callId != null && callNames && callNames.has(callId)) {
+      const name = callNames.get(callId)
+      const text = textOf(msg.content)
+      if (name && /<skill_content\b/.test(text)) return [{ name: String(name), category: 'model', text, seq }]
+    }
+    return []
+  }
+  return []
+}
+
+/** Every skill load across an ordered event list. */
+export function extractSkillLoads(events) {
+  const callNames = new Map()
+  const out = []
+  for (const event of events || []) for (const load of loadsOfEvent(event, callNames)) out.push(load)
+  return out
+}
+
+/**
+ * One active skill per name: the latest loaded text, and a category of `user` if
+ * it was ever invoked by the user in the window (a user's explicit call should not
+ * be lost just because the model also loaded it). `firstSeq`/`lastSeq` drive the cap
+ * ordering - the earliest a user skill appeared, the latest a model skill did.
+ */
+export function activeSkills(loads) {
+  const byName = new Map()
+  for (const load of loads || []) {
+    if (!load || !load.name) continue
+    let a = byName.get(load.name)
+    if (!a) {
+      a = { name: load.name, category: load.category, text: load.text, firstSeq: load.seq, lastSeq: load.seq, textSeq: load.seq, sawUser: load.category === 'user' }
+      byName.set(load.name, a)
+    } else {
+      // The latest version wins by seq, not by input order: a caller that hands the
+      // events out of order still keeps the newest body.
+      if (load.seq >= a.textSeq) { a.text = load.text; a.textSeq = load.seq }
+      a.firstSeq = Math.min(a.firstSeq, load.seq)
+      a.lastSeq = Math.max(a.lastSeq, load.seq)
+      if (load.category === 'user') a.sawUser = true
+    }
+  }
+  return [...byName.values()].map((a) => ({
+    name: a.name,
+    category: a.sawUser ? 'user' : 'model',
+    text: a.text,
+    firstSeq: a.firstSeq,
+    lastSeq: a.lastSeq,
+  }))
+}
+
+/**
+ * Keep the enabled categories, order user-first (earliest first) then model
+ * (latest first), and cap at `max` when it is > 0 (0 = unlimited).
+ */
+export function selectSkills(active, { userSkills = true, modelSkills = true, max = 0 } = {}) {
+  const kept = (active || []).filter((s) => (s.category === 'user' ? userSkills : modelSkills))
+  const user = kept.filter((s) => s.category === 'user').sort((a, b) => a.firstSeq - b.firstSeq)
+  const model = kept.filter((s) => s.category === 'model').sort((a, b) => b.lastSeq - a.lastSeq)
+  const ordered = user.concat(model)
+  const cap = Number(max) > 0 ? Math.floor(Number(max)) : 0
+  return cap > 0 ? ordered.slice(0, cap) : ordered
+}
+
+/** The skill names whose body already sits on the session surface (or in the step's admitted messages). */
+export function presentSkillNames(session, decision, want) {
+  const names = new Set()
+  const targets = want instanceof Set ? want : want ? new Set(want) : null
+  const complete = () => targets && [...targets].every((n) => names.has(n))
+  const nodes = session && session.surface && Array.isArray(session.surface.nodes) ? session.surface.nodes : []
+  for (const seq of nodes) {
+    if (complete()) break
+    let message
+    try {
+      const event = session.eventAt(seq)
+      message = event ? session.deriveEventMessage(event) : undefined
+    } catch {
+      message = undefined
+    }
+    if (!message) continue
+    const src = message.source || {}
+    const kind = kindOf(src)
+    if ((kind === SELF_KIND && src.form === SKILL_SOURCE_FORM && src.name) || (kind === 'skill-invocation' && src.name)) {
+      names.add(String(src.name))
+      continue
+    }
+    const text = textOf(message.content)
+    const re = /<skill_content\s+name="([^"]+)"/g
+    let m
+    while ((m = re.exec(text))) names.add(m[1])
+  }
+  const admitted = decision && Array.isArray(decision.messages) ? decision.messages : []
+  for (const message of admitted) {
+    const src = message && message.source ? message.source : {}
+    if (kindOf(src) === SELF_KIND && src.form === SKILL_SOURCE_FORM && src.name) names.add(String(src.name))
+  }
+  return names
+}
+
+/** The one message shape a re-injection mints: verbatim body, plugin-namespaced source. */
+export function skillMessage(skill) {
+  return {
+    id: randomUUID(),
+    role: 'user',
+    content: [{ type: 'text', text: skill.text }],
+    source: { kind: SELF_KIND, form: SKILL_SOURCE_FORM, name: skill.name, category: skill.category },
+  }
+}
+
+/**
+ * The shadowed seqs a summary lists, or null when the log does not carry them.
+ *
+ * shadowedRange is ordered by surface POSITION, not numeric seq: a landed
+ * replacement leaves a fresh high-seq note at an older position, so start can
+ * exceed end and the two endpoints do not bound every shadowed seq. shadowedSeqs
+ * is the explicit list of what the fold removed; it is the faithful record.
+ */
+function shadowedSeqsOf(data) {
+  const seqs = data && data.shadowedSeqs
+  if (!Array.isArray(seqs)) return null
+  const out = []
+  for (const s of seqs) {
+    const n = Number(s)
+    if (Number.isFinite(n)) out.push(n)
+  }
+  return out.length ? out : null
+}
+
+/** The nearest compaction/summary event and the seq range it shadowed, or undefined. */
+export function latestSummary(session) {
+  if (!session || typeof session.eventAt !== 'function') return undefined
+  const end = Number(session.seq)
+  if (!Number.isFinite(end) || end <= 0) return undefined
+  for (let seq = end - 1; seq >= 0; seq -= 1) {
+    let event
+    try {
+      event = session.eventAt(seq)
+    } catch {
+      event = undefined
+    }
+    if (!event || event.type !== 'compaction/summary') continue
+    const range = event.data && event.data.shadowedRange
+    if (!range || !Number.isFinite(Number(range.start)) || !Number.isFinite(Number(range.end))) return undefined
+    return { event, seq, start: Number(range.start), end: Number(range.end), seqs: shadowedSeqsOf(event.data), compactionId: event.data.compactionId }
+  }
+  return undefined
+}
+
+/** Gather the events in [start, end] by seq (each tagged with its seq for ordering). */
+export function eventsInRange(session, start, end) {
+  const out = []
+  for (let seq = start; seq <= end; seq += 1) {
+    let event
+    try {
+      event = session.eventAt(seq)
+    } catch {
+      event = undefined
+    }
+    if (event) out.push(event.seq === undefined ? { ...event, seq } : event)
+  }
+  return out
+}
+
+/**
+ * The raw events a summary shadowed, by NUMERIC seq hull.
+ *
+ * shadowedSeqs lists the surface nodes the fold removed, but their seqs are not a
+ * numeric interval: a landed replacement leaves a high-seq note at an older
+ * position, so shadowedRange's start/end are position-ordered (start may exceed
+ * end) and do not bound every removed seq. Take the hull of the listed seqs and
+ * scan every event in it, so nested, non-surface events (tool/ptc-dispatch, a
+ * classic skill tool/result) are caught too. Fall back to the range hull when the
+ * log carries no shadowedSeqs.
+ */
+function shadowedEvents(session, entry) {
+  const seqs = Array.isArray(entry.seqs) && entry.seqs.length ? entry.seqs : null
+  const lo = seqs ? Math.min(...seqs) : Math.min(Number(entry.start), Number(entry.end))
+  const hi = seqs ? Math.max(...seqs) : Math.max(Number(entry.start), Number(entry.end))
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return []
+  return eventsInRange(session, lo, hi)
+}
+
+/**
+ * The service the plugin mounts: given a session and the step's decision, returns
+ * the skill messages to append (respecting the switches, the cap, a pressure guard
+ * and surface dedup). `measure` returns `{ tokens, window }` or null when there is
+ * no meter; `forceFoldAt` is the share at which a fold would fire anyway, so a
+ * re-injection stands down and lets the fold win.
+ */
+export function createSkillReinject({ cfg, measure = () => null, log = () => {} }) {
+  const cache = new WeakMap()
+  const message = (error) => (error && error.message ? error.message : String(error))
+
+  function observe(session, event) {
+    try {
+      if (event && event.type === 'compaction/summary') {
+        const range = event.data && event.data.shadowedRange
+        if (range && Number.isFinite(Number(range.start)) && Number.isFinite(Number(range.end))) {
+          cache.set(session, {
+            compactionId: event.data.compactionId,
+            start: Number(range.start),
+            end: Number(range.end),
+            seqs: shadowedSeqsOf(event.data),
+            summarySeq: Number(event.seq),
+            scannedTo: Number(event.seq),
+            active: null,
+          })
+        }
+      }
+    } catch (error) {
+      log('skill re-inject observe skipped: ' + message(error))
+    }
+  }
+
+  function entryFor(session) {
+    let entry = cache.get(session)
+    // A fold can land inside this very pre-step (forceFold / coldFold) before the
+    // session/event hook runs in tests or a lagging host. If a summary newer than the
+    // one we cached exists, drop the cache and rebuild from it, so the set is the span
+    // this fold just took - not the previous one.
+    const end = Number(session.seq)
+    if (entry && Number.isFinite(entry.scannedTo) && Number.isFinite(end)) {
+      // Only events appended since the last check can hold a new summary - probe just those.
+      const from = Math.min(entry.scannedTo, end)
+      for (let seq = end - 1; seq >= from; seq -= 1) {
+        let event
+        try {
+          event = session.eventAt(seq)
+        } catch {
+          event = undefined
+        }
+        if (event && event.type === 'compaction/summary') {
+          entry = undefined
+          break
+        }
+      }
+      if (entry) entry.scannedTo = end
+    }
+    if (!entry) {
+      const summary = latestSummary(session)
+      if (!summary) return undefined
+      entry = { compactionId: summary.compactionId, start: summary.start, end: summary.end, seqs: summary.seqs, summarySeq: summary.seq, scannedTo: end, active: null }
+      cache.set(session, entry)
+    }
+    if (!entry.active) {
+      entry.active = activeSkills(extractSkillLoads(shadowedEvents(session, entry)))
+    }
+    return entry
+  }
+
+  function messagesFor(session, decision) {
+    if (!cfg.reinjectSkills) return []
+    const entry = entryFor(session)
+    if (!entry || !entry.active || entry.active.length === 0) return []
+    let selected = selectSkills(entry.active, {
+      userSkills: cfg.reinjectUserSkills,
+      modelSkills: cfg.reinjectModelSkills,
+      max: cfg.reinjectSkillsMax,
+    })
+    if (selected.length === 0) return []
+    let reading = null
+    try {
+      reading = measure(session)
+    } catch (error) {
+      reading = null
+      log('skill re-inject measure skipped: ' + message(error))
+    }
+    if (reading && reading.window > 0 && reading.tokens / reading.window >= cfg.forceFoldAt) return []
+    const wanted = new Set(selected.map((skill) => skill.name))
+    const present = presentSkillNames(session, decision, wanted)
+    selected = selected.filter((skill) => !present.has(skill.name) && String(skill.text || '').trim() !== '')
+    return selected.map(skillMessage)
+  }
+
+  return { observe, messagesFor }
+}

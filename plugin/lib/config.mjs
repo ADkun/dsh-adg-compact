@@ -64,13 +64,22 @@ export const CONFIG_KEYS = [
   // rung lower so a cold summary is cheap whether or not a model was picked.
   { key: 'summaryEffort', kind: 'effort', default: 'minimal', group: 'idle' },
   { key: 'coldCompactAfterMinutes', kind: 'number', default: 0, min: 0, group: 'idle', legacy: true },
+  // After every fold, splice the skill bodies the fold just removed back into the
+  // request - a user's /skill invocation or a skill the model loaded - so a long task
+  // does not forget a procedure two folds after it was read. The master switch gates
+  // both category switches; the cap (0 = unlimited) trims the set, user-invoked first
+  // (earliest) and model-loaded next (latest). See lib/skill-reinject.mjs.
+  { key: 'reinjectSkills', kind: 'bool', default: true, group: 'skill' },
+  { key: 'reinjectUserSkills', kind: 'bool', default: true, group: 'skill' },
+  { key: 'reinjectModelSkills', kind: 'bool', default: true, group: 'skill' },
+  { key: 'reinjectSkillsMax', kind: 'number', default: 0, min: 0, group: 'skill' },
   { key: 'binary', kind: 'text', default: '', group: 'storage' },
   { key: 'archive', kind: 'text', default: '', group: 'storage' },
 ]
 
 export const DEFAULTS = Object.fromEntries(CONFIG_KEYS.map((k) => [k.key, k.default]))
 
-const GROUP_ORDER = ['folding', 'slimming', 'idle', 'storage', 'advanced']
+const GROUP_ORDER = ['folding', 'slimming', 'idle', 'skill', 'storage', 'advanced']
 const CLIENT_KIND = { bool: 'bool', number: 'number', percent: 'percent', choice: 'choice', text: 'text', list: 'text', model: 'model', effort: 'effort' }
 /** The form's display-unit default: a share shows x100, a bool stays boolean, the rest as text. */
 const displayDefault = (k) => (k.kind === 'percent' ? String(Math.round(k.default * 10000) / 100) : k.optional ? '' : k.kind === 'bool' ? k.default : String(k.default))

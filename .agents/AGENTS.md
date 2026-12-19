@@ -16,6 +16,7 @@
 | `prompt-wording` | 1 | 2026-12-17 | `knowledge/fold-prompt-wording.md` |
 | `release` | 2 | 2026-12-16 | `knowledge/release/` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |
+| `skill-reinject` | 2 | 2026-12-19 | `knowledge/skill-reinject/` |
 | `tool-limit` | 1 | 2026-12-16 | `knowledge/dead-links-and-hidden-greps.md` |
 | `verification` | 1 | 2026-12-18 | `knowledge/client-ui-verification-route.md` |
 
@@ -24,4 +25,6 @@
 | 主题 | 条目 | 更新 | 去处 |
 |---|---|---|---|
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
+| `fold-cache` | 1 | 2026-12-19 | `findings/fold-cache-miss-not-plugin.md` |
+| `skill-reinject` | 1 | 2026-12-19 | `findings/skill-reinject-shadowedrange-miss.md` |
 | `tool-limit` | 1 | 2026-12-18 | `findings/doc-gate-red-from-tmp-scratch.md` |

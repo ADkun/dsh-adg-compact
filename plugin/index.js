@@ -34,6 +34,7 @@ import { foldVerdict } from './lib/plan.mjs'
 import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
 import { createInstructionDiff } from './lib/instruction-diff.mjs'
+import { createSkillReinject } from './lib/skill-reinject.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
@@ -229,7 +230,7 @@ function withoutReasoning(message) {
  * the model where the span is. Counting in one place and sending from another is how
  * a guide ends up promising seven messages over a request that holds three.
  */
-function replayMessage(node) {
+export function replayMessage(node) {
   if (!node || !node.message) return undefined
   if (!wantedInReplay(node.message)) return undefined
   const trimmed = withoutReasoning(node.message)
@@ -443,24 +444,26 @@ export async function apply(ctx, config) {
   // persistence, the two hard notices, the soft reminder, and the `delay` lever. It
   // is handed a measure and a store so it never touches the kernel or the host
   // directly - see lib/reminder.mjs.
+  const measure = (session) => {
+    const service = meter()
+    if (!service || typeof service.measure !== 'function') return null
+    try {
+      const full = service.measure(session)
+      return {
+        tokens: Number(full.totalTokens) || 0,
+        surfaceTokens: Number(full.surfaceTokens) || 0,
+        window: Number(pressureOf(service, session).contextWindow) || 0,
+        kind: full.baseline ? full.baseline.kind : undefined,
+      }
+    } catch (error) {
+      log('token measurement skipped: ' + message(error))
+      return null
+    }
+  }
+  const skillReinject = createSkillReinject({ cfg, measure, log })
   const reminder = createReminder({
     cfg,
-    measure: (session) => {
-      const service = meter()
-      if (!service || typeof service.measure !== 'function') return null
-      try {
-        const full = service.measure(session)
-        return {
-          tokens: Number(full.totalTokens) || 0,
-          surfaceTokens: Number(full.surfaceTokens) || 0,
-          window: Number(pressureOf(service, session).contextWindow) || 0,
-          kind: full.baseline ? full.baseline.kind : undefined,
-        }
-      } catch (error) {
-        log('token measurement skipped: ' + message(error))
-        return null
-      }
-    },
+    measure,
     store: {
       load: async (id) => {
         const reply = await call(kernel, 'state.get', { session: id })
@@ -601,16 +604,25 @@ export async function apply(ctx, config) {
     if (!cooled) await forceFold(session, payload.signal)
     // One call decides whether this step speaks, in which voice, and says what.
     const line = await reminder.advance(session)
-    if (!line) return decision
-    if (process.env.ADGC_DEBUG && line.form === 'soft-notice') {
-      log('soft reminder fired')
-      try { console.error('[adgc] soft reminder fired') } catch { /* debug only */ }
+    const extra = []
+    if (line) {
+      if (process.env.ADGC_DEBUG && line.form === 'soft-notice') {
+        log('soft reminder fired')
+        try { console.error('[adgc] soft reminder fired') } catch { /* debug only */ }
+      }
+      const source = { kind: NS, form: line.form, summary: line.text.slice(0, 120) }
+      extra.push(userMessage({ text: line.text, source }))
     }
-    const source = { kind: NS, form: line.form, summary: line.text.slice(0, 120) }
-    return {
-      ...decision,
-      messages: [...decision.messages, userMessage({ text: line.text, source })],
+    // After any fold above, splice back the skill bodies it just removed so the model
+    // does not lose a procedure it was following two folds later. Silence on failure:
+    // a broken re-injection must never refuse the step.
+    try {
+      extra.push(...skillReinject.messagesFor(session, decision))
+    } catch (error) {
+      log('skill re-injection skipped: ' + message(error))
     }
+    if (extra.length === 0) return decision
+    return { ...decision, messages: [...decision.messages, ...extra] }
   })
 
   // The instruction diff is prepended, not appended: it must be the outermost listener on
@@ -625,6 +637,7 @@ export async function apply(ctx, config) {
   ctx.on('session/event', (session, event) => {
     health.touch('session/event')
     idleFold.observe(session, event)
+    skillReinject.observe(session, event)
     return instructions.observe(session, event)
   })
   // Opening a session (resume) is also when its Agent is made: the one-shot
@@ -1496,7 +1509,7 @@ function spanGuide(span) {
  * for tools with no answers behind it is a request several providers refuse, so
  * the answers travel too even when they sit just past the span.
  */
-function warmPrefix(session, span) {
+export function warmPrefix(session, span) {
   const nodes = session.surface && Array.isArray(session.surface.nodes) ? session.surface.nodes : []
   const lastSeq = span.length > 0 ? span[span.length - 1].seq : undefined
   if (lastSeq === undefined || typeof session.eventAt !== 'function' || typeof session.deriveEventMessage !== 'function') return undefined
