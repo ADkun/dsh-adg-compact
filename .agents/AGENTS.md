@@ -7,14 +7,13 @@
 
 | 主题 | 条目 | 更新 | 去处 |
 |---|---|---|---|
-| `—` | 1 | 2026-12-16 | `knowledge/dsh-minimum-release-age.md` |
 | `context-image` | 5 | 2026-12-18 | `knowledge/context-image/` |
 | `dsh-market` | 1 | 2026-12-16 | `knowledge/dsh-market-version-source.md` |
 | `idle-fold` | 1 | 2026-12-16 | `knowledge/idle-preheat-fold.md` |
 | `plugin-cli` | 1 | 2026-12-16 | `knowledge/dsh-plugin-cli-order.md` |
 | `prompt-cost` | 1 | 2026-12-16 | `knowledge/instruction-diff-cost-threshold.md` |
 | `prompt-wording` | 1 | 2026-12-17 | `knowledge/fold-prompt-wording.md` |
-| `release` | 2 | 2026-12-16 | `knowledge/release/` |
+| `release` | 3 | 2026-12-16 | `knowledge/release/` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |
 | `skill-reinject` | 2 | 2026-12-19 | `knowledge/skill-reinject/` |
 | `stash-reinject` | 1 | 2026-12-20 | `knowledge/stash-reinject.md` |

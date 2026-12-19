@@ -3,6 +3,7 @@ kind: knowledge
 status: confirmed
 sources: "dsh-plugin-manager/src/types.ts（installed bundle version 的注释：pnpm 的 minimumReleaseAge 会让它比最新 Release 旧）；2026-12-16 本机干净 profile 实测：relcheck026 / relcheck026b 裸名 add 落 0.25.3，relcheck026c @0.26.0 与 relcheck026d 稳定名 URL 落 0.26.0"
 updated: 2026-12-16
+topic: release
 ---
 
 刚发布的版本会先在 pnpm 的 `minimumReleaseAge` 保护窗口里；新 profile 不带版本地 `dsh plugin add dsh-adg-compact` 仍解析到上一个稳定版。这不是发布失败，也不能拿它判 npm 没有新版本。
