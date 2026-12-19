@@ -120,6 +120,38 @@ test('the growth baseline and the ledger are two slots, listed one slot at a tim
   await assert.rejects(() => kernel.call('state.get', { session: 'sess-a', slot: 'everything' }), (error) => error.code === 'bad_request')
 })
 
+test('state.delete consumes the stash slot and only the stash slot', async (t) => {
+  const { kernel } = fresh(t)
+  await kernel.call('state.put', { session: 's1', slot: 'stash' }, Buffer.from('{"id":"x","text":"hi"}'))
+  assert.equal((await kernel.call('state.get', { session: 's1', slot: 'stash' })).body.value, '{"id":"x","text":"hi"}')
+  const removed = await kernel.call('state.delete', { session: 's1', slot: 'stash' })
+  assert.equal(removed.body.deleted, true)
+  assert.equal((await kernel.call('state.get', { session: 's1', slot: 'stash' })).body.found, false)
+  // A second delete finds nothing left to remove.
+  assert.equal((await kernel.call('state.delete', { session: 's1', slot: 'stash' })).body.deleted, false)
+  // Growth/stats/idle are mutated in place, never consumed: a stray delete of the
+  // default (growth) slot is refused rather than wiping the baseline.
+  await assert.rejects(() => kernel.call('state.delete', { session: 's1' }), (error) => error.code === 'bad_request')
+})
+
+test('state.get hands a large slot value back through the payload, a small one in the header', async (t) => {
+  const { kernel } = fresh(t)
+  await kernel.call('state.put', { session: 's1', slot: 'stash' }, Buffer.from('small'))
+  const small = await kernel.call('state.get', { session: 's1', slot: 'stash' })
+  assert.equal(small.body.value, 'small')
+  assert.equal(small.body.value_in_payload, undefined)
+  // A value past the 16-bit header would make state.get answer response_too_large if it
+  // rode the header; it must travel the payload instead (this is what keeps a large stash
+  // from vanishing on the next read after a reload).
+  const big = 'X'.repeat(70000)
+  await kernel.call('state.put', { session: 's2', slot: 'stash' }, Buffer.from(big))
+  const large = await kernel.call('state.get', { session: 's2', slot: 'stash' })
+  assert.equal(large.body.found, true)
+  assert.equal(large.body.value_in_payload, true)
+  assert.equal(large.payload.length, 70000)
+  assert.equal(large.payload.toString('utf8'), big)
+})
+
 test('stores a span, reads it back by line and by byte', async (t) => {
   const { kernel } = fresh(t)
   const put = await kernel.call('archive.put', { session: 's1', kind: 'fold' }, Buffer.from(SPAN))

@@ -17,6 +17,7 @@
 | `release` | 2 | 2026-12-16 | `knowledge/release/` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |
 | `skill-reinject` | 2 | 2026-12-19 | `knowledge/skill-reinject/` |
+| `stash-reinject` | 1 | 2026-12-20 | `knowledge/stash-reinject.md` |
 | `tool-limit` | 1 | 2026-12-16 | `knowledge/dead-links-and-hidden-greps.md` |
 | `verification` | 1 | 2026-12-18 | `knowledge/client-ui-verification-route.md` |
 

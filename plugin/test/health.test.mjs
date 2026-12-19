@@ -169,7 +169,7 @@ test('a host where nothing is wired says so item by item, and the tools make it 
   assert.equal(snapshot.stage, 'light')
   assert.equal(snapshot.items.length, 9)
   assert.equal(statusOf(snapshot, 'tools'), 'failed')
-  assert.match(detailOf(snapshot, 'tools'), /ctx\.tools\.register: 1\/5/)
+  assert.match(detailOf(snapshot, 'tools'), /ctx\.tools\.register: 1\/6/)
   assert.match(detailOf(snapshot, 'tools'), /unfold: register threw/)
   // The kernel is not measured by the light probe: that is "not verified yet",
   // which never lowers the overall state on its own.
@@ -417,9 +417,9 @@ test('the report spells out the broken items, folds the healthy ones, and splits
   assert.match(text, /归档目录/)
   assert.match(text, /报告路径/)
   // The broken item: state, ability, expected vs actual, loss and next step.
-  assert.match(text, /### 1\. \[失效\] 五个工具/)
+  assert.match(text, /### 1\. \[失效\] 六个工具/)
   assert.match(text, /- 期望：ctx\.tools\.register/)
-  assert.match(text, /- 实际：ctx\.tools\.register: 1\/5 · delay: register threw/)
+  assert.match(text, /- 实际：ctx\.tools\.register: 1\/6 · delay: register threw/)
   assert.match(text, /- 你失去了什么：/)
   assert.match(text, /- 怎么办：/)
   // Healthy items collapse to one line instead of one block each.
@@ -539,7 +539,7 @@ test('applying the plugin records what it wired and leaves a light verdict to re
   const snapshot = service.snapshot()
   assert.equal(snapshot.stage, 'light')
   assert.deepEqual(snapshot.items.map((item) => item.id), CHECKS.filter((check) => check.side === 'host').map((check) => check.id))
-  // Five tools registered, three listeners up, four services provided: all green.
+  // Six tools registered, three listeners up, four services provided: all green.
   assert.equal(statusOf(snapshot, 'tools'), 'ok')
   assert.equal(statusOf(snapshot, 'remotes'), 'ok')
   assert.equal(statusOf(snapshot, 'events'), 'unverified')

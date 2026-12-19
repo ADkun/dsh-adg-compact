@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 五工具契约快照的生成器。
+// 六工具契约快照的生成器。
 //
 // 把 plugin/index.js 里**实际注册给宿主**的 description / parameters / output.schema 抽出来，
 // 写进 plugin/test/plugin.test.mjs 的 BEGIN/END TOOL_CONTRACTS 之间。改了工具定义就重跑一次，
@@ -37,7 +37,7 @@ function snapshotTools() {
   }
   apply(ctx, { archive })
   const snapshot = {}
-  for (const name of ['fold', 'unfold', 'recall', 'budget', 'delay']) {
+  for (const name of ['fold', 'unfold', 'recall', 'budget', 'delay', 'stash']) {
     const tool = tools.get(name)
     if (!tool) throw new Error('no tool registered for ' + name)
     snapshot[name] = { description: tool.description, parameters: tool.parameters, schema: tool.output.schema }
@@ -65,7 +65,7 @@ function ser(value, depth) {
 
 const block = [
   '/**',
-  ' * 五工具下发给模型的原文与契约：description（路由文案）、parameters、output.schema。',
+  ' * 六工具下发给模型的原文与契约：description（路由文案）、parameters、output.schema。',
   ' * 逐字钉住是故意的——改一个字就是一次要人看的改动，不该混在重构里悄悄发生。',
   ' * 由 node scripts/gen-tool-contracts.mjs --write 重出，不要手改。',
   ' */',

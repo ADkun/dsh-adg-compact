@@ -23,13 +23,14 @@
 
 </div>
 
-## Five tools
+## Six tools
 
 - **fold** — folds the current context into one note that keeps only the facts still in force; the originals go to the local archive, and **the model can name what must be kept**.
 - **unfold** — reads a span back verbatim: a folded block, or a trimmed tool output, whole or by line range.
 - **recall** — full-text search across the archive, with the lines around each hit.
 - **budget** — reports current usage, what the archive holds, and what a fold would leave alone.
 - **delay** — reports how far the current "big stage" has come (1–100), so the half-forced reminder lands at the stage's end.
+- **stash** — save important work before a fold: after the next fold it is carried back into context verbatim, exactly once, then dropped; an empty string clears it.
 
 ## Automatic behaviour
 

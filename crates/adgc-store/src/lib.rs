@@ -89,6 +89,10 @@ pub struct CleanupReport {
     pub orphan_spills: i64,
     /// Tool-output spills removed because they were older than the day threshold.
     pub aged_spills: i64,
+    /// Stash rows removed because their Session was deleted (no payload, so no bytes).
+    pub orphan_stash: i64,
+    /// Stash rows removed because they were older than the day threshold.
+    pub aged_stash: i64,
     /// Bytes released on disk: the stored payload sizes of everything removed.
     pub freed_bytes: i64,
 }
@@ -177,6 +181,11 @@ impl Store {
              -- its × changes it; it shares no blob with growth or counters.
              CREATE TABLE IF NOT EXISTS session_idle(
                 session_hash TEXT PRIMARY KEY, idle_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+             -- The pre-fold stash: text a model saves before folding, carried back
+             -- verbatim after the fold and consumed once. One row per session; its own
+             -- table so it never shares a blob with growth, counters or the idle warning.
+             CREATE TABLE IF NOT EXISTS session_stash(
+                session_hash TEXT PRIMARY KEY, stash_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS tool_spill(
                 block_id TEXT PRIMARY KEY, session_hash TEXT NOT NULL, kind TEXT NOT NULL,
                 created_at INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL,
@@ -519,6 +528,38 @@ impl Store {
             .context("put session idle")?;
         Ok(())
     }
+
+    /// Read the persisted pre-fold stash for a session, if one is saved.
+    pub fn get_stash(&self, session: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT stash_json FROM session_stash WHERE session_hash = ?1")?;
+        let value = stmt
+            .query_row(params![session_key(session)], |row| row.get::<_, String>(0))
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Write (or replace) the pre-fold stash for a session.
+    pub fn put_stash(&self, session: &str, json: &str) -> Result<()> {
+        self.touch_session(session)?;
+        self.conn
+            .execute(
+                "INSERT INTO session_stash(session_hash, stash_json, updated_at) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(session_hash) DO UPDATE SET stash_json = ?2, updated_at = ?3",
+                params![session_key(session), json, now()],
+            )
+            .context("put session stash")?;
+        Ok(())
+    }
+
+    /// Drop the stash row for a session. True when a row was removed, so a consumer
+    /// can tell a real delete from one already gone instead of a silent no-op.
+    pub fn delete_stash(&self, session: &str) -> Result<bool> {
+        let removed = self
+            .conn
+            .execute("DELETE FROM session_stash WHERE session_hash = ?1", params![session_key(session)])
+            .context("delete session stash")?;
+        Ok(removed > 0)
+    }
     /// Every stored value of one session-state slot, newest first.
     ///
     /// The caller hydrates an in-memory view from this once per plugin load, so the
@@ -529,6 +570,7 @@ impl Store {
             "growth" => ("session_state", "growth_json"),
             "stats" => ("session_stats", "stats_json"),
             "idle" => ("session_idle", "idle_json"),
+            "stash" => ("session_stash", "stash_json"),
             other => return Err(anyhow!("unknown state slot {other}")),
         };
         let sql = format!(
@@ -556,7 +598,7 @@ impl Store {
     pub fn cleanup(&self, days: u64, orphans: bool, live: &[String]) -> Result<CleanupReport> {
         use std::collections::HashSet;
 
-        let mut report = CleanupReport { orphan_sessions: 0, blocks: 0, orphan_spills: 0, aged_spills: 0, freed_bytes: 0 };
+        let mut report = CleanupReport { orphan_sessions: 0, blocks: 0, orphan_spills: 0, aged_spills: 0, orphan_stash: 0, aged_stash: 0, freed_bytes: 0 };
         let live_set: HashSet<String> = live
             .iter()
             .filter_map(|id| find_uuid(&id.trim().to_ascii_lowercase()))
@@ -612,6 +654,7 @@ impl Store {
             self.conn.execute("DELETE FROM session_state WHERE session_hash = ?1", params![hash])?;
             self.conn.execute("DELETE FROM session_stats WHERE session_hash = ?1", params![hash])?;
             self.conn.execute("DELETE FROM session_idle WHERE session_hash = ?1", params![hash])?;
+            report.orphan_stash += self.conn.execute("DELETE FROM session_stash WHERE session_hash = ?1", params![hash])? as i64;
             self.conn.execute("DELETE FROM sessions WHERE hash = ?1", params![hash])?;
         }
         report.orphan_sessions = orphan_hashes.len() as i64;
@@ -633,6 +676,17 @@ impl Store {
                 report.freed_bytes += stored;
                 files.push(("payload-spill", block_id));
             }
+        }
+
+        // 3b. Stash rows older than the threshold, among the Sessions that remain.
+        // Same day knob and same days==0 rule as the spill trim: an old stash is dead
+        // weight once its fold has long passed, and a model that still needs it can stash again.
+        {
+            let removed = self
+                .conn
+                .execute("DELETE FROM session_stash WHERE updated_at < ?1", params![cutoff])
+                .context("delete aged stash")?;
+            report.aged_stash += removed as i64;
         }
 
         // 4. Files last. A missing file after a committed delete is harmless; a row
@@ -753,10 +807,12 @@ mod tests {
         store.put_state("s1", "growth-one").unwrap();
         store.put_stats("s1", "counters-one").unwrap();
         store.put_idle("s1", "warning-one").unwrap();
-        // Three slots, one session: writing one never replaces the others.
+        store.put_stash("s1", "stash-one").unwrap();
+        // Four slots, one session: writing one never replaces the others.
         assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("growth-one"));
         assert_eq!(store.get_stats("s1").unwrap().as_deref(), Some("counters-one"));
         assert_eq!(store.get_idle("s1").unwrap().as_deref(), Some("warning-one"));
+        assert_eq!(store.get_stash("s1").unwrap().as_deref(), Some("stash-one"));
         store.put_stats("s1", "counters-two").unwrap();
         assert_eq!(store.get_stats("s1").unwrap().as_deref(), Some("counters-two"));
         assert_eq!(store.get_state("s1").unwrap().as_deref(), Some("growth-one"));
@@ -764,8 +820,23 @@ mod tests {
         let listed = store.list_state("stats", 10).unwrap();
         assert_eq!(listed, vec![("s1".to_string(), "counters-two".to_string())]);
         assert_eq!(store.list_state("idle", 10).unwrap(), vec![("s1".to_string(), "warning-one".to_string())]);
+        assert_eq!(store.list_state("stash", 10).unwrap(), vec![("s1".to_string(), "stash-one".to_string())]);
         assert_eq!(store.get_idle("s1").unwrap().as_deref(), Some("warning-one"));
         assert!(store.list_state("nonsense", 10).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deletes_consume_the_stash_slot() {
+        let root = temp_root("stash-delete");
+        let store = Store::open(&root).unwrap();
+        assert_eq!(store.get_stash("s1").unwrap(), None);
+        store.put_stash("s1", "{\"id\":\"x\",\"text\":\"keep me\"}").unwrap();
+        assert_eq!(store.get_stash("s1").unwrap().as_deref(), Some("{\"id\":\"x\",\"text\":\"keep me\"}"));
+        // Consuming it deletes the row, so a later save starts clean.
+        assert!(store.delete_stash("s1").unwrap());
+        assert_eq!(store.get_stash("s1").unwrap(), None);
+        assert!(!store.delete_stash("s1").unwrap(), "deleting an already-gone stash reports false, not a silent success");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -806,11 +877,13 @@ mod cleanup_tests {
         store.put_state(LIVE, "{}").unwrap();
         store.put_stats(LIVE, "{}").unwrap();
         store.put_idle(LIVE, "{}").unwrap();
+        store.put_stash(LIVE, "{}").unwrap();
         let dead_block = store.put(DEAD, "fold", b"dead block\n").unwrap();
         let dead_spill = store.put_spill(DEAD, b"dead spill\n").unwrap();
         store.put_state(DEAD, "{}").unwrap();
         store.put_stats(DEAD, "{}").unwrap();
         store.put_idle(DEAD, "{}").unwrap();
+        store.put_stash(DEAD, "{}").unwrap();
         store
             .conn
             .execute(
@@ -836,11 +909,14 @@ mod cleanup_tests {
         assert!(!store.has_spill(&old_spill.block_id));
         assert!(!store.has(&dead_block.block_id));
         assert!(!store.has_spill(&dead_spill.block_id));
+        assert_eq!(report.orphan_stash, 1, "the dead Session's stash row");
         assert_eq!(store.get_state(DEAD).unwrap(), None);
         assert_eq!(store.get_stats(DEAD).unwrap(), None);
         assert_eq!(store.get_idle(DEAD).unwrap(), None);
+        assert_eq!(store.get_stash(DEAD).unwrap(), None);
         assert!(store.get_state(LIVE).unwrap().is_some());
         assert!(store.get_idle(LIVE).unwrap().is_some());
+        assert!(store.get_stash(LIVE).unwrap().is_some());
         assert_eq!(store.stats().unwrap().sessions, 1);
         let _ = fs::remove_dir_all(&root);
     }
@@ -862,6 +938,18 @@ mod cleanup_tests {
         assert_eq!(report.orphan_sessions, 0, "orphan purge disabled when live set unknown");
         assert_eq!(report.aged_spills, 1);
         assert!(store.fetch(&keep.block_id, Mode::All, 0, 0).is_ok(), "live block untouched");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn aged_stash_is_trimmed_by_the_same_day_knob() {
+        let root = temp_root("cleanup-stash-age");
+        let store = Store::open(&root).unwrap();
+        store.put_stash(LIVE, "{\"text\":\"old\"}").unwrap();
+        store.conn.execute("UPDATE session_stash SET updated_at = updated_at - 40*86400", []).unwrap();
+        let report = store.cleanup(30, false, &[]).unwrap();
+        assert_eq!(report.aged_stash, 1, "a 40-day-old stash of a live session is reclaimed");
+        assert_eq!(store.get_stash(LIVE).unwrap(), None);
         let _ = fs::remove_dir_all(&root);
     }
 }

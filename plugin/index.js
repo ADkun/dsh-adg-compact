@@ -1,5 +1,5 @@
 /**
- * dsh-adg-compact - five tools, two fold commands, and two hooks over a Rust kernel.
+ * dsh-adg-compact - six tools, two fold commands, and two hooks over a Rust kernel.
  *
  * fold      fold a settled span of the conversation into one note, archive the
  *           original, leave the cached prompt prefix alone.
@@ -35,6 +35,7 @@ import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
 import { createInstructionDiff } from './lib/instruction-diff.mjs'
 import { createSkillReinject } from './lib/skill-reinject.mjs'
+import { createStashReinject } from './lib/stash-reinject.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
 import { stageBinary } from './lib/stage.mjs'
@@ -52,7 +53,7 @@ export const name = 'dsh-adg-compact'
 export const inject = ['tools']
 
 const NS = 'dsh-adg-compact'
-const TOOLS = ['fold', 'unfold', 'recall', 'budget', 'delay']
+const TOOLS = ['fold', 'unfold', 'recall', 'budget', 'delay', 'stash']
 /**
  * A tool that hands the model a whole procedure (a skill's instructions): every line
  * matters, so cutting its middle would hand the model a partial procedure. It is
@@ -461,6 +462,35 @@ export async function apply(ctx, config) {
     }
   }
   const skillReinject = createSkillReinject({ cfg, measure, log })
+  // The stash: the model's own saved text, carried back verbatim after the fold that
+  // took it. It lives in its own durable state slot ('stash') so it survives a restart
+  // and a warm fold; the tool and the per-step splice share one store.
+  const stashStore = {
+    async load(session) {
+      const id = sessionIdOf(session)
+      if (!id) return null
+      const reply = await call(kernel, 'state.get', { session: id, slot: 'stash' })
+      const body = reply && reply.body ? reply.body : {}
+      let raw
+      if (body.value_in_payload && reply.payload) raw = reply.payload.toString('utf8')
+      else if (body.found === true && typeof body.value === 'string') raw = body.value
+      else return null
+      try { return JSON.parse(raw) } catch { return null }
+    },
+    async save(session, record) {
+      const id = sessionIdOf(session)
+      if (!id) return false
+      await call(kernel, 'state.put', { session: id, slot: 'stash' }, Buffer.from(JSON.stringify(record), 'utf8'))
+      return true
+    },
+    async clear(session) {
+      const id = sessionIdOf(session)
+      if (!id) return false
+      await call(kernel, 'state.delete', { session: id, slot: 'stash' })
+      return true
+    },
+  }
+  const stashReinject = createStashReinject({ store: stashStore, log })
   const reminder = createReminder({
     cfg,
     measure,
@@ -468,6 +498,7 @@ export async function apply(ctx, config) {
       load: async (id) => {
         const reply = await call(kernel, 'state.get', { session: id })
         const body = reply && reply.body ? reply.body : {}
+        if (body.value_in_payload && reply.payload) return reply.payload.toString('utf8')
         return body.found === true && typeof body.value === 'string' ? body.value : undefined
       },
       save: async (id, text) => {
@@ -550,6 +581,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerTracked(recallTool({ cfg, kernel })), NS + ': register recall')
   ctx.effect(() => registerTracked(budgetTool({ cfg, kernel, meter })), NS + ': register budget')
   ctx.effect(() => registerTracked(delayTool(foldDeps)), NS + ': register delay')
+  ctx.effect(() => registerTracked(stashTool({ stash: stashReinject })), NS + ': register stash')
   // The human-driven doors onto the same fold: `/hotfold` (warm prefix) and `/coldfold`
   // (cold request, no cache reuse), each optionally with a focus. They ride in only
   // where a command registry is composed, so a host without one still gets the four
@@ -621,6 +653,16 @@ export async function apply(ctx, config) {
     } catch (error) {
       log('skill re-injection skipped: ' + message(error))
     }
+    // Carry the model's own pre-fold stash back, unless this is the idle preheat turn
+    // (that turn exists only to fold; a stash waits for the next normal wake). Silence
+    // on failure: a broken stash carry must never refuse the step.
+    if (!idleFold.isPreheatTurn(session)) {
+      try {
+        extra.push(...(await stashReinject.messagesFor(session, decision)))
+      } catch (error) {
+        log('stash re-injection skipped: ' + message(error))
+      }
+    }
     if (extra.length === 0) return decision
     return { ...decision, messages: [...decision.messages, ...extra] }
   })
@@ -660,7 +702,7 @@ export async function apply(ctx, config) {
   // this same fold path behind ctx.compaction, so the host and external
   // harnesses can drive folding at the platform's own cadence. Where the seam
   // package cannot be resolved, or the context cannot host a service, the
-  // plugin stays exactly what it was: five tools, two hooks, no takeover.
+  // plugin stays exactly what it was: six tools, two hooks, no takeover.
   let seam = null
   try {
     seam = await loadCompactionSeam()
@@ -2264,6 +2306,57 @@ function delayTool({ reminder }) {
       // Range and type are the tool's own contract; every scheduling decision and its
       // wording belongs to the reminder module.
       return reminder.delay(sessionOf(exec), p)
+    },
+  }
+}
+
+// --------------------------------------------------------------- stash tool
+
+/**
+ * `stash` - save important work so it survives the next fold.
+ *
+ * The one lever a model has over its own fold: it writes text out of the
+ * conversation now, and the plugin splices it back verbatim on the first step after
+ * the fold that took the span it was saved for (see lib/stash-reinject.mjs, R34).
+ * One-shot by design: after it is carried back it is deleted, so a thought spanning
+ * two folds is stashed twice. An empty string clears the current stash.
+ */
+function stashTool({ stash }) {
+  return {
+    name: 'stash',
+    description:
+      "Save important work so it survives the next fold. Call it just before you fold: the text is kept outside the conversation, and once the fold replaces the span that held it, it is put back into context verbatim as a user message led by 'Important info you stashed before the fold:'. It is one-shot — after it is brought back it is not kept, so stash again to carry it across another fold. Passing an empty string clears the current stash. Use it for the parts a fold would otherwise lose and a summary would not mention.",
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        content: { type: 'string', description: 'The text to stash; an empty string clears the current stash.' },
+      },
+      required: ['content'],
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          stored: { type: 'boolean', description: 'Whether a new stash was written (false when cleared).' },
+          cleared: { type: 'boolean', description: 'Whether this call cleared the stash instead of writing one.' },
+          chars: { type: 'integer', description: 'How many characters were stashed (0 when cleared).' },
+        },
+        required: ['stored'],
+      },
+      render(_args, value) {
+        const text = value && value.cleared
+          ? 'Cleared the stash.'
+          : 'Stashed ' + ((value && value.chars) || 0) + ' characters; they are carried back into context after your next fold.'
+        return [{ type: 'text', text }]
+      },
+    },
+    isConcurrencySafe: () => false,
+    async execute(args, exec) {
+      const session = sessionOf(exec)
+      const content = args && typeof args.content === 'string' ? args.content : ''
+      return stash.set(session, content)
     },
   }
 }

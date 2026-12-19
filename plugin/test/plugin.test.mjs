@@ -157,7 +157,7 @@ test('a config key the schema dropped is reported, not silently defaulted', asyn
 
 // BEGIN TOOL_CONTRACTS
 /**
- * 五工具下发给模型的原文与契约：description（路由文案）、parameters、output.schema。
+ * 六工具下发给模型的原文与契约：description（路由文案）、parameters、output.schema。
  * 逐字钉住是故意的——改一个字就是一次要人看的改动，不该混在重构里悄悄发生。
  * 由 node scripts/gen-tool-contracts.mjs --write 重出，不要手改。
  */
@@ -499,13 +499,50 @@ const TOOL_CONTRACTS = {
         'detail'
       ]
     }
+  },
+  stash: {
+    description: "Save important work so it survives the next fold. Call it just before you fold: the text is kept outside the conversation, and once the fold replaces the span that held it, it is put back into context verbatim as a user message led by 'Important info you stashed before the fold:'. It is one-shot — after it is brought back it is not kept, so stash again to carry it across another fold. Passing an empty string clears the current stash. Use it for the parts a fold would otherwise lose and a summary would not mention.",
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        content: {
+          type: 'string',
+          description: 'The text to stash; an empty string clears the current stash.'
+        }
+      },
+      required: [
+        'content'
+      ]
+    },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        stored: {
+          type: 'boolean',
+          description: 'Whether a new stash was written (false when cleared).'
+        },
+        cleared: {
+          type: 'boolean',
+          description: 'Whether this call cleared the stash instead of writing one.'
+        },
+        chars: {
+          type: 'integer',
+          description: 'How many characters were stashed (0 when cleared).'
+        }
+      },
+      required: [
+        'stored'
+      ]
+    }
   }
 }
 // END TOOL_CONTRACTS
 
-test('registers five tools with complete output contracts', (t) => {
+test('registers six tools with complete output contracts', (t) => {
   const { tools } = mount(t)
-  assert.deepEqual([...tools.keys()].sort(), ['budget', 'delay', 'fold', 'recall', 'unfold'])
+  assert.deepEqual([...tools.keys()].sort(), ['budget', 'delay', 'fold', 'recall', 'stash', 'unfold'])
   for (const tool of tools.values()) {
     assert.equal(tool.parameters.type, 'object')
     assert.equal(typeof tool.execute, 'function')
@@ -556,7 +593,7 @@ function schemaKeywordsOutsidePtc(node, path, out) {
   return out
 }
 
-test('the five tools keep their schemas inside the PTC type-generator subset', (t) => {
+test('the six tools keep their schemas inside the PTC type-generator subset', (t) => {
   const { tools } = mount(t)
   for (const [name, tool] of tools) {
     assert.deepEqual(schemaKeywordsOutsidePtc(tool.parameters, name + '.parameters', []), [], name + ': a parameter schema keyword outside the PTC subset would degrade the whole parameter node to unknown')
@@ -607,7 +644,7 @@ test('the /hotfold and /coldfold commands ride in only when a command registry i
 
 test('no command registry, no fold commands - and the tools still load', (t) => {
   const { tools } = mount(t)
-  assert.deepEqual([...tools.keys()].sort(), ['budget', 'delay', 'fold', 'recall', 'unfold'])
+  assert.deepEqual([...tools.keys()].sort(), ['budget', 'delay', 'fold', 'recall', 'stash', 'unfold'])
 })
 
 test('the fold tool says why it needs a session', async (t) => {
@@ -1352,7 +1389,7 @@ test('a warm idle timer reaches the session-event hook and wakes its live agent 
   held.fn()
   for (let i = 0; i < 6; i += 1) await Promise.resolve()
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].content[0].text, 'You may first save important work to a file, then call the fold tool once with a focus you choose, and do nothing else.')
+  assert.equal(calls[0].content[0].text, 'You may first save important work by calling the stash tool (its content is carried back after the fold), then call the fold tool once with a focus you choose, and do nothing else.')
   assert.match(calls[0].content[0].text, /fold tool once/)
   assert.equal(calls[0].source.kind, 'dsh-adg-compact')
 })

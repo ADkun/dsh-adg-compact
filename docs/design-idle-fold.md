@@ -38,7 +38,7 @@ last_reviewed: 2026-12-19
 - **预热轮**（只属于 `session` 支）：下一条 `turn/start` 之后，`agent/pre-step` 的 claimed 消息只有这条 `pendingPreheatId` 时，才标为 `preheatTurn`（不看 turn 序号）。预热轮自己的 `turn/end` **不重臂**。这轮没调 `fold`、折被拒或抛错时只记日志，**不重试**。
 - **每段闲置只触发一次**：到点（不论发没发、没得折）该段耗尽；只有一个新的非预热 `turn/start` 之后的 `turn/end` 才开下一段。
 - **重载**：定时器全丢，日志还在。启动时 `reconcile` 对每个 live idle 会话读日志的最后 `turn/end`：未到点按剩余时间重排，已过点**逾期作废**（不补）。
-- **消息**（只属于 `session` 支；`direct` 支不写这条合成消息，折叠落地照常写 checkpoint 的 `user/message`）：唯一一条英文合成 `user` 消息，`source = { kind: 'dsh-adg-compact', form: 'idle-preheat' }`，写进会话并可见；正文只有一句 `You may first save important work to a file, then call the fold tool once with a focus you choose, and do nothing else.`（`renderIdlePreheat`，不带闲置分钟/缓存前缀）。它走 `agent.followup` 开一轮，之后主会话模型自己调 `fold`、自己写 focus、走默认热路；**不是**插件直接调 `foldSpan`（那样 focus 为空）。
+- **消息**（只属于 `session` 支；`direct` 支不写这条合成消息，折叠落地照常写 checkpoint 的 `user/message`）：唯一一条英文合成 `user` 消息，`source = { kind: 'dsh-adg-compact', form: 'idle-preheat' }`，写进会话并可见；正文只有一句 `You may first save important work by calling the stash tool (its content is carried back after the fold), then call the fold tool once with a focus you choose, and do nothing else.`（`renderIdlePreheat`，不带闲置分钟/缓存前缀）。它走 `agent.followup` 开一轮，之后主会话模型自己调 `fold`、自己写 focus、走默认热路；**不是**插件直接调 `foldSpan`（那样 focus 为空）。
 
 ### 不变量
 
@@ -61,7 +61,7 @@ last_reviewed: 2026-12-19
 - `mean5` = 该会话**此前**最近 5 条有 `usage` 的 API 请求的 cacheRate 算术平均（不足依次 4→3→2→1 条；0 条不判）；按 `usage` 从日志倒扫（`recentCacheShares`，不含本次 summary）；
 - 报警当且仅当 `actual` 同时比 `expected` 和 `mean5` 都低 **≥ 20 个百分点**（写死，不可配）。`mean5 = 0` 一律不判（防无缓存命中率的模型误报）；算不出 `expected` 时只比 `mean5`；没有 usage 不判。
 
-命中时：`adgcIdle` 的 store 为这个会话写一条记录 `{id, at, actual, expected, mean5, dismissed:false}`。存归档库 `session_idle` 表（`state.list`/`state.get`/`state.put` 的 `slot: 'idle'`，与 growth/stats 三槽分列，互不覆盖）——**持久**，刷新/重启仍在。
+命中时：`adgcIdle` 的 store 为这个会话写一条记录 `{id, at, actual, expected, mean5, dismissed:false}`。存归档库 `session_idle` 表（`state.list`/`state.get`/`state.put` 的 `slot: 'idle'`，与 growth/stats/stash 四槽分列，互不覆盖）——**持久**，刷新/重启仍在。
 
 警告条挂在 `conversation.input.dock` 的座位 `adgc-idle-warning`（order 7）：只该会话可见，无超时，**只有用户的显式关闭动作（点条身或点 ×，I61）才消失**（两处都走 `adgcIdle.dismiss(sessionId)`，把 `dismissed` 写成 true 并落库；误关不是终局——下一次命中缓存骤降时 `warn()` 用 `dismissed:false` 的新记录覆盖写同一条，它会自己回来）。命中恢复、改设置、关模式都不自动收回；不弹窗、不自动改设置、不全局广播、不翻未加载的落盘会话。原句：**「闲置预热折叠」时缓存已失效，建议降低「闲置时间」，使其于缓存过期之前触发。**
 
@@ -72,4 +72,4 @@ last_reviewed: 2026-12-19
 
 ## 状态槽的落地（schema）
 
-`session_idle(session_hash PRIMARY KEY, idle_json TEXT NOT NULL, updated_at INTEGER NOT NULL)` 是三张会话状态表之一，与 `session_state`（growth）、`session_stats`（stats）严格分列；清理孤儿会话时一并删；`state.list` 的 `slot` 闭集增加 `idle`。`adgcIdle` 是第六个客户端 Remote 命名空间（`latest` / `dismiss`），`conversation.input.dock` 多一个座位，健康清单同步计入（6 槽位 9 座位、5 个宿主 Remote、6 个客户端命名空间）。
+`session_idle(session_hash PRIMARY KEY, idle_json TEXT NOT NULL, updated_at INTEGER NOT NULL)` 是四张会话状态表之一，与 `session_state`（growth）、`session_stats`（stats）、`session_stash`（stash）严格分列；清理孤儿会话时一并删；`state.list` 的 `slot` 闭集增加 `idle`。`adgcIdle` 是第六个客户端 Remote 命名空间（`latest` / `dismiss`），`conversation.input.dock` 多一个座位，健康清单同步计入（6 槽位 9 座位、5 个宿主 Remote、6 个客户端命名空间）。

@@ -23,7 +23,7 @@
  *   ok          the wiring is there
  *   degraded    an optional capability is gone (a command registry, a remote,
  *               a client seat) - the core keeps working
- *   failed      a core capability is gone (the kernel, the five tools)
+ *   failed      a core capability is gone (the kernel, the six tools)
  *   unknown     the probe could not decide (itself, or the client side did not
  *               report) - never guessed green
  *   unverified  passive observation only: the listener is registered but that
@@ -61,7 +61,7 @@ const NS = 'dsh-adg-compact'
 
 /** The contracts the probe expects to find. One list, read by probe and tests. */
 export const CONTRACTS = Object.freeze({
-  tools: Object.freeze(['fold', 'unfold', 'recall', 'budget', 'delay']),
+  tools: Object.freeze(['fold', 'unfold', 'recall', 'budget', 'delay', 'stash']),
   commands: Object.freeze(['hotfold', 'coldfold']),
   events: Object.freeze(['tools/post-execute', 'agent/pre-step', 'session/event']),
   hostRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, IDLE_SERVICE_KEY]),
@@ -116,8 +116,8 @@ export const CHECKS = Object.freeze([
     id: 'tools',
     side: 'host',
     core: true,
-    title: '五个工具',
-    expect: 'ctx.tools.register 接受 fold / unfold / recall / budget / delay，五个注册调用都不抛错（宿主没有枚举工具列表的接口，以注册调用结果为准）',
+    title: '六个工具',
+    expect: 'ctx.tools.register 接受 fold / unfold / recall / budget / delay / stash，六个注册调用都不抛错（宿主没有枚举工具列表的接口，以注册调用结果为准）',
     loses: '工具没注册上，模型就完全看不到它：折叠、取回原文、检索、预算与 delay 会消失——这是总状态「失效」的一档。',
     fix: '看「实际」里失败工具的错误原文；若是宿主接口改名或换了形状，等插件适配；改完插件要重载（新会话或重启 dsh）再看。',
   }),
@@ -136,7 +136,7 @@ export const CHECKS = Object.freeze([
     core: false,
     title: '折叠命令',
     expect: '宿主提供 commands 注册表（ctx.inject(["commands"]) 的回调跑起来），/hotfold 与 /coldfold 经 scope.commands.register 注册成功',
-    loses: '命令注册不上时 /hotfold 与 /coldfold 打不出来；五工具与自动折叠不受影响。',
+    loses: '命令注册不上时 /hotfold 与 /coldfold 打不出来；六工具与自动折叠不受影响。',
     fix: '宿主本来就没有命令注册表的话，这一项缺失不影响其余功能；以前能用的话，把「实际」的错误原文贴进 Issue。',
   }),
   Object.freeze({
@@ -154,7 +154,7 @@ export const CHECKS = Object.freeze([
     core: false,
     title: '压缩引擎接缝',
     expect: CONTRACTS.compactionPackage + ' 可解析，且 ctx.compaction 已登记（createCompactionEngine 成功）',
-    loses: '宿主 /compact 与外部压缩引擎驱动的折叠不可用；五工具与自动行为照常。',
+    loses: '宿主 /compact 与外部压缩引擎驱动的折叠不可用；六工具与自动行为照常。',
     fix: '确认宿主 npm 树里有 ' + CONTRACTS.compactionPackage + '；有但登记失败，把「实际」的错误原文贴进 Issue。',
   }),
   Object.freeze({

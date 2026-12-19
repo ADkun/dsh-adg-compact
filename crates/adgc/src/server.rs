@@ -153,6 +153,7 @@ fn dispatch(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Reply {
         "state.get" => state_get_call(store, map),
         "state.put" => state_put_call(store, map, payload),
         "state.list" => state_list_call(store, map),
+        "state.delete" => state_delete_call(store, map),
         "search" => search_call(store, map),
         "prompt.fold" => fold_call(map),
         "stats" => stats_call(store),
@@ -370,8 +371,8 @@ fn has_call(store: &Store, map: &Map<String, Value>) -> Reply {
 fn state_slot<'a>(map: &'a Map<String, Value>) -> Result<&'a str, Fail> {
     let slot = text_field(map, "slot").unwrap_or("growth");
     match slot {
-        "growth" | "stats" | "idle" => Ok(slot),
-        _ => Err(Fail::bad("slot must be growth, stats or idle")),
+        "growth" | "stats" | "idle" | "stash" => Ok(slot),
+        _ => Err(Fail::bad("slot must be growth, stats, idle or stash")),
     }
 }
 
@@ -381,11 +382,22 @@ fn state_get_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let found = match slot {
         "stats" => store.get_stats(session),
         "idle" => store.get_idle(session),
+        "stash" => store.get_stash(session),
         _ => store.get_state(session),
     }
     .map_err(fault)?;
     match found {
-        Some(value) => Ok((json!({ "found": true, "value": value }), Vec::new())),
+        Some(value) => {
+            // A value bigger than the 16-bit header can carry (a long stash) rides the
+            // payload, exactly as a wide search page does; the header only says where.
+            // Without this, state.get would answer response_too_large and the caller would
+            // read a saved-but-unreadable row as absent - a silent loss across a reload.
+            if value.len() > SEARCH_INLINE_LIMIT {
+                Ok((json!({ "found": true, "value_in_payload": true }), value.into_bytes()))
+            } else {
+                Ok((json!({ "found": true, "value": value }), Vec::new()))
+            }
+        }
         None => Ok((json!({ "found": false }), Vec::new())),
     }
 }
@@ -397,10 +409,25 @@ fn state_put_call(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Re
     match slot {
         "stats" => store.put_stats(session, json),
         "idle" => store.put_idle(session, json),
+        "stash" => store.put_stash(session, json),
         _ => store.put_state(session, json),
     }
     .map_err(fault)?;
     Ok((json!({ "saved": true }), Vec::new()))
+}
+
+/// Consume a stash: delete its row so nothing is left behind. Only the stash slot is
+/// deletable - growth, stats and idle are mutated in place and never consumed, so a
+/// stray delete must not let a caller wipe the baseline or the ledger.
+fn state_delete_call(store: &Store, map: &Map<String, Value>) -> Reply {
+    let session = text_field(map, "session").ok_or_else(|| Fail::bad("session is required"))?;
+    match state_slot(map)? {
+        "stash" => {
+            let deleted = store.delete_stash(session).map_err(fault)?;
+            Ok((json!({ "deleted": deleted }), Vec::new()))
+        }
+        _ => Err(Fail::bad("only the stash slot can be deleted")),
+    }
 }
 
 /// Every stored value of one slot, newest first: the one call that lets a fresh

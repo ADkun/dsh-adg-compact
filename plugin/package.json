@@ -1,6 +1,6 @@
 {
   "name": "dsh-adg-compact",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "description": "Fold settled conversation into notes, keep the originals searchable, and cut oversized tool results - with a Rust byte engine.",
   "icon": "assets/icon.svg",
   "type": "module",
@@ -61,6 +61,6 @@
   },
   "meta": {
     "title": "Context folding (adgc)",
-    "description": "Five tools (fold / unfold / recall / budget / delay), growth notices, and shape-aware tool-result slimming. The byte work runs in a local Rust binary."
+    "description": "Six tools (fold / unfold / recall / budget / delay / stash), growth notices, and shape-aware tool-result slimming. The byte work runs in a local Rust binary."
   }
 }

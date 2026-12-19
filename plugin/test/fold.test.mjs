@@ -333,7 +333,7 @@ test('a reminder is a checkpoint, never an ending', () => {
     assert.doesNotMatch(text, banned, where)
     assert.match(text, /checkpoint, not the end of the task/, where)
     assert.match(text, /unfold and recall/, where)
-    assert.match(text, /you may first save important work to a file/i, where)
+    assert.match(text, /you may first save important work by calling the stash tool/i, where)
   }
   // Both escalation voices tell the model to fold now, not eventually.
   for (const [where, text] of voices.slice(1)) {
@@ -344,12 +344,12 @@ test('a reminder is a checkpoint, never an ending', () => {
   assert.match(voices[0][1], /call delay/)
   // The save-first sentence sits on the soft voice's fold branch as a
   // parenthetical, and as its own sentence before the escalation voices' tail.
-  assert.match(voices[0][1], /finished \(you may first save important work to a file\), or call delay/)
-  assert.match(voices[1][1], /called fold\. You may first save important work to a file, then call fold immediately/)
-  assert.match(voices[2][1], /not before\. You may first save important work to a file\. Anything you fold/)
+  assert.match(voices[0][1], /finished \(you may first save important work by calling the stash tool, which carries it back after the fold\), or call delay/)
+  assert.match(voices[1][1], /called fold\. You may first save important work by calling the stash tool \(its content is carried back into context after the fold\), then call fold immediately/)
+  assert.match(voices[2][1], /not before\. You may first save important work by calling the stash tool — its content is carried back into context after the fold\. Anything you fold/)
   assert.match(
     renderHalfForcedFirst({ grown: 45000, total: 80000, window: 300000, threshold: 45000 }),
-    /called fold\. You may first save important work to a file, then call fold immediately/,
+    /called fold\. You may first save important work by calling the stash tool \(its content is carried back into context after the fold\), then call fold immediately/,
   )
 })
 

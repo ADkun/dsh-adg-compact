@@ -134,7 +134,7 @@ test('a quiet warm session is preheated once, by an English synthetic user messa
   await clock.timers[0].fn(); await flush()
   assert.equal(agent.sent.length, 1)
   const message = agent.sent[0]
-  assert.equal(message.content[0].text, 'You may first save important work to a file, then call the fold tool once with a focus you choose, and do nothing else.')
+  assert.equal(message.content[0].text, 'You may first save important work by calling the stash tool (its content is carried back after the fold), then call the fold tool once with a focus you choose, and do nothing else.')
   assert.doesNotMatch(message.content[0].text, /[\u4e00-\u9fff]/)
   assert.equal(message.source.kind, 'dsh-adg-compact')
   assert.equal(message.source.form, 'idle-preheat')
@@ -341,7 +341,7 @@ test('a failed or non-warm preheat fold never reports a cache warning', async ()
 })
 
 test('the preheat prompt is one English line, with no idle-time preface', () => {
-  assert.equal(renderIdlePreheat(), 'You may first save important work to a file, then call the fold tool once with a focus you choose, and do nothing else.')
+  assert.equal(renderIdlePreheat(), 'You may first save important work by calling the stash tool (its content is carried back after the fold), then call the fold tool once with a focus you choose, and do nothing else.')
   assert.match(renderIdlePreheat(), /^[A-Z]/, 'the first letter is capitalised')
   assert.doesNotMatch(renderIdlePreheat(), /idle|expired|[\u4e00-\u9fff]/i)
 })

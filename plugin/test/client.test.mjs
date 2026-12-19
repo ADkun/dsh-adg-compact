@@ -2051,7 +2051,7 @@ test('the health panel turns one verdict into a summary, the broken items spelle
   const words = {
     healthSummary: '{overall}: {bad} bad / {good} good / {pending} pending',
     healthStatusFailed: 'FAIL',
-    health_tools: 'the five tools',
+    health_tools: 'the six tools',
     health_toolsLoses: 'no folding at all',
     health_toolsFix: 'read the error, then reload the plugin',
     health_events: 'the three event hooks',
@@ -2075,7 +2075,7 @@ test('the health panel turns one verdict into a summary, the broken items spelle
   assert.equal(view.issues.length, 1)
   assert.equal(view.issues[0].label, 'FAIL')
   assert.equal(view.issues[0].tone, 'error')
-  assert.equal(view.issues[0].title, 'the five tools')
+  assert.equal(view.issues[0].title, 'the six tools')
   assert.match(view.issues[0].detail, /delay: boom/)
   assert.equal(view.issues[0].loses, 'no folding at all')
   assert.equal(view.issues[0].fix, 'read the error, then reload the plugin')
@@ -2129,7 +2129,7 @@ test('a health service that is not there says so instead of showing an empty ver
 
 test('the health row speaks only for core failures the kernel row does not already carry', async () => {
   const { client, render, clock } = loadWithHooks()
-  const t = (key) => (key === 'healthDock' ? '{n} failed ({first})' : key === 'health_tools' ? 'the five tools' : key)
+  const t = (key) => (key === 'healthDock' ? '{n} failed ({first})' : key === 'health_tools' ? 'the six tools' : key)
   let answer = { ok: true, value: { overall: 'failed', items: [{ id: 'kernel', status: 'failed', detail: 'kernel missing' }] } }
   const counts = { snapshot: 0 }
   const remote = { snapshot: async () => { counts.snapshot += 1; return answer } }
@@ -2143,7 +2143,7 @@ test('the health row speaks only for core failures the kernel row does not alrea
   const row = findHealth(mount.tree)
   assert.ok(row, 'a failed tool registration brings the row up')
   assert.equal(row.props['data-adgc-health'], 'failed')
-  assert.equal(bannerText(row), '1 failed (the five tools)')
+  assert.equal(bannerText(row), '1 failed (the six tools)')
   assert.equal(row.props.style.borderColor, 'var(--dsw-alias-state-error-primary)')
   // Closing it is final for this page, and the poll stops with it.
   const before = counts.snapshot

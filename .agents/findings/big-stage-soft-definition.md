@@ -2,14 +2,14 @@
 kind: finding
 status: tentative
 topic: big-stage
-sources: "plugin/index.js delay 工具描述（约 2221–2239 行）; plugin/lib/reminder.mjs delay() 的 next=Math.round(grown*100/p)（约 358 行）、softFirstThreshold（197–201 行）、delayCeiling（217–221 行）; plugin/lib/config.mjs 默认值（softGrowthRatio 0.4 / softGrowthCeiling 100k / minFoldTokens 8k / forceFoldAt 0.8 / thresholdRatio 0.8）; docs/design-reminders.md 33–36 行与 I53; README.md 第 50 行; 跑道推演于 2026-12-20"
+sources: "plugin/index.js delay 工具描述（约 2221–2239 行）; plugin/lib/reminder.mjs delay() 的 next=Math.round(grown*100/p)（约 358 行）、softFirstThreshold（197–201 行）、delayCeiling（217–221 行）; plugin/lib/config.mjs 默认值（softGrowthRatio 0.4 / softGrowthCeiling 100k / minFoldTokens 8k / forceFoldAt 0.8 / thresholdRatio 0.8）; docs/design-reminders.md 33–36 行与 I53; README.md 的「思想」小节; 跑道推演于 2026-12-20"
 updated: 2026-12-20
 ---
 
 **结论**：「大阶段」只是给模型看的一句定性描述（`delay` 工具描述里的『one coherent unit of work a request breaks into』），插件从不计算、也无法判定边界，完全由模型自报 percent；`delay` 用 `grown×100/p` 把『完成度%』当『token 增长比例』线性外推。更硬的问题：默认 softGrowthRatio 0.4 对 forceFoldAt 0.8，软提醒几乎吃掉一半到折叠天花板的余量，使小窗口（≲256k）必须自称 >55–70% 完成才排得进 delay——阶段机制在中小窗口上基本失效。作为软启发式可留，作为可判定边界不成立。
 
 ## 定义的真实来源与机制
-- 唯一“定义”：`plugin/index.js` 的 `delay` 工具描述（模型可见）。README「思想」第 50 行、design.md 第 201 行只是转述，无更严格的谓词或可测试判据。
+- 唯一“定义”：`plugin/index.js` 的 `delay` 工具描述（模型可见）。README 的「思想」小节与 design.md 的「对外接口」小节只是转述，无更严格的谓词或可测试判据。
 - 用途单一：`delay` 只在第 1 档软提醒之后、每周期最多一次，把第 2 档（半强制）提醒重排到 `next = grown×100/p`。grown = 当前 token − 上次折叠后的基线。
 - 阶梯其余部分与阶段无关：第 3 档起按 `T1/step` 纯增长升级，`forceFoldAt`（默认 0.8）与压缩引擎阈值到点直接强制折叠，都不看阶段。
 
