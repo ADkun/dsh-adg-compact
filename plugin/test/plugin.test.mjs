@@ -460,7 +460,7 @@ const TOOL_CONTRACTS = {
     }
   },
   delay: {
-    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work a request breaks into - for example, in a feature change, modify / test / docs / commit / release / wrap-up are each a big stage. percent = completion of the current big stage, 0-100 (100 = done, call fold instead). The projected end cannot pass the forced-fold / compaction-engine threshold - a share that would project beyond it is refused, with the smallest share that fits, so split an oversized stage and retry.',
+    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work - the smallest chunk that still makes a clean checkpoint (say, one function changed with its test, not a whole module or a single edit). It ends where you would no longer need its middle steps verbatim; a handoff to someone else would suffice. When unsure, err smaller - an oversized stage reads as low completion and is more likely refused. percent = completion of the current big stage, 0-100 (100 = done, call fold instead); this is your estimate, not a measurement. The projected end cannot pass the forced-fold / compaction-engine threshold - a share that would project beyond it is refused, with the smallest share that fits, so split an oversized stage and retry.',
     parameters: {
       type: 'object',
       additionalProperties: false,

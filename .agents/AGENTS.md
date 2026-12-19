@@ -24,6 +24,7 @@
 
 | 主题 | 条目 | 更新 | 去处 |
 |---|---|---|---|
+| `big-stage` | 1 | 2026-12-20 | `findings/big-stage-soft-definition.md` |
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
 | `fold-cache` | 1 | 2026-12-19 | `findings/fold-cache-miss-not-plugin.md` |
 | `skill-reinject` | 1 | 2026-12-19 | `findings/skill-reinject-shadowedrange-miss.md` |
