@@ -26,7 +26,7 @@ updated: 2026-12-20
 - 预热轮不注入；注入消息为普通 user 消息，随 surface 原样进暖前缀（同 R33），不被 warmPrefix 过滤。
 
 ## 存储 / 清理（内核）
-- 新增第 4 个 state 槽 stash + 表 session_stash(session_hash PK, stash_json, updated_at)；store get/put/delete；server.rs state_slot 白名单加 stash + 新增 state.delete 命令。
+- 新增第 4 个 state 槽 stash + 表 session_stash(session_hash PK, stash_json, updated_at)；store get/put/delete；server.rs state_slot 白名单加 stash + 新增 state.delete 命令；`state.get` 对超 16 位响应头的大 value 改走载荷（防 >~64KB stash 重载后读不回；回归：kernel.test 大值 payload 往返 + stash-reinject-integration 跨 apply 重载仍原样带回）。
 - cleanup：orphan 删 session_stash 整行；超期 updated_at<cutoff 删行并计入报告（days==0=全清）。
 
 ## 五处文案（lib/fold.mjs）
