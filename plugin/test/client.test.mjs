@@ -723,7 +723,7 @@ test('one mounted contribution carries every Host-service call this plugin answe
   const client = loadClient()
   const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss,list')
   for (const descriptor of contribution.descriptors) {
     assert.equal(descriptor.invocation.kind, 'direct')
     // A src-json result is what a plain-JavaScript source service publishes;
@@ -921,7 +921,7 @@ test('the restore button asks twice, then fills the form with the defaults; save
   advHead.props.onClick()
   fillByClickingTwice()
   for (const f of client.FIELDS) {
-    if (f.kind === 'model' || f.kind === 'effort') continue
+    if (f.kind === 'model' || f.kind === 'effort' || f.key === 'reinjectSkillsBlocklist') continue
     const input = inputWith(f.key)
     if (f.kind === 'bool') assert.equal(input.props.checked, f.default, f.key + ' shows its default')
     else assert.equal(input.props.value, String(f.default), f.key + ' shows its display-unit default')
@@ -1696,6 +1696,26 @@ test('it mounts exactly one Remote contribution, never a second for the same pac
   assert.equal(mounts[0].package, client.NS)
   assert.equal(mounts[0].descriptors.some((entry) => entry.namespace === 'adgcNews'), true)
 })
+test('every client-remote contract is actually injected by apply (the adgcSkills-seam regression)', async () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  ctx.remote = { $mount: async () => () => {} }
+  const injected = []
+  ctx.inject = (deps, cb) => {
+    injected.push(...deps)
+    const scope = { remote: {} }
+    for (const dep of deps) { const ns = String(dep).split('.')[1]; scope.remote[ns] = { list: async () => ({ ok: true, value: { skills: [] } }) } }
+    const cleanup = typeof cb === 'function' ? cb(scope) : undefined
+    return { dispose: () => { if (typeof cleanup === 'function') cleanup() } }
+  }
+  client.apply(ctx)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const expected = [...CONTRACTS.clientRemotes].map((name) => 'remote.' + name)
+  const missing = expected.filter((dep) => !injected.includes(dep))
+  assert.deepEqual(missing, [], 'apply must inject every namespace the health contract expects')
+  assert.ok(injected.includes('remote.adgcSkills'), 'the adgcSkills seam exists - the exact bug this guards')
+})
+
 
 
 /** A synchronous clock: timers fire only when the test advances time. */
@@ -2430,3 +2450,90 @@ test('a click that lands on the idle warning × is the ×, not the row', async (
   await flush()
   assert.deepEqual(dismissed, ['a'], 'the × is the one that dismisses')
 })
+test('the skill blocklist reads a comma list and pins a name the catalog no longer lists', () => {
+  const client = loadClient()
+  assert.equal(client.splitBlocklistNames(' bro , grill-me , BRO ').join(' '), 'bro grill-me')
+  const skills = [
+    { name: 'bro', description: 'one line answer', source: 'user-dsh' },
+    { name: 'tdd', description: 'red green refactor', source: 'bundled' },
+  ]
+  assert.equal(client.skillBlockRows(skills, ['bro', 'gone'], '').map((r) => r.name).join(' '), 'gone bro tdd')
+  assert.equal(client.skillBlockRows(skills, ['bro', 'gone'], '')[0].missing, true)
+  assert.equal(client.skillBlockRows(skills, ['bro', 'gone'], 'tdd').map((r) => r.name).join(' '), 'gone tdd')
+  assert.equal(client.skillBlockRows(skills, ['bro', 'gone'], 'zzz').map((r) => r.name).join(' '), 'gone')
+  assert.equal(client.skillSourceLabel('user-dsh', (k) => k), 'skillSourceUser')
+  assert.equal(client.skillSourceLabel('bundled', (k) => k), 'skillSourceBundled')
+  assert.equal(client.skillSourceLabel('project-dsh', (k) => k), 'skillSourceProject')
+})
+
+test('the blocklist field renders selected chips and its label', () => {
+  const client = loadClient()
+  const el = client.SkillBlocklistField({
+    t: (key) => key,
+    field: { key: 'reinjectSkillsBlocklist' },
+    value: 'bro, grill-me',
+    disabled: false,
+    onEdit: () => {},
+    skillCatalog: { status: 'ready', skills: [{ name: 'bro', description: 'x', source: 'user-dsh' }, { name: 'tdd', description: 'y', source: 'bundled' }] },
+  })
+  const texts = []
+  const collect = (node) => { if (node == null) return; if (Array.isArray(node)) { node.forEach(collect); return } if (typeof node === 'string' || typeof node === 'number') { texts.push(String(node)); return } if (node.children) node.children.forEach(collect) }
+  collect(el)
+  const joined = texts.join(' ')
+  assert.match(joined, /bro/)
+  assert.match(joined, /grill-me/)
+})
+test('the blocklist field announces an unavailable directory and still allows manual entry', () => {
+  const client = loadClient()
+  const el = client.SkillBlocklistField({ t: (k) => k, field: { key: 'reinjectSkillsBlocklist' }, value: '', disabled: false, onEdit: () => {}, skillCatalog: { status: 'failed', skills: [] } })
+  const texts = []
+  const collect = (n) => { if (n == null) return; if (Array.isArray(n)) { n.forEach(collect); return } if (typeof n === 'string' || typeof n === 'number') { texts.push(String(n)); return } if (n.children) n.children.forEach(collect) }
+  collect(el)
+  assert.ok(texts.join(' ').includes('skillBlockUnavailable'), 'a failed directory is announced, not shown as no skills')
+})
+test('clicking anywhere on a selected chip removes that skill', () => {
+  const client = loadClient()
+  const edits = []
+  const el = client.SkillBlocklistField({ t: (k) => k, field: { key: 'reinjectSkillsBlocklist' }, value: 'bro, grill-me', disabled: false, onEdit: (k, v) => edits.push([k, v]), skillCatalog: { status: 'ready', skills: [] } })
+  let chip = null
+  const find = (n) => { if (!n || chip) return; if (Array.isArray(n)) { n.forEach(find); return } if (typeof n !== 'object' || !n.type) return; if (n.type === 'button' && n.props && typeof n.props['aria-label'] === 'string' && n.props['aria-label'].indexOf('skillBlockRemove') === 0) { chip = n; return } if (n.children) n.children.forEach(find) }
+  find(el)
+  assert.ok(chip, 'the whole chip is a remove button')
+  chip.props.onClick({ stopPropagation() {} })
+  assert.equal(edits.length, 1)
+  assert.equal(edits[0][0], 'reinjectSkillsBlocklist')
+  assert.equal(edits[0][1], 'grill-me', 'clicking the first chip removes it, leaving the rest')
+})
+
+test('blocklist keys: no auto-highlight, arrows / Ctrl-n / Ctrl-p wrap, Enter adds the typed text until a row is picked', () => {
+  const client = loadClient()
+  const key = (k, extra) => Object.assign({ key: k }, extra || {})
+  const j = (x) => JSON.stringify(x)
+  // Typing: nothing is highlighted, so Enter commits the typed text - never the first match.
+  assert.equal(j(client.blocklistKey(key('Enter'), { listCount: 1, active: -1, hasInput: true })), j({ kind: 'add' }))
+  assert.equal(j(client.blocklistKey(key('Enter'), { listCount: 3, active: -1, hasInput: false })), j({ kind: 'none' }))
+  // Down from nothing -> first; first/last wrap to each other.
+  assert.equal(j(client.blocklistKey(key('ArrowDown'), { listCount: 3, active: -1, hasInput: true })), j({ kind: 'move', index: 0 }))
+  assert.equal(j(client.blocklistKey(key('ArrowDown'), { listCount: 3, active: 2, hasInput: true })), j({ kind: 'move', index: 0 }))
+  assert.equal(j(client.blocklistKey(key('n', { ctrlKey: true }), { listCount: 3, active: 0, hasInput: true })), j({ kind: 'move', index: 1 }))
+  // Up from nothing -> last; first wraps to last.
+  assert.equal(j(client.blocklistKey(key('ArrowUp'), { listCount: 3, active: -1, hasInput: true })), j({ kind: 'move', index: 2 }))
+  assert.equal(j(client.blocklistKey(key('ArrowUp'), { listCount: 3, active: 0, hasInput: true })), j({ kind: 'move', index: 2 }))
+  assert.equal(j(client.blocklistKey(key('p', { ctrlKey: true }), { listCount: 3, active: 2, hasInput: true })), j({ kind: 'move', index: 1 }))
+  // Once a row is highlighted, Enter toggles it.
+  assert.equal(j(client.blocklistKey(key('Enter'), { listCount: 3, active: 1, hasInput: true })), j({ kind: 'toggle', index: 1 }))
+  assert.equal(j(client.blocklistKey(key('Escape'), { listCount: 3, active: 0, hasInput: false })), j({ kind: 'close' }))
+  assert.equal(client.blocklistKey(key('a'), { listCount: 3, active: -1, hasInput: true }), null)
+})
+test('Backspace at the start of an empty box reverts the last skill to editable input text', () => {
+  const client = loadClient()
+  const j = (x) => JSON.stringify(x)
+  assert.equal(j(client.blocklistBackspace({ selectionStart: 0, selectionEnd: 0, query: '', selected: ['bro', 'grill-me'] })), j({ name: 'grill-me', rest: ['bro'] }))
+  assert.equal(client.blocklistBackspace({ selectionStart: 0, selectionEnd: 0, query: 'tdd', selected: ['bro'] }), null, 'typed text must delete first')
+  assert.equal(client.blocklistBackspace({ selectionStart: 1, selectionEnd: 1, query: '', selected: ['bro'] }), null, 'caret must be at the very start')
+  assert.equal(client.blocklistBackspace({ selectionStart: 0, selectionEnd: 0, query: '', selected: [] }), null, 'nothing to revert')
+})
+
+
+
+

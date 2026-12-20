@@ -15,5 +15,5 @@ dsh-adg-compact 从 0.25.3 起发 npm 包：包名 `dsh-adg-compact`，首个版
 - 首次发布时 npm 先回 202 并挂了一个 `0.0.0-stage` 占位版本，约 5 分钟后 0.25.3 才成为 latest（`time['0.25.3']` 17:04:25Z）；别拿第一次 `npm view` 的 404／占位当失败。
 - 2026-12-16 复核：`npm view` 报 `latest=0.25.3`、`dist.unpackedSize` 510,501、`repository.directory=plugin`、`engines.dsh` 与本地一致。
 - 受信发布已真跑一次：`v0.25.4-rc.2`（2026-12-16，无运行时代码变化的预发布）。OIDC 换票通过，npm 打出 `Signed provenance statement` 与 sigstore 透明日志条目，`next` = 0.25.4-rc.2、`latest` 仍 0.25.3；`dist.shasum` `9d5e08b2…` 与挂在 Release 的那份 tgz 的 sha1 逐位相同（25 个文件、158,918 字节、解包 510,552）。
-- 0.26.0 正式版（2026-12-16）：`latest` = 0.26.0，`next` 仍 0.25.4-rc.2；27 个文件、解包 561,474 字节、shasum `66bf7af6…`（与 Release 的 `dsh-adg-compact-0.26.0.tgz` sha1 逐位相同），`repository.url` 回指本仓库。发布后裸名安装受 pnpm `minimumReleaseAge` 影响，见 [dsh-minimum-release-age](../dsh-minimum-release-age.md)。
+- 0.26.0 正式版（2026-12-16）：`latest` = 0.26.0，`next` 仍 0.25.4-rc.2；27 个文件、解包 561,474 字节、shasum `66bf7af6…`（与 Release 的 `dsh-adg-compact-0.26.0.tgz` sha1 逐位相同），`repository.url` 回指本仓库。发布后裸名安装受 pnpm `minimumReleaseAge` 影响，见 [dsh-minimum-release-age](dsh-minimum-release-age.md)。
 - 读侧有延迟：写入口 `curl 'https://registry.npmjs.org/dsh-adg-compact?write=true'` 在 18:17:54Z 已有 0.25.4-rc.2，普通读副本几分钟后才出现，其间 `npm view` 一直 E404——别拿第一眼 404 判失败，也别因此重发。

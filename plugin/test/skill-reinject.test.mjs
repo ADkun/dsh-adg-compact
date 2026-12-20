@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   SELF_KIND, SKILL_SOURCE_FORM, nameFromContent, loadsOfEvent, extractSkillLoads,
   activeSkills, selectSkills, presentSkillNames, skillMessage, latestSummary, eventsInRange,
-  createSkillReinject,
+  createSkillReinject, REINJECT_FRAMING, parseBlocklist,
 } from '../lib/skill-reinject.mjs'
 
 const block = (name, body) => '<skill_content name="' + name + '">\n<skill_instructions>\n' + body + '\n</skill_instructions>\n</skill_content>'
@@ -213,3 +213,47 @@ test('observe records a newer fold so the next step reads the new span', () => {
   const out = svc.messagesFor(s, { messages: [] })
   assert.deepEqual(out.map((m) => m.source.name).sort(), ['a', 'b'])
 })
+test('parseBlocklist trims, lowercases, and drops empties', () => {
+  assert.deepEqual([...parseBlocklist(' Bro , KEEP ,, ') ].sort(), ['bro', 'keep'])
+  assert.equal(parseBlocklist(undefined).size, 0)
+})
+
+test('a blocked skill is never re-injected and does not consume the cap', () => {
+  const events = [userSkill('bro', 'BRO', 0), userSkill('keep', 'KEEP', 1), { type: 'compaction/summary', seq: 2, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 1 } } }]
+  const svc = createSkillReinject({ cfg: cfg({ reinjectSkillsBlocklist: ' bro ', reinjectSkillsMax: 1 }), measure: () => null })
+  const out = svc.messagesFor(mkSession(events, [2]), { messages: [] })
+  assert.deepEqual(out.map((m) => m.source.name), ['keep'], 'bro is blocked; keep takes the single cap slot')
+})
+
+test('the blocklist matches case-insensitively', () => {
+  const events = [userSkill('DrawAI-Video', 'X', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 } } }]
+  const svc = createSkillReinject({ cfg: cfg({ reinjectSkillsBlocklist: 'drawai-video' }), measure: () => null })
+  assert.deepEqual(svc.messagesFor(mkSession(events, [1]), { messages: [] }), [])
+})
+
+test('every re-injected body carries the recalled-context framing', () => {
+  const events = [userSkill('a', 'BODY', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 } } }]
+  const out = createSkillReinject({ cfg: cfg(), measure: () => null }).messagesFor(mkSession(events, [1]), { messages: [] })
+  assert.equal(out[0].content[0].text, REINJECT_FRAMING + '\n\n' + block('a', 'BODY'), 'the framing precedes the verbatim body')
+})
+test('a re-injected copy carries exactly one framing line after another fold', () => {
+  const framed = REINJECT_FRAMING + '\n\n' + block('a', 'BODY')
+  const copy = { type: 'user/message', seq: 0, data: { role: 'user', id: 'i', content: [{ type: 'text', text: framed }], source: { kind: SELF_KIND, form: SKILL_SOURCE_FORM, name: 'a', category: 'user' } } }
+  const loads = extractSkillLoads([copy])
+  assert.equal(loads[0].text, block('a', 'BODY'), 'the framing is stripped from a re-injected copy')
+})
+
+test('two folds in a row keep a single framing line, not two', () => {
+  const events = [
+    userSkill('a', 'BODY', 0),
+    { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 } } },
+    { type: 'user/message', seq: 2, data: { role: 'user', id: 'i2', content: [{ type: 'text', text: REINJECT_FRAMING + '\n\n' + block('a', 'BODY') }], source: { kind: SELF_KIND, form: SKILL_SOURCE_FORM, name: 'a', category: 'user' } } },
+    { type: 'compaction/summary', seq: 3, data: { compactionId: 'c2', shadowedRange: { start: 2, end: 2 }, shadowedSeqs: [0, 2] } },
+  ]
+  const out = createSkillReinject({ cfg: cfg(), measure: () => null }).messagesFor(mkSession(events, [3]), { messages: [] })
+  assert.equal(out.length, 1)
+  assert.equal(out[0].content[0].text, REINJECT_FRAMING + '\n\n' + block('a', 'BODY'), 'the body is the verbatim original, framed once')
+  assert.equal((out[0].content[0].text.match(/not a new task/g) || []).length, 1, 'exactly one framing line')
+})
+
+

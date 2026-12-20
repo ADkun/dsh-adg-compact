@@ -23,7 +23,7 @@ test('the client form block is generated from the descriptor (no hand drift)', (
 })
 
 test('DEFAULTS is derived one value per key', () => {
-  assert.equal(CONFIG_KEYS.length, 32)
+  assert.equal(CONFIG_KEYS.length, 33)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
   assert.equal(DEFAULTS.softGrowthRatio, 0.4)
   assert.equal(DEFAULTS.softGrowthCeiling, 100000)
@@ -42,6 +42,7 @@ test('DEFAULTS is derived one value per key', () => {
   assert.equal(DEFAULTS.reinjectUserSkills, true)
   assert.equal(DEFAULTS.reinjectModelSkills, true)
   assert.equal(DEFAULTS.reinjectSkillsMax, 0)
+  assert.equal(DEFAULTS.reinjectSkillsBlocklist, '')
 })
 
 test('the knobs nobody touches by default live in the advanced group', () => {
@@ -54,7 +55,7 @@ test('the knobs nobody touches by default live in the advanced group', () => {
   // The two exemption lists sit together, and the wider one comes first.
   assert.deepEqual(groups.slimming, ['slimThresholdTokens', 'slimSkipTools', 'slimSpillSkipTools', 'contextLines'])
   // The re-injection block: a master switch, the two categories, and the cap.
-  assert.deepEqual(groups.skill, ['reinjectSkills', 'reinjectUserSkills', 'reinjectModelSkills', 'reinjectSkillsMax'])
+  assert.deepEqual(groups.skill, ['reinjectSkills', 'reinjectUserSkills', 'reinjectModelSkills', 'reinjectSkillsMax', 'reinjectSkillsBlocklist'])
 })
 
 test('buildConfig returns every key at its default, with the right type', () => {

@@ -73,6 +73,10 @@ export const CONFIG_KEYS = [
   { key: 'reinjectUserSkills', kind: 'bool', default: true, group: 'skill' },
   { key: 'reinjectModelSkills', kind: 'bool', default: true, group: 'skill' },
   { key: 'reinjectSkillsMax', kind: 'number', default: 0, min: 0, group: 'skill' },
+  // Skills whose bodies must never be spliced back after a fold - a one-shot skill
+  // (a /bro-style answer that belonged to its turn) would otherwise masquerade as a
+  // fresh user instruction. Comma-separated names; matched exactly, case-insensitive.
+  { key: 'reinjectSkillsBlocklist', kind: 'list', default: '', group: 'skill' },
   { key: 'binary', kind: 'text', default: '', group: 'storage' },
   { key: 'archive', kind: 'text', default: '', group: 'storage' },
 ]

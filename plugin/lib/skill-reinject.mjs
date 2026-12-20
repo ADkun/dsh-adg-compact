@@ -28,6 +28,31 @@ export const SELF_KIND = 'dsh-adg-compact'
 /** The source.form that marks a re-injected skill message (distinct from reminders). */
 export const SKILL_SOURCE_FORM = 'skill-reinvoke'
 
+/**
+ * The line every re-injected skill carries. A folded skill body re-enters as a
+ * user message newer than the fold; without this the model reads it as a fresh
+ * user instruction (the reported /bro misunderstanding). One fixed English
+ * sentence, not per-language: the model follows instructions in English fine and
+ * a constant string keeps the warm cache prefix stable.
+ */
+export const REINJECT_FRAMING = 'The following is recalled context from before the fold, not a new task.'
+
+/** A comma-separated config value as a set of lowercased skill names. */
+export function parseBlocklist(value) {
+  const out = new Set()
+  for (const part of String(value == null ? '' : value).split(',')) {
+    const name = part.trim().toLowerCase()
+    if (name) out.add(name)
+  }
+  return out
+}
+
+/** The body of a re-injected copy, without the framing line it was minted with. */
+function stripFraming(text) {
+  const prefix = REINJECT_FRAMING + '\n\n'
+  return text.indexOf(prefix) === 0 ? text.slice(prefix.length) : text
+}
+
 function kindOf(source) {
   return source ? String(source.kind || '').split('/')[0] : ''
 }
@@ -64,7 +89,7 @@ export function loadsOfEvent(event, callNames) {
     }
     if (kind === SELF_KIND && src.form === SKILL_SOURCE_FORM && src.name) {
       const category = src.category === 'user' ? 'user' : 'model'
-      return [{ name: String(src.name), category, text: textOf(data.content), seq }]
+      return [{ name: String(src.name), category, text: stripFraming(textOf(data.content)), seq }]
     }
     return []
   }
@@ -192,11 +217,13 @@ export function presentSkillNames(session, decision, want) {
 }
 
 /** The one message shape a re-injection mints: verbatim body, plugin-namespaced source. */
-export function skillMessage(skill) {
+export function skillMessage(skill, framing) {
+  const body = skill && skill.text != null ? String(skill.text) : ''
+  const text = framing ? String(framing) + '\n\n' + body : body
   return {
     id: randomUUID(),
     role: 'user',
-    content: [{ type: 'text', text: skill.text }],
+    content: [{ type: 'text', text }],
     source: { kind: SELF_KIND, form: SKILL_SOURCE_FORM, name: skill.name, category: skill.category },
   }
 }
@@ -346,7 +373,12 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
     if (!cfg.reinjectSkills) return []
     const entry = entryFor(session)
     if (!entry || !entry.active || entry.active.length === 0) return []
-    let selected = selectSkills(entry.active, {
+    // A blocked skill is dropped before the cap is applied, so it never consumes a
+    // slot another skill could use.
+    const blocked = parseBlocklist(cfg.reinjectSkillsBlocklist)
+    const pool = blocked.size ? entry.active.filter((skill) => !blocked.has(String(skill.name).toLowerCase())) : entry.active
+    if (pool.length === 0) return []
+    let selected = selectSkills(pool, {
       userSkills: cfg.reinjectUserSkills,
       modelSkills: cfg.reinjectModelSkills,
       max: cfg.reinjectSkillsMax,
@@ -363,7 +395,7 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
     const wanted = new Set(selected.map((skill) => skill.name))
     const present = presentSkillNames(session, decision, wanted)
     selected = selected.filter((skill) => !present.has(skill.name) && String(skill.text || '').trim() !== '')
-    return selected.map(skillMessage)
+    return selected.map((skill) => skillMessage(skill, REINJECT_FRAMING))
   }
 
   return { observe, messagesFor }

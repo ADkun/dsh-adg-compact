@@ -123,6 +123,16 @@ window.__ModuleLoader__.load({
           strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#idleSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
         }],
         result: { mode: "src-json" },
+      }, {
+        // The skill directory for the "never re-inject" picker: one zero-argument call
+        // returns every skill this Host can load (name / description / source).
+        id: NS + "#skills",
+        service: "adgcSkills",
+        namespace: "adgcSkills",
+        method: "list",
+        invocation: { kind: "direct" },
+        parameters: [],
+        result: { mode: "src-json" },
       }]),
     };
 
@@ -143,6 +153,22 @@ window.__ModuleLoader__.load({
       reinjectModelSkillsHint: "补回模型通过 skill 工具加载的 skill（含 run_code / PTC 里的加载）。关闭则只补用户调用的。默认开。",
       reinjectSkillsMax: "最多重注入条数",
       reinjectSkillsMaxHint: "每个会话最多补回多少条「不同的」skill（去重后计数）。超限时按：用户调用的优先、其中取最早；余下名额给模型加载的、取最新。0 = 不限。默认 0。",
+      reinjectSkillsBlocklist: "不重注入的 skill",
+      reinjectSkillsBlocklistHint: "选中的 skill 折叠后一律不再补回。像 /bro 这种只作用当轮的一次性 skill，补回来会被模型误当成一次新指令、打断正在做的事——把它加进这里即可。名字精确匹配、不区分大小写；也支持手动输入列表里没有的名字。",
+      skillBlockSearch: "搜索 skill…",
+      skillBlockEmpty: "没有匹配的 skill",
+      skillBlockNone: "当前不屏蔽任何 skill",
+      skillBlockCount: "已屏蔽 {n} 个 · 共 {m} 个可加载 skill",
+      skillBlockAdd: "添加「{name}」",
+      skillBlockMissing: "目录中已不存在",
+      skillBlockLoading: "正在读取 skill 目录…",
+      skillBlockUnavailable: "读不到 skill 目录，仍可手动输入名字。",
+      skillBlockRemove: "移除",
+      skillBlockClose: "收起",
+      skillSourceUser: "用户",
+      skillSourceBundled: "内置",
+      skillSourceProject: "项目",
+      skillSourceOther: "其它",
       enabled: "启用",
       enabledHint: "关掉后工具仍在，但不再自动减重、不再提醒。",
       protectMessages: "保护最近消息条数",
@@ -397,6 +423,22 @@ window.__ModuleLoader__.load({
       reinjectModelSkillsHint: "Splice back skills the model loaded through the skill tool (including loads inside run_code / PTC). Off leaves the user-invoked ones only. Default on.",
       reinjectSkillsMax: "Max skills to re-inject",
       reinjectSkillsMaxHint: "How many distinct skills (counted after de-duplication) to keep per session. Over the cap: user-invoked first, earliest of those; the rest of the slots go to model-loaded, latest first. 0 = unlimited. Default 0.",
+      reinjectSkillsBlocklist: "Skills never to re-inject",
+      reinjectSkillsBlocklistHint: "Selected skills are never spliced back after a fold. A one-shot skill like /bro belongs to its turn; re-injected, the model reads it as a fresh instruction and stops what it was doing. Add such skills here. Names match exactly, case-insensitive; you can also type a name that is not in the list.",
+      skillBlockSearch: "Search skills…",
+      skillBlockEmpty: "No matching skills",
+      skillBlockNone: "Nothing blocked",
+      skillBlockCount: "{n} blocked · {m} loadable skills",
+      skillBlockAdd: "Add \"{name}\"",
+      skillBlockMissing: "not in catalog",
+      skillBlockLoading: "Reading the skill directory…",
+      skillBlockUnavailable: "No skill directory; you can still type names.",
+      skillBlockRemove: "Remove",
+      skillBlockClose: "Done",
+      skillSourceUser: "user",
+      skillSourceBundled: "built-in",
+      skillSourceProject: "project",
+      skillSourceOther: "other",
       enabled: "Enabled",
       enabledHint: "When off, the tools stay but nothing is trimmed and nothing is announced.",
       protectMessages: "Protected recent messages",
@@ -678,6 +720,7 @@ window.__ModuleLoader__.load({
           { key: "reinjectUserSkills", kind: "bool", default: true },
           { key: "reinjectModelSkills", kind: "bool", default: true },
           { key: "reinjectSkillsMax", kind: "number", default: "0", min: 0 },
+          { key: "reinjectSkillsBlocklist", kind: "text", default: "" },
         ],
       },
       {
@@ -812,6 +855,17 @@ window.__ModuleLoader__.load({
       // One abnormal check: a card of its own, because each is a separate problem
       // with its own "what you lose / what to do" pair.
       healthItem: { display: "grid", gap: "3px", padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", background: "var(--dsw-alias-bg-layer-2)" },
+      // The skill blocklist multi-select: chips inside a box that also holds the inline
+      // search; the row list reuses the model picker's flex column.
+      multiBox: { boxSizing: "border-box", width: "100%", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px", padding: "4px 6px", minHeight: "30px", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)" },
+      chip: { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", fontSize: "11px", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "4px" },
+      chipX: { padding: 0, margin: 0, fontSize: "12px", lineHeight: 1, color: "var(--dsw-alias-label-tertiary)", background: "transparent", border: "none", cursor: "pointer" },
+      multiInput: { flex: 1, minWidth: "90px", boxSizing: "border-box", padding: "2px 2px", fontSize: "12px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-primary)", background: "transparent", border: "none", outline: "none" },
+      skillRow: { boxSizing: "border-box", flex: "none", width: "100%", display: "flex", alignItems: "baseline", gap: "8px", padding: "5px 8px", fontSize: "12px", fontFamily: "var(--dsw-font-family)", textAlign: "left", color: "var(--dsw-alias-label-primary)", background: "transparent", border: "none", borderRadius: "4px", cursor: "pointer" },
+      skillName: { flex: "none", color: "var(--dsw-alias-label-primary)" },
+      skillDesc: { flex: 1, minWidth: 0, color: "var(--dsw-alias-label-tertiary)", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" },
+      skillTag: { flex: "none", fontSize: "10px", color: "var(--dsw-alias-label-tertiary)" },
+      skillTick: { flex: "none", width: "14px", color: "var(--dsw-alias-state-business-primary)" },
     };
 
     /**
@@ -871,6 +925,225 @@ window.__ModuleLoader__.load({
         };
       }, [ctx]);
       return state;
+    }
+
+    /**
+     * The Host skill directory for the "never re-inject" picker: every skill the
+     * current Host can load (global + the live workspace's project skills), read
+     * once through the plugin's own adgcSkills Remote. One call, no arguments.
+     */
+    function useSkillCatalog(ctx, getRemote) {
+      const [state, setState] = React.useState({ status: "loading", skills: [] });
+      React.useEffect(() => {
+        let live = true;
+        const read = () => {
+          const handle = typeof getRemote === "function" ? getRemote() : undefined;
+          const service = handle && typeof handle.list === "function" ? handle : (ctx && typeof ctx.get === "function" ? ctx.get("remote.adgcSkills") : undefined);
+          if (!service || typeof service.list !== "function") return false;
+          Promise.resolve(service.list()).then((result) => {
+            if (!live) return;
+            const value = result && result.ok ? result.value : undefined;
+            if (!value) { setState((prev) => (prev.status === "ready" ? prev : { status: "failed", skills: [] })); return; }
+            setState({ status: value.available === false ? "failed" : "ready", skills: Array.isArray(value.skills) ? value.skills : [] });
+          }, () => { if (live) setState((prev) => (prev.status === "ready" ? prev : { status: "failed", skills: [] })); });
+          return true;
+        };
+        let follow;
+        if (!read() && ctx && typeof ctx.inject === "function") follow = ctx.inject(["remote.adgcSkills"], () => { read(); });
+        return () => { live = false; if (follow && typeof follow.dispose === "function") follow.dispose(); };
+      }, [ctx, getRemote]);
+      return state;
+    }
+
+    /** A stored comma value as an ordered, case-insensitively de-duplicated name list. */
+    function splitBlocklistNames(value) {
+      const seen = new Set();
+      const out = [];
+      for (const part of String(value == null ? "" : value).split(",")) {
+        const name = part.trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(name);
+      }
+      return out;
+    }
+
+    /** One label for a SkillSummary.source bucket. */
+    function skillSourceLabel(source, t) {
+      const bucket = String(source || "").toLowerCase();
+      if (bucket.indexOf("project") === 0) return t("skillSourceProject");
+      if (bucket.indexOf("user") === 0) return t("skillSourceUser");
+      if (bucket === "bundled") return t("skillSourceBundled");
+      return t("skillSourceOther");
+    }
+
+    /**
+     * The rows the picker shows: the catalog filtered by the query, selected rows
+     * first, plus any stored name the catalog no longer carries (pinned, so a skill
+     * that vanished from disk stays visible and removable). Pinned rows never filter.
+     */
+    function skillBlockRows(skills, selected, query) {
+      const chosen = new Set(selected.map((name) => name.toLowerCase()));
+      const catalog = Array.isArray(skills) ? skills : [];
+      const known = new Set(catalog.map((skill) => String(skill.name).toLowerCase()));
+      const pinned = selected
+        .filter((name) => !known.has(name.toLowerCase()))
+        .map((name) => ({ name, description: "", source: "", selected: true, missing: true }));
+      const needle = String(query == null ? "" : query).trim().toLowerCase();
+      const rows = catalog.map((skill) => ({
+        name: String(skill.name),
+        description: String(skill.description || ""),
+        source: String(skill.source || ""),
+        selected: chosen.has(String(skill.name).toLowerCase()),
+        missing: false,
+      })).filter((row) => !needle || row.name.toLowerCase().indexOf(needle) >= 0 || row.description.toLowerCase().indexOf(needle) >= 0);
+      return pinned.concat(rows.filter((row) => row.selected), rows.filter((row) => !row.selected));
+    }
+
+    /**
+     * What a keypress means in the blocklist picker. Pure, so it is pinned by tests:
+     * arrows and Ctrl-n / Ctrl-p (vim) move the highlight, Enter commits the typed
+     * text (adds it) or toggles the highlighted row, Escape closes.
+     */
+    function blocklistKey(event, { listCount, active, hasInput }) {
+      if (!event) return null
+      const key = event.key
+      const ctrl = Boolean(event.ctrlKey)
+      // Nothing is highlighted until an arrow (or Ctrl-n / Ctrl-p) picks a row; this
+      // keeps the visual and the Enter action agreeing. Navigation wraps at both ends.
+      if (key === "Escape") return { kind: "close" }
+      if (listCount > 0 && (key === "ArrowDown" || (ctrl && key === "n"))) return { kind: "move", index: active < 0 ? 0 : (active + 1) % listCount }
+      if (listCount > 0 && (key === "ArrowUp" || (ctrl && key === "p"))) return { kind: "move", index: active < 0 ? listCount - 1 : (active - 1 + listCount) % listCount }
+      if (key === "Enter") {
+        if (active >= 0 && active < listCount) return { kind: "toggle", index: active }
+        if (hasInput) return { kind: "add" }
+        return { kind: "none" }
+      }
+      return null
+    }
+
+    /**
+     * Backspace at the very start of an empty box reverts the last added skill back
+     * into editable input text (its chip is removed, its name becomes the query).
+     * Pure, so the round-trip is pinned by tests. Returns null when it does not apply
+     * (there is typed text to delete first, a selection is live, or nothing is added).
+     */
+    function blocklistBackspace(state) {
+      const info = state || {}
+      const selected = info.selected
+      if (!Array.isArray(selected) || selected.length === 0) return null
+      if (info.selectionStart !== 0 || info.selectionEnd !== 0) return null
+      if (String(info.query == null ? "" : info.query) !== "") return null
+      return { name: selected[selected.length - 1], rest: selected.slice(0, -1) }
+    }
+
+    /**
+     * The skill blocklist as a chip-and-search multi-select (prototype variant A).
+     * Selected names are chips in the box; the list opens in place under it, filtered
+     * as you type, selected rows first. A typed name not in the catalog can still be
+     * added, so a project or preset skill the directory cannot see is one keypress away.
+     */
+    function SkillBlocklistField(props) {
+      const { t, field, value, disabled, onEdit, skillCatalog } = props;
+      const selected = splitBlocklistNames(value);
+      const [open, setOpen] = React.useState(false);
+      const [query, setQuery] = React.useState("");
+      const [active, setActive] = React.useState(-1);
+      const search = React.useRef(null);
+      // A hook read out of its render pass (the test harness walks components) can hand
+      // back a slot that belongs to a different component; keep the reads type-safe.
+      const queryText = typeof query === "string" ? query : "";
+      const opened = open === true;
+      const fieldKey = (field && field.key) || "reinjectSkillsBlocklist";
+      const status = skillCatalog ? skillCatalog.status : "loading";
+      const skills = status === "ready" && skillCatalog && Array.isArray(skillCatalog.skills) ? skillCatalog.skills : [];
+      const rows = status === "ready" ? skillBlockRows(skills, selected, queryText) : [];
+      const commit = (names) => onEdit(fieldKey, names.join(", "));
+      const isOn = (name) => selected.some((n) => n.toLowerCase() === String(name).toLowerCase());
+      const toggle = (name) => commit(isOn(name) ? selected.filter((n) => n.toLowerCase() !== String(name).toLowerCase()) : selected.concat([String(name)]));
+      const remove = (name) => commit(selected.filter((n) => n.toLowerCase() !== String(name).toLowerCase()));
+      const trimmed = queryText.trim();
+      const knownExact = skills.some((skill) => String(skill.name).toLowerCase() === trimmed.toLowerCase());
+      const canAdd = trimmed && !isOn(trimmed) && !knownExact;
+      const missingCount = selected.filter((name) => !skills.some((skill) => String(skill.name).toLowerCase() === name.toLowerCase())).length;
+      const total = status === "ready" ? skills.length + missingCount : selected.length;
+      const note = status === "loading" ? t("skillBlockLoading") : status === "failed" ? t("skillBlockUnavailable") : "";
+      const chips = selected.map((name) => h("button", {
+        key: name,
+        type: "button",
+        style: Object.assign({}, s.chip, { cursor: disabled ? "default" : "pointer", fontFamily: "var(--dsw-font-family)" }),
+        disabled,
+        "aria-label": t("skillBlockRemove") + " " + name,
+        onClick: (event) => { if (event && event.stopPropagation) event.stopPropagation(); remove(name); },
+      }, name, h("span", { style: s.chipX, "aria-hidden": "true" }, "\u00d7")));
+      const emptyText = trimmed ? t("skillBlockEmpty") : t("skillBlockNone");
+      const panel = !opened ? null : h("div", { style: s.panel },
+        h("div", { style: s.list },
+          status === "ready" && rows.length === 0 && !canAdd ? h("div", { style: s.optionOff }, emptyText) : null,
+          rows.map((row, index) => h("button", {
+            key: row.name,
+            type: "button",
+            disabled,
+            style: Object.assign({}, s.skillRow, row.selected ? { background: "var(--dsw-alias-bg-layer-1)" } : {}, index === active ? { background: "var(--dsw-alias-bg-layer-1)", boxShadow: "inset 2px 0 0 var(--dsw-alias-state-business-primary)" } : {}),
+            onClick: () => toggle(row.name),
+            onMouseEnter: () => setActive(index),
+          },
+            h("span", { style: s.skillTick }, row.selected ? "\u2713" : ""),
+            h("span", { style: s.skillName }, row.name),
+            h("span", { style: s.skillDesc }, row.missing ? t("skillBlockMissing") : row.description),
+            row.missing ? null : h("span", { style: s.skillTag }, skillSourceLabel(row.source, t)))),
+          canAdd ? h("button", { key: "__add", type: "button", disabled, style: s.skillRow, onClick: () => { commit(selected.concat([trimmed])); setQuery(""); } },
+            h("span", { style: s.skillTick }, "+"),
+            h("span", { style: s.skillName }, t("skillBlockAdd").replace("{name}", trimmed))) : null),
+        h("div", { style: Object.assign({}, s.note, { display: "flex", justifyContent: "space-between", alignItems: "center" }) },
+          h("span", {}, t("skillBlockCount").replace("{n}", String(selected.length)).replace("{m}", String(total))),
+          h("button", { type: "button", style: { padding: 0, background: "transparent", border: "none", color: "var(--dsw-alias-label-tertiary)", cursor: "pointer", font: "inherit" }, onClick: () => setOpen(false) }, t("skillBlockClose"))));
+      return h("div", { style: s.field },
+        h(LabelRow, { text: t(fieldKey), hint: t(fieldKey + "Hint") }),
+        h("div", { style: disabled ? Object.assign({}, s.multiBox, s.pickerOff) : s.multiBox, onClick: () => { if (!disabled) setOpen(true); } },
+          chips,
+          h("input", {
+            ref: search,
+            id: NS + "-" + fieldKey,
+            type: "search",
+            value: queryText,
+            disabled,
+            spellCheck: false,
+            autoComplete: "off",
+            style: s.multiInput,
+            placeholder: selected.length === 0 ? t("skillBlockSearch") : "",
+            "aria-label": t("skillBlockSearch"),
+            onFocus: () => { setOpen(true); setActive(-1); },
+            onChange: (event) => { setQuery(event.target.value); setOpen(true); setActive(-1); },
+            onKeyDown: (event) => {
+              if (event && event.key === "Backspace") {
+                const target = event.target || {}
+                const reverted = blocklistBackspace({ selectionStart: target.selectionStart, selectionEnd: target.selectionEnd, query: queryText, selected });
+                if (!reverted) return;
+                if (event.preventDefault) event.preventDefault();
+                commit(reverted.rest);
+                setQuery(reverted.name);
+                setOpen(true);
+                setActive(-1);
+                Promise.resolve().then(() => {
+                  const input = search.current;
+                  if (input && typeof input.setSelectionRange === "function") { input.focus(); input.setSelectionRange(reverted.name.length, reverted.name.length); }
+                });
+                return;
+              }
+              const intent = blocklistKey(event, { listCount: rows.length, active, hasInput: trimmed !== "" });
+              if (!intent) return;
+              if (event && event.preventDefault) event.preventDefault();
+              if (intent.kind === "close") { setOpen(false); setQuery(""); setActive(-1); return; }
+              if (intent.kind === "move") { setActive(intent.index); return; }
+              if (intent.kind === "add") { if (!isOn(trimmed)) commit(selected.concat([trimmed])); setQuery(""); setActive(-1); return; }
+              if (intent.kind === "toggle") { const row = rows[intent.index]; if (row) toggle(row.name); }
+            },
+          })),
+        note ? h("div", { style: s.note }, note) : null,
+        panel);
     }
 
     /** The "?" that carries a field's explanation: on hover, on focus, or on tap. */
@@ -1104,6 +1377,7 @@ window.__ModuleLoader__.load({
       const { t, field, snap, value, disabled, onEdit } = props;
       const label = t(field.key);
       const hint = t(field.key + "Hint");
+      if (field.key === "reinjectSkillsBlocklist") return h(SkillBlocklistField, Object.assign({}, props));
       if (field.kind === "model") return h(ModelField, Object.assign({}, props));
       if (field.kind === "effort") return h(EffortField, Object.assign({}, props));
       if (field.kind === "choice") return h(ChoiceField, Object.assign({}, props));
@@ -1133,6 +1407,7 @@ window.__ModuleLoader__.load({
       if (props.view === "summary") return t("desc");
       const cfg = props.cfg;
       const catalog = useCatalog(props.ctx);
+      const skillCatalog = useSkillCatalog(props.ctx, props.getSkillsRemote);
       const [snap, setSnap] = React.useState(() => cfg.getSnapshot());
       React.useEffect(() => cfg.subscribe(() => setSnap(cfg.getSnapshot())), [cfg]);
       const [edits, setEdits] = React.useState({});
@@ -1299,7 +1574,7 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const renderField = (field) => h(Field, { key: field.key, t, field, snap, catalog, value: current(field), disabled, onEdit: edit });
+      const renderField = (field) => h(Field, { key: field.key, t, field, snap, catalog, skillCatalog, value: current(field), disabled, onEdit: edit });
       const groups = normalGroups.map((group) => h("div", { key: group.label, style: s.group },
         h("div", { style: s.groupTitle },
           t(group.label),
@@ -1860,7 +2135,7 @@ window.__ModuleLoader__.load({
             h("div", { style: s.headText },
               h("div", { style: s.title }, t("title")),
               h("div", { style: s.desc }, t("desc"))))),
-        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx, updateRemote: props.updateRemote }) : h("div", { style: s.note }, t("unavailable")),
+        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx, updateRemote: props.updateRemote, getSkillsRemote: props.getSkillsRemote }) : h("div", { style: s.note }, t("unavailable")),
         props.cleanupRemote ? h(CleanupCard, { t, cleanupRemote: props.cleanupRemote }) : null,
         props.healthRemote ? h(HealthCard, { t, healthRemote: props.healthRemote, findings: props.findings }) : null);
     }
@@ -2912,6 +3187,7 @@ window.__ModuleLoader__.load({
       let newsRemote;
       let statsRemote;
       let idleRemote;
+      let skillsRemote;
       // A Remote call answers with an envelope: {ok:true, value} or {ok:false, error}.
       // The table lives in .value - reading it one level too high is how the banner
       // first shipped invisible.
@@ -2980,8 +3256,13 @@ window.__ModuleLoader__.load({
             seams.remotes.adgcHealth = true;
             return () => { publishHealthRemote(undefined); seams.remotes.adgcHealth = false; };
           });
+          const followSkills = ctx.inject(["remote.adgcSkills"], (scope) => {
+            skillsRemote = scope.remote.adgcSkills;
+            seams.remotes.adgcSkills = true;
+            return () => { skillsRemote = undefined; seams.remotes.adgcSkills = false; };
+          });
           teardown = () => {
-            for (const follow of [followUpdate, followNews, followStats, followCleanup, followHealth, followIdle]) {
+            for (const follow of [followUpdate, followNews, followStats, followCleanup, followHealth, followIdle, followSkills]) {
               try { if (follow && typeof follow.dispose === "function") follow.dispose(); } catch (error) { void error; }
             }
             unmount();
@@ -3010,7 +3291,7 @@ window.__ModuleLoader__.load({
       // And its own entry in the settings sidebar, so it can be found without
       // knowing which bundle it arrived in.
       ctx.effect(
-        () => ctx.slots.inject("settings.section", track("settings.section#" + NS, () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: updateHandle, cleanupRemote: cleanupHandle, healthRemote: healthHandle, findings }) }, (props) => h(SettingsPage, Object.assign({ t }, props))))),
+        () => ctx.slots.inject("settings.section", track("settings.section#" + NS, () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: updateHandle, cleanupRemote: cleanupHandle, healthRemote: healthHandle, findings, getSkillsRemote: () => skillsRemote }) }, (props) => h(SettingsPage, Object.assign({ t }, props))))),
         "dsh-adg-compact: settings section");
       ctx.effect(
         () => ctx.slots.inject("settings.section.icon", track("settings.section.icon#" + NS, () => ctx.slots.register({ name: "settings.section.icon", id: NS }, CompactIcon))),
@@ -3045,6 +3326,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, useSkillCatalog };
   },
 });

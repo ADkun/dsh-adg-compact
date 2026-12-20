@@ -35,6 +35,7 @@ import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
 import { createInstructionDiff } from './lib/instruction-diff.mjs'
 import { createSkillReinject } from './lib/skill-reinject.mjs'
+import { SKILLS_SERVICE_KEY, collectSkillCatalog, scanFilesystemSkills, mergeSkillCatalog, registerSkillsService } from './lib/skills-service.mjs'
 import { createStashReinject } from './lib/stash-reinject.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
 import { binaryCandidates, chooseKernel } from './lib/binary.mjs'
@@ -276,6 +277,9 @@ export async function apply(ctx, config) {
   // character arrives percent-encoded through a URL and would never resolve.
   const packageDir = fileURLToPath(new URL('.', import.meta.url))
   const archiveDir = cfg.archive || join(dshHome(), 'state', NS, 'archive')
+  // The last live session's working directory, so the settings page's skill picker can
+  // list that workspace's project skills. Empty until a session has run a step.
+  let activeCwd = ''
   // cordis's ctx.logger is a factory: ctx.logger(name) is the scoped logger. Reading
   // .debug off the factory itself - the shape this helper assumed - is a no-op, so
   // every line this plugin wrote was silently dropped. The scoped logger carries the
@@ -462,6 +466,34 @@ export async function apply(ctx, config) {
     }
   }
   const skillReinject = createSkillReinject({ cfg, measure, log })
+
+  // The settings page's "never re-inject" picker lists every skill this Host can
+  // load. Read-only, resolved per call through ctx.get so a Host without the skill
+  // registry just shows an empty catalog (manual entry and stored names still work).
+  // The skill roots the registry cannot always reach: a settings page has no agent
+  // scope, so the filesystem provider may be invisible to snapshot(); we scan these
+  // roots directly and merge, which is how user-only skills (bro / unslop, marked
+  // disable-model-invocation) still appear in the picker.
+  const skillRoots = () => {
+    const roots = []
+    try { roots.push({ dir: join(dshHome(), 'skills'), source: 'user-dsh' }) } catch { /* no home */ }
+    try { roots.push({ dir: join(homedir(), '.agents', 'skills'), source: 'user-agents' }) } catch { /* no home */ }
+    if (activeCwd) {
+      roots.push({ dir: join(activeCwd, '.dsh', 'skills'), source: 'project-dsh' })
+      roots.push({ dir: join(activeCwd, '.agents', 'skills'), source: 'project-agents' })
+    }
+    return roots
+  }
+  const readSkills = async () => {
+    let registry
+    try { registry = ctx.get('skills') } catch { registry = undefined }
+    let base
+    try { base = await collectSkillCatalog(registry, activeCwd, log) } catch (error) { log('skill catalog (registry) read skipped: ' + message(error)); base = { skills: [], complete: false, available: false } }
+    let scanned = []
+    try { scanned = await scanFilesystemSkills(skillRoots()) } catch (error) { log('skill catalog (filesystem) read skipped: ' + message(error)) }
+    return mergeSkillCatalog(base, scanned)
+  }
+  ctx.effect(() => registerSkillsService(ctx, { read: readSkills, log, onResult: (ok, error) => health.remote(SKILLS_SERVICE_KEY, ok ? '' : (error || 'provide failed')) }), NS + ': skills service')
   // The stash: the model's own saved text, carried back verbatim after the fold that
   // took it. It lives in its own durable state slot ('stash') so it survives a restart
   // and a warm fold; the tool and the per-step splice share one store.
@@ -628,6 +660,12 @@ export async function apply(ctx, config) {
     const decision = await next()
     if (decision.kind !== 'enter' || !payload || !payload.agent) return decision
     const session = payload.agent.session
+    try {
+      const cwd = session && session.header ? session.header.cwd : ''
+      if (typeof cwd === 'string' && cwd) activeCwd = cwd
+    } catch {
+      // header is optional; without a cwd the picker lists the global layer alone
+    }
     // A session that has been silent past the cache's lifetime folds cold first:
     // nothing is cached to reuse, so the cheap model is the right one and the
     // pressure guard below has less to do.
