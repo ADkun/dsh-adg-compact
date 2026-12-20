@@ -2534,6 +2534,23 @@ test('Backspace at the start of an empty box reverts the last skill to editable 
   assert.equal(client.blocklistBackspace({ selectionStart: 0, selectionEnd: 0, query: '', selected: [] }), null, 'nothing to revert')
 })
 
+test('an open blocklist keeps every row in place on a click; the next open re-sorts', () => {
+  const client = loadClient()
+  const skills = ['a', 'b', 'c', 'd'].map((name) => ({ name, description: '', source: 'user-dsh' }))
+  const names = (rows) => rows.map((r) => r.name).join(' ')
+  // Opening with nothing selected: catalog order is the frozen order.
+  const opened = client.skillBlockRows(skills, [], '').map((r) => r.name.toLowerCase())
+  assert.equal(names(client.orderBlockRows(client.skillBlockRows(skills, [], ''), opened)), 'a b c d')
+  // Toggling the bottom row while open must not move it - a plain selected-first
+  // re-sort would jump it to the top under the pointer.
+  assert.equal(names(client.orderBlockRows(client.skillBlockRows(skills, ['d'], ''), opened)), 'a b c d', 'the clicked row keeps its place while open')
+  // A name the snapshot never saw (typed in and added) lands after the known rows.
+  assert.equal(names(client.orderBlockRows(client.skillBlockRows(skills, ['d', 'zz'], ''), opened)), 'a b c d zz')
+  // Reopening sorts the freshly selected row to the top.
+  const reopened = client.skillBlockRows(skills, ['d'], '').map((r) => r.name.toLowerCase())
+  assert.equal(names(client.orderBlockRows(client.skillBlockRows(skills, ['d'], ''), reopened)), 'd a b c')
+})
+
 
 
 

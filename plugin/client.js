@@ -1003,6 +1003,31 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Keep the picker's rows in the order they had when the panel opened. The base
+     * rows put selected skills first, which is right for a fresh open; doing it on
+     * every click or keystroke, though, reflows the live list under the pointer and
+     * a click near the bottom makes it jump back to the top. Freeze the order at
+     * open; a row the snapshot does not name (one just added, or one a search
+     * surfaced) goes after the named ones, keeping its original relative place.
+     */
+    function orderBlockRows(rows, order) {
+      const list = Array.isArray(rows) ? rows : [];
+      if (!Array.isArray(order) || order.length === 0) return list;
+      const rank = new Map();
+      order.forEach((name, index) => {
+        const key = String(name).toLowerCase();
+        if (!rank.has(key)) rank.set(key, index);
+      });
+      return list
+        .map((row, index) => {
+          const key = String(row.name).toLowerCase();
+          return { row, index, rank: rank.has(key) ? rank.get(key) : Infinity };
+        })
+        .sort((a, b) => (a.rank - b.rank) || (a.index - b.index))
+        .map((entry) => entry.row);
+    }
+
+    /**
      * What a keypress means in the blocklist picker. Pure, so it is pinned by tests:
      * arrows and Ctrl-n / Ctrl-p (vim) move the highlight, Enter commits the typed
      * text (adds it) or toggles the highlighted row, Escape closes.
@@ -1051,6 +1076,7 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = React.useState(false);
       const [query, setQuery] = React.useState("");
       const [active, setActive] = React.useState(-1);
+      const [order, setOrder] = React.useState(null);
       const search = React.useRef(null);
       // A hook read out of its render pass (the test harness walks components) can hand
       // back a slot that belongs to a different component; keep the reads type-safe.
@@ -1059,7 +1085,15 @@ window.__ModuleLoader__.load({
       const fieldKey = (field && field.key) || "reinjectSkillsBlocklist";
       const status = skillCatalog ? skillCatalog.status : "loading";
       const skills = status === "ready" && skillCatalog && Array.isArray(skillCatalog.skills) ? skillCatalog.skills : [];
-      const rows = status === "ready" ? skillBlockRows(skills, selected, queryText) : [];
+      const baseRows = status === "ready" ? skillBlockRows(skills, selected, queryText) : [];
+      const rows = status === "ready" ? (opened ? orderBlockRows(baseRows, order) : baseRows) : [];
+      // Freeze the display order when the panel opens; ordering it on every render
+      // would reflow the live list under the cursor (a click near the bottom snaps
+      // back to the top). Rows the snapshot never named go after the known ones.
+      const openPanel = () => {
+        if (!opened) setOrder(skillBlockRows(skills, selected, "").map((row) => row.name.toLowerCase()));
+        setOpen(true);
+      };
       const commit = (names) => onEdit(fieldKey, names.join(", "));
       const isOn = (name) => selected.some((n) => n.toLowerCase() === String(name).toLowerCase());
       const toggle = (name) => commit(isOn(name) ? selected.filter((n) => n.toLowerCase() !== String(name).toLowerCase()) : selected.concat([String(name)]));
@@ -1102,7 +1136,7 @@ window.__ModuleLoader__.load({
           h("button", { type: "button", style: { padding: 0, background: "transparent", border: "none", color: "var(--dsw-alias-label-tertiary)", cursor: "pointer", font: "inherit" }, onClick: () => setOpen(false) }, t("skillBlockClose"))));
       return h("div", { style: s.field },
         h(LabelRow, { text: t(fieldKey), hint: t(fieldKey + "Hint") }),
-        h("div", { style: disabled ? Object.assign({}, s.multiBox, s.pickerOff) : s.multiBox, onClick: () => { if (!disabled) setOpen(true); } },
+        h("div", { style: disabled ? Object.assign({}, s.multiBox, s.pickerOff) : s.multiBox, onClick: () => { if (!disabled) openPanel(); } },
           chips,
           h("input", {
             ref: search,
@@ -1115,8 +1149,8 @@ window.__ModuleLoader__.load({
             style: s.multiInput,
             placeholder: selected.length === 0 ? t("skillBlockSearch") : "",
             "aria-label": t("skillBlockSearch"),
-            onFocus: () => { setOpen(true); setActive(-1); },
-            onChange: (event) => { setQuery(event.target.value); setOpen(true); setActive(-1); },
+            onFocus: () => { openPanel(); setActive(-1); },
+            onChange: (event) => { setQuery(event.target.value); openPanel(); setActive(-1); },
             onKeyDown: (event) => {
               if (event && event.key === "Backspace") {
                 const target = event.target || {}
@@ -1125,7 +1159,7 @@ window.__ModuleLoader__.load({
                 if (event.preventDefault) event.preventDefault();
                 commit(reverted.rest);
                 setQuery(reverted.name);
-                setOpen(true);
+                openPanel();
                 setActive(-1);
                 Promise.resolve().then(() => {
                   const input = search.current;
@@ -3326,6 +3360,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, useSkillCatalog };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, useSkillCatalog };
   },
 });
