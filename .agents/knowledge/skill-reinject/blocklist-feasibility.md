@@ -42,3 +42,10 @@ updated: 2026-12-20
 - 真因2（目录兜底）：SkillRegistry 的 filesystem provider 可能注册在 agent scope 层，设置页无 scope 时 `snapshot()` 读不到 user/project skill；`bro`/`unslop` 是 frontmatter `disable-model-invocation: true`（仅用户可调用，snapshot 本应包含）。修：`scanFilesystemSkills` 直接扫 `~/.dsh/skills`、`~/.agents/skills`、`<cwd>/.dsh|.agents/skills` 的 SKILL.md，`mergeSkillCatalog` 与 registry 合并（registry 优先、scan 补缺）。
 - 真实环境证据：用真实 `~/.dsh/skills` 跑 scanFilesystemSkills → 60 个 skill，含 bro、unslop。用例 529 全绿；check-doc-claims 529；check-docs 0；config-fields/icon 同步。
 - 现状：待用户在真实设置页重载插件验收。（此前第 2 轮记录里的 520 用例数已被本轮 529 取代）
+
+## 第 4 轮修（下拉展开时勾选跳动，v0.33.0-rc.2，用户 2026-12-20 验收反馈）
+- 现象：把下拉列表翻到下面点击某项，列表会跳回顶部已选那一块，而不是原地勾选。
+- 真因：`skillBlockRows` 每次渲染把「已选」重排到最前；面板展开时一次点击改变了 selected → 触发重排，被点的行与滚动位置一起弹回顶部。
+- 修法：展开时生成一次顺序快照 `order`（`skillBlockRows(skills,selected,"")` 的 name 序列），展开期间用 `orderBlockRows(rows, order)` 按快照定序——勾选只改该行 selected 状态，不改变顺序；快照未含的新行追加在后；关闭后重新展开才按「已选优先」重排。DOM 顺序稳定 + React key 不变 → 滚动不跳。
+- 验证：`client.test` 新增「an open blocklist keeps every row in place on a click; the next open re-sorts」；插件 532 全绿；check-docs / check-doc-claims 0。
+- 已发布 v0.33.0-rc.2（Pre-release，npm next 指向它、latest 仍 0.32.0）。
