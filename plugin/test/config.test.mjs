@@ -74,6 +74,7 @@ test('buildConfig clamps and coerces exactly as before', () => {
   assert.equal(buildConfig({ softGrowthCeiling: 2000.9 }).softGrowthCeiling, 2000) // floored
   assert.equal(buildConfig({ protectMessages: 'x' }).protectMessages, 0) // not a number -> default
   assert.equal(buildConfig({ softGrowthRatio: 1.5 }).softGrowthRatio, 0.3) // share out of range -> default
+  assert.equal(buildConfig({ softGrowthRatio: 0 }).softGrowthRatio, 0) // 0 = soft reminder off
   assert.equal(buildConfig({ slimSpillSkipTools: '  read  ' }).slimSpillSkipTools, '  read  ') // kept verbatim
   assert.equal(buildConfig({ summaryEffort: 'HIGH' }).summaryEffort, 'high') // lowercased
   assert.equal(buildConfig({}).summaryEffort, 'minimal')
@@ -144,6 +145,7 @@ test('the form field list covers exactly the descriptor keys', () => {
   assert.equal(fields.enabled.default, true)
   assert.equal(fields.minFoldTokens.default, '8000')
   assert.equal(fields.retainRatio.default, '16')
+  assert.equal(fields.softGrowthRatio.min, 0)
   assert.equal(fields.softGrowthRatio.default, '30')
   assert.equal(fields.halfForcedRatio.default, '60')
   assert.equal(fields.halfForcedCeiling.default, '400000')

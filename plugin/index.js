@@ -2311,8 +2311,9 @@ function delayTool({ reminder }) {
       'err smaller - an oversized stage reads as low completion and is more likely refused. percent = ' +
       'completion of the current big stage, 0-100 (100 = done, call fold instead); this is your ' +
       'estimate, not a measurement. The projected end cannot pass the half-forced reminder threshold ' +
-      'or the forced-fold / compaction-engine threshold, whichever comes first - a share that would ' +
-      'project beyond it is refused, with the smallest share that fits, so split an oversized stage and retry.',
+      'or the forced-fold / compaction-engine threshold, whichever comes first. A share that would ' +
+      'project beyond it is refused: the reply says when the next reminder will now come, how much ' +
+      'earlier that is, and the smallest share that still fits. You may split the work into a smaller stage and call delay again.',
     parameters: {
       type: 'object',
       additionalProperties: false,

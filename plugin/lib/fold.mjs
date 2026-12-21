@@ -777,7 +777,7 @@ export function renderHalfForcedNotice({ n, grown, total, window, threshold }) {
     ? ', ' + fmt(over) + ' past the ' + fmt(threshold) + '-token mark.'
     : ', at the ' + fmt(threshold) + '-token mark.'
   return 'Reminder ' + n + ' (half-forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
-    ' This is the second reminder, and scheduling is now closed - do not call delay. ' +
+    ' This is ' + (n === 1 ? 'the half-forced reminder for this cycle' : 'the second reminder') + ', and scheduling is now closed - do not call delay. ' +
     'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold. You may first save important work by calling the stash tool (its content is carried back into context after the fold), then call fold immediately and carry on with your work. ' +
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
@@ -846,13 +846,14 @@ export function delayRefusal(kind, info) {
   switch (kind) {
     case 'disabled': return 'The plugin is disabled.'
     case 'too-early': return 'No reminder has fired yet this cycle - keep working; when the soft reminder comes, answer it with fold or delay.'
+    case 'no-soft': return 'This cycle has no soft reminder - the half-forced reminder is the first one, so there is no delay to schedule. Keep working; fold when the stage is done.'
     case 'escalated': return 'The half-forced reminder has already fired for this cycle - fold now; scheduling is no longer available until after the next fold.'
     case 'once': return 'You have already scheduled this cycle - the next reminder is fixed; fold now if the stage is finished.'
     case 'done': return '100% means the stage is done - call fold now.'
     case 'zero': return '0% cannot project the stage length - give an estimate of 1-100, or fold if the stage is actually done.'
     case 'no-growth': return 'Nothing has accumulated since the last fold to project the stage - keep working.'
     case 'no-baseline': return 'No growth baseline for this session yet.'
-    case 'over-ceiling': return 'Projecting that share would put the next reminder at ~' + fmt(d.landing) + ' tokens - past the ~' + fmt(d.thresholdAbs) + '-token ceiling (' + ceilingText(d) + '). You are at ~' + fmt(d.currentAbs) + ' tokens in context (' + fmt(d.grown) + ' grown on a ' + fmt(d.baseline) + ' baseline), so report ' + d.minPercent + '%-99% of the big stage done (100% means the stage is finished - call fold instead); anything lower projects a longer stage. Split the work into a smaller stage and call delay again.'
+    case 'over-ceiling': return 'Delay not recorded: projecting that share would put the next reminder at ~' + fmt(d.landing) + ' tokens - past the ~' + fmt(d.thresholdAbs) + '-token ceiling (' + ceilingText(d) + '). You are at ~' + fmt(d.currentAbs) + ' tokens in context. The next reminder will instead come at ~' + fmt(d.nextAbs) + ' tokens in context, ~' + fmt(d.diff) + ' tokens earlier than the ~' + fmt(d.landing) + ' tokens your share projected. A share of ' + d.minPercent + '%-99% would still fit below the ceiling; 100% means the stage is finished - call fold instead. You may split the work into a smaller stage and call delay again.'
     case 'over-ceiling-past': return 'The next reminder cannot be scheduled inside the ~' + fmt(d.thresholdAbs) + '-token ceiling (' + ceilingText(d) + '): you have already grown ~' + fmt(d.grown) + ' tokens on a ' + fmt(d.baseline) + ' baseline (~' + fmt(d.currentAbs) + ' tokens in context), and no completion share keeps the reminder before the ceiling. Fold now.'
     default: return 'delay cannot schedule right now.'
   }

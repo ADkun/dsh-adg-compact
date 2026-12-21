@@ -460,7 +460,7 @@ const TOOL_CONTRACTS = {
     }
   },
   delay: {
-    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work - the smallest chunk that still makes a clean checkpoint (say, one function changed with its test, not a whole module or a single edit). It ends where you would no longer need its middle steps verbatim; a handoff to someone else would suffice. When unsure, err smaller - an oversized stage reads as low completion and is more likely refused. percent = completion of the current big stage, 0-100 (100 = done, call fold instead); this is your estimate, not a measurement. The projected end cannot pass the half-forced reminder threshold or the forced-fold / compaction-engine threshold, whichever comes first - a share that would project beyond it is refused, with the smallest share that fits, so split an oversized stage and retry.',
+    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work - the smallest chunk that still makes a clean checkpoint (say, one function changed with its test, not a whole module or a single edit). It ends where you would no longer need its middle steps verbatim; a handoff to someone else would suffice. When unsure, err smaller - an oversized stage reads as low completion and is more likely refused. percent = completion of the current big stage, 0-100 (100 = done, call fold instead); this is your estimate, not a measurement. The projected end cannot pass the half-forced reminder threshold or the forced-fold / compaction-engine threshold, whichever comes first. A share that would project beyond it is refused: the reply says when the next reminder will now come, how much earlier that is, and the smallest share that still fits. You may split the work into a smaller stage and call delay again.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1739,6 +1739,26 @@ test('by default the half-forced rung is 60% of the window, capped at 400k', asy
   assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Reminder 2 \(half-forced\):/)
 })
 
+test('softGrowthRatio 0 starts the ladder at a half-forced Reminder 1 with no delay', async (t) => {
+  const readings = { tokens: 1000, window: 300000 }
+  // T1 is off; halfForcedRatio 0.1 -> T2 = 30,000; stepOf(T2) = 30,000.
+  const { handlers, tools } = mount(t, { softGrowthRatio: 0, halfForcedRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
+  const agent = { session: { surface: { nodes: [] } } }
+  await settle(handlers, agent)
+  readings.tokens = 1000 + 29999
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'the zero soft threshold is off, not an 8k floor')
+  readings.tokens = 1000 + 30000
+  const first = (await settle(handlers, agent)).messages[0].content[0].text
+  assert.match(first, /Reminder 1 \(half-forced\):/)
+  assert.doesNotMatch(first, /Soft reminder/)
+  assert.doesNotMatch(first, /second reminder/i)
+  const d = await tools.get('delay').execute({ percent: 50 }, { agent })
+  assert.equal(d.recorded, false)
+  assert.match(d.detail, /no soft reminder/i)
+  readings.tokens = 1000 + 60000
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Reminder 2 \(forced\):/)
+})
+
 test('delay after the second rung reports scheduling is closed', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
   const { handlers, tools } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
@@ -1766,6 +1786,9 @@ test('delay refuses a projection past the forced-fold / engine ceiling, and a fi
   assert.equal(over.recorded, false)
   assert.match(over.detail, /ceiling/)
   assert.match(over.detail, /17%-99%/)
+  assert.match(over.detail, /instead come at ~61,000 tokens in context, ~330,000 tokens earlier/)
+  assert.match(over.detail, /You may split the work into a smaller stage and call delay again\./)
+  assert.doesNotMatch(over.detail, /grown on a .* baseline/)
   const ok = await tools.get('delay').execute({ percent: 25 }, { agent })
   assert.equal(ok.recorded, true)
   assert.equal(ok.next_threshold, 156000)                     // 39,000*100/25

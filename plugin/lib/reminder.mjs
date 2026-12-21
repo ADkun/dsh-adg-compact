@@ -13,15 +13,16 @@
  *   reset(session)        -> void
  *
  * The ladder (all thresholds are "grown" = current tokens - baseline):
- *   1st reminder  soft        at T1 = softFirstThreshold(window)
- *   2nd reminder  half-forced at halfForcedRung(window, T1) when that is a real
- *                             rung above T1, else T1 + step; a delay may pull it
- *                             earlier, never later
- *   3rd+ reminder forced      each further + step
- * delay is allowed at most once per cycle, only before the 2nd reminder, and its
- * projected landing may not reach past the 2nd rung or the forced-fold / engine
- * ceiling; after the 2nd reminder it is refused. Any fold re-anchors the baseline
- * and clears the ladder.
+ *   first rung  soft        at T1 = softFirstThreshold(window) when T1 > 0 and
+ *                           T1 < T2; a T1 of 0 turns the soft reminder off
+ *   first rung  half-forced at T2 = halfForcedRung(window) when T1 is off or not
+ *                           earlier than T2 (T2 > 0 is always a rung)
+ *   next rung   half-forced at T2 when it did not lead, else the first + step
+ *   3rd+        forced      each further + step from the opening rung
+ * delay is allowed at most once per cycle, only after a soft reminder (a cycle
+ * with no soft reminder has no delay), and its projected landing may not reach
+ * past T2 or the forced-fold / engine ceiling; otherwise it is refused. Any fold
+ * re-anchors the baseline and clears the ladder.
  *
  * When the window is unknown (measure returns window 0 - some routes do not
  * publish a context size), every ratio falls back to its absolute ceiling:
@@ -195,12 +196,13 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
   }
 
   // -------------------------------------------------------------------- ladder
-  // One anchor (the soft first threshold) and one step. The first reminder fires
-  // soft; the second (half-forced) one is the configured rung when that is a real
-  // one, else the natural one step on, and a delay can only pull it earlier; from
-  // the second on, each further step of growth fires the next, firmer rung.
+  // Two thresholds and one step. A configured T2 is always a rung: when T1 is on
+  // and earlier, the first reminder is soft at T1 and the second is the half-forced
+  // T2; otherwise (T1 off or T1 >= T2) the first reminder is already half-forced
+  // at T2. After the opening rung, every step of growth fires the next, firmer rung.
 
   function softFirstThreshold(window) {
+    if (!(Number(cfg.softGrowthRatio) > 0)) return 0 // 0 turns the soft reminder off
     const share = window > 0 ? Math.round(window * cfg.softGrowthRatio) : 0
     const cap = share > 0 ? Math.min(cfg.softGrowthCeiling, share) : cfg.softGrowthCeiling
     return Math.max(cfg.minFoldTokens, cap)
@@ -241,17 +243,14 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
   }
 
   /**
-   * The configured half-forced threshold - the ladder's second rung - in the same
-   * "grown" currency as the rest of it; 0 means no real second rung is configured.
-   *
-   * A rung at or below the soft first threshold is not a rung: it would fire with or
-   * before the soft reminder, so a value that small reads as unset and the ladder keeps
-   * its natural one-step rung. Otherwise the window share and the token ceiling combine
-   * as the soft threshold's do: the smaller of the two wins, each 0 = not participating,
-   * an unknown window falls back to the absolute ceiling, and the floor is the minimum
-   * foldable size.
+   * The configured half-forced threshold in the same "grown" currency as the rest
+   * of the ladder. A value > 0 is always a rung: T1 can only come earlier, never
+   * push T2 away. The window share and the token ceiling combine as the soft
+   * threshold's do: the smaller of the two wins, each 0 = not participating, an
+   * unknown window falls back to the absolute ceiling, and the floor is the
+   * minimum foldable size.
    */
-  function halfForcedRung(window, first) {
+  function halfForcedRung(window) {
     const ratio = Number(cfg.halfForcedRatio) || 0
     const ceiling = Number(cfg.halfForcedCeiling) || 0
     if (ratio <= 0 && ceiling <= 0) return 0
@@ -260,22 +259,38 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     if (share > 0 && ceiling > 0) base = Math.min(share, ceiling)
     else if (share > 0) base = share
     else if (ceiling > 0) base = ceiling
-    const rung = Math.max(1, Math.max(cfg.minFoldTokens, base))
-    return rung > first ? rung : 0
+    return Math.max(1, Math.max(cfg.minFoldTokens, base))
+  }
+
+  /**
+   * The rung that opens this cycle and its kind: soft when its threshold is on and
+   * earlier, otherwise the configured half-forced rung. undefined = the ladder is
+   * off (no soft and no half-forced threshold).
+   */
+  function firstRung(window) {
+    const soft = softFirstThreshold(window)
+    const half = halfForcedRung(window)
+    if (soft > 0 && (half <= 0 || soft < half)) return { threshold: soft, kind: 'soft' }
+    if (half > 0) return { threshold: half, kind: 'half' }
+    return undefined
   }
 
   /** The "grown" value at which the next reminder fires. */
   function nextTarget(state, window) {
     if (state.next !== null && state.next !== undefined) return Number(state.next)
-    const first = softFirstThreshold(window)
-    const step = stepOf(first)
+    const opener = firstRung(window)
+    if (!opener) return 0
+    const step = stepOf(opener.threshold)
     const notices = Number(state.notices) || 0
-    if (!notices) return first
+    if (!notices) return opener.threshold
     if (notices === 1) {
-      const rung = halfForcedRung(window, first)
-      return rung > 0 ? rung : first + step
+      if (opener.kind === 'soft') {
+        const rung = halfForcedRung(window)
+        return rung > 0 ? rung : opener.threshold + step
+      }
+      return opener.threshold + step
     }
-    const base = Number(state.threshold) > 0 ? Number(state.threshold) : first
+    const base = Number(state.threshold) > 0 ? Number(state.threshold) : opener.threshold
     return base + step
   }
 
@@ -298,6 +313,8 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
       if (window > 0 && tokens / window >= cfg.forceFoldAt) return undefined
       const state = cache.get(session)
       if (!state) return undefined
+      const opener = firstRung(window)
+      if (!opener) return undefined
       const grown = tokens - Number(state.tokens || 0)
       const target = nextTarget(state, window)
       if (grown < target) return undefined
@@ -306,8 +323,8 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
       state.threshold = target
       state.next = null
       await persist(session)
-      if (n === 1) return { text: renderSoftNotice({ n, grown, total: tokens, window }), form: 'soft-notice' }
-      if (n === 2) return { text: renderHalfForcedNotice({ n, grown, total: tokens, window, threshold: target }), form: 'notice' }
+      if (n === 1 && opener.kind === 'soft') return { text: renderSoftNotice({ n, grown, total: tokens, window }), form: 'soft-notice' }
+      if (n === 1 || (n === 2 && opener.kind === 'soft')) return { text: renderHalfForcedNotice({ n, grown, total: tokens, window, threshold: target }), form: 'notice' }
       return { text: renderForcedNotice({ n, grown, total: tokens, window, threshold: target }), form: 'notice' }
     } catch (error) {
       log('growth notice skipped: ' + messageOf(error))
@@ -317,10 +334,11 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
 
   /**
    * The model's lever: report how far the current big stage has gone (percent
-   * 1-100) and re-time the SECOND reminder to the projected stage end
-   * (grown * 100 / percent). Effective at most once per cycle, only before the
-   * second reminder fires; afterwards it is refused so the ladder cannot be
-   * delayed forever. p=100 means done (fold), p=0 cannot project. A projection
+   * 1-100) and re-time the half-forced reminder to the projected stage end
+   * (grown * 100 / percent). Effective at most once per cycle, only after a soft
+   * reminder and before the half-forced one fires; a cycle with no soft reminder
+   * has no delay, and afterwards it is refused so the ladder cannot be delayed
+   * forever. p=100 means done (fold), p=0 cannot project. A projection
    * that would reach past the reminder ceiling - the configured half-forced rung, or
    * the smaller of the forced-fold and compaction-engine shares of the window - is
    * refused with the completion share that would fit: never silently clamped, so the
@@ -338,6 +356,7 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     }
     const state = cache.get(session)
     if (!state) return { recorded: false, percent: p, detail: delayRefusal('no-baseline') }
+    if (firstRung(Number(state.window) || 0)?.kind !== 'soft') return { recorded: false, percent: p, detail: delayRefusal('no-soft') }
     if ((Number(state.notices) || 0) >= 2) return { recorded: false, percent: p, detail: delayRefusal('escalated') }
     if (state.delayed) return { recorded: false, percent: p, detail: delayRefusal('once') }
     if (p === 100) return { recorded: false, percent: 100, detail: delayRefusal('done') }
@@ -359,13 +378,15 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     // the one delay, so a stage that does fit can retry.
     const window = Number(m.window) || 0
     const baseline = Math.max(0, Number(state.tokens || 0))
-    const t2 = halfForcedRung(window, softFirstThreshold(window))
+    const t2 = halfForcedRung(window)
     const occupancy = delayCeiling(window)
     let thresholdAbs = t2 > 0 ? baseline + t2 : 0
     if (occupancy > 0 && (thresholdAbs === 0 || occupancy < thresholdAbs)) thresholdAbs = occupancy
     if (thresholdAbs > 0) {
       const limitGrown = thresholdAbs - baseline // exclusive: baseline + next must stay < thresholdAbs
       if (next >= limitGrown) {
+        const nextGrown = Number(nextTarget(state, window)) || 0
+        const nextAbs = baseline + nextGrown
         const common = {
           grown,
           baseline,
@@ -375,6 +396,9 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
           window,
           forcePercent: Math.round((Number(cfg.forceFoldAt) || 0) * 100),
           enginePercent: Math.round((Number(cfg.thresholdRatio) || 0) * 100),
+          nextGrown,
+          nextAbs,
+          diff: baseline + next - nextAbs,
         }
         const minPercent = minShareToFit(grown, limitGrown)
         if (minPercent >= 1 && minPercent <= 99) {

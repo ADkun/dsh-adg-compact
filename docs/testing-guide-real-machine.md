@@ -49,5 +49,5 @@ zstd -dc "$S" | grep -o 'b<id>' | head -1                               # 块号
 独立 headless 实例 `adgtry` 折了 6 条消息、`4,295 → 350` token、块 `b7fea1efc36`；随后 `--session-id session-9fb9b064-…` 复开答出 `RESUMED`（加载+续接通过）。日志解压后 `compaction/start` / `compaction/summary` / `compaction/end` 各一，`compact-checkpoint` 在。
 
 ## 注意
-- 踩过的坑：overlay 用非法值（如 `softGrowthRatio: 0.0002` < 下限 0.01）会让整个插件条目不激活（平台 schema 校验只 warning）；调参必须用合法值。
+- 踩过的坑（当时 `softGrowthRatio` 下限是 0.01；2026-12-21 起下限为 0，0 即关）：overlay 用非法值（如 `softGrowthRatio: 0.0002` < 当时的下限 0.01）会让整个插件条目不激活（平台 schema 校验只 warning）；调参必须用合法值。
 - 这是 [人] 项；自动化的对应物是 `fold-e2e`（用平台校验器）与 `adgc selftest`。
