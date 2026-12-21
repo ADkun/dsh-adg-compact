@@ -19,7 +19,7 @@
 | `skill-reinject` | 3 | 2026-12-20 | `knowledge/skill-reinject/` |
 | `stash-reinject` | 1 | 2026-12-20 | `knowledge/stash-reinject.md` |
 | `tool-limit` | 1 | 2026-12-16 | `knowledge/dead-links-and-hidden-greps.md` |
-| `verification` | 1 | 2026-12-18 | `knowledge/client-ui-verification-route.md` |
+| `verification` | 2 | 2026-12-22 | `knowledge/verification/` |
 
 ## findings
 
