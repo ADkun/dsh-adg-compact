@@ -12,7 +12,6 @@ import {
   readSurface,
   renderForcedNotice,
   renderHalfForcedNotice,
-  renderHalfForcedFirst,
   renderSoftNotice,
   delayText,
   formatImageList,
@@ -347,10 +346,6 @@ test('a reminder is a checkpoint, never an ending', () => {
   assert.match(voices[0][1], /finished \(you may first save important work by calling the stash tool, which carries it back after the fold\), or call delay/)
   assert.match(voices[1][1], /called fold\. You may first save important work by calling the stash tool \(its content is carried back into context after the fold\), then call fold immediately/)
   assert.match(voices[2][1], /not before\. You may first save important work by calling the stash tool — its content is carried back into context after the fold\. Anything you fold/)
-  assert.match(
-    renderHalfForcedFirst({ grown: 45000, total: 80000, window: 300000, threshold: 45000 }),
-    /called fold\. You may first save important work by calling the stash tool \(its content is carried back into context after the fold\), then call fold immediately/,
-  )
 })
 
 test('language follows the text, in the kernel\'s own words', () => {

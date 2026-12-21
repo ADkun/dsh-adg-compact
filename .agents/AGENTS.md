@@ -14,6 +14,7 @@
 | `prompt-cost` | 1 | 2026-12-16 | `knowledge/instruction-diff-cost-threshold.md` |
 | `prompt-wording` | 1 | 2026-12-17 | `knowledge/fold-prompt-wording.md` |
 | `release` | 3 | 2026-12-16 | `knowledge/release/` |
+| `reminders` | 1 | 2026-12-21 | `knowledge/half-forced-rung.md` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |
 | `skill-reinject` | 3 | 2026-12-20 | `knowledge/skill-reinject/` |
 | `stash-reinject` | 1 | 2026-12-20 | `knowledge/stash-reinject.md` |

@@ -36,10 +36,14 @@ export const CONFIG_KEYS = [
   { key: 'protectMessages', kind: 'number', default: 0, min: 0, group: 'advanced' },
   { key: 'minFoldTokens', kind: 'number', default: 8000, min: 100, group: 'folding' },
   { key: 'noticeStep', kind: 'number', default: 0, min: 0, group: 'advanced' },
-  { key: 'halfForcedRatio', kind: 'percent', default: 0, min: 0, max: 1, group: 'advanced' },
-  { key: 'halfForcedCeiling', kind: 'number', default: 0, min: 0, group: 'advanced' },
   { key: 'softGrowthRatio', kind: 'percent', default: 0.4, min: 0.01, max: 1, group: 'folding' },
   { key: 'softGrowthCeiling', kind: 'number', default: 100000, min: 1000, group: 'folding' },
+  // The last reminder before the plugin's own forced fold at forceFoldAt: the
+  // ladder's second rung, a normal knob (0/0 = no rung configured, the natural
+  // one-step rung applies). A rung at or below the soft first threshold is not a
+  // rung, so a small value reads as unset.
+  { key: 'halfForcedRatio', kind: 'percent', default: 0, min: 0, max: 1, group: 'folding' },
+  { key: 'halfForcedCeiling', kind: 'number', default: 0, min: 0, group: 'folding' },
   { key: 'forceFoldAt', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'folding' },
   { key: 'thresholdRatio', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'advanced' },
   { key: 'retainRatio', kind: 'percent', default: 0.16, min: 0.01, max: 1, group: 'advanced' },

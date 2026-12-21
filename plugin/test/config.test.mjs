@@ -47,7 +47,9 @@ test('DEFAULTS is derived one value per key', () => {
 
 test('the knobs nobody touches by default live in the advanced group', () => {
   const groups = Object.fromEntries(clientGroups().map((group) => [group.label, group.fields.map((field) => field.key)]))
-  assert.deepEqual(groups.advanced, ['protectMessages', 'noticeStep', 'halfForcedRatio', 'halfForcedCeiling', 'thresholdRatio', 'retainRatio', 'instructionDiff', 'instructionResyncEvery'])
+  assert.deepEqual(groups.advanced, ['protectMessages', 'noticeStep', 'thresholdRatio', 'retainRatio', 'instructionDiff', 'instructionResyncEvery'])
+  // The half-forced rung is a normal folding knob, next to the thresholds it works with.
+  assert.deepEqual(groups.folding, ['minFoldTokens', 'softGrowthRatio', 'softGrowthCeiling', 'halfForcedRatio', 'halfForcedCeiling', 'forceFoldAt', 'noteLanguage', 'summaryBudgetPercent'])
   assert.deepEqual(groups.idle, ['idleFoldMode', 'idleFoldAfterMinutes', 'idleFoldWarmTrigger', 'idleFoldIncludeSubagents', 'summaryModel', 'summaryEffort'])
   assert.ok(!groups.folding.includes('noticeStep'), 'the re-remind step left the folding group')
   assert.ok(!groups.folding.includes('retainRatio'), 'the retained tail share left the folding group')

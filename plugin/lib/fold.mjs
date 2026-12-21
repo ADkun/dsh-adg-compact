@@ -782,20 +782,6 @@ export function renderHalfForcedNotice({ n, grown, total, window, threshold }) {
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
-export function renderHalfForcedFirst({ grown, total, window, threshold }) {
-  const share = window > 0
-    ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
-    : ''
-  const over = Math.max(0, grown - threshold)
-  const mark = over > 0
-    ? ', ' + fmt(over) + ' past the ' + fmt(threshold) + '-token mark.'
-    : ', at the ' + fmt(threshold) + '-token mark.'
-  return 'Reminder 1 (half-forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
-    ' Soft reminders are off because a fixed half-forced threshold is configured, so scheduling is closed - do not call delay. ' +
-    'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold. You may first save important work by calling the stash tool (its content is carried back into context after the fold), then call fold immediately and carry on with your work. ' +
-    'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
-}
-
 export function renderForcedNotice({ n, grown, total, window, threshold }) {
   const share = window > 0
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
@@ -839,8 +825,21 @@ export function delayText({ percent, grown, next }) {
 }
 
 /**
- * What `delay` says when it cannot schedule the next soft reminder. One home for the
- * wording, next to delayText: the reminder module decides when to refuse, this says how.
+ * The ceiling a delay landing had to stay below, named: the configured half-forced
+ * rung when one is set, and the occupancy where the forced fold or the compaction
+ * engine takes over. Whichever binds is the first of them.
+ */
+function ceilingText(d) {
+  const parts = []
+  if (d.halfTokens > 0) parts.push('the half-forced reminder threshold at ~' + fmt(d.halfTokens) + ' tokens')
+  if (d.window > 0) parts.push('the forced fold at ' + d.forcePercent + '% and the compaction engine at ' + d.enginePercent + '% of the ' + fmt(d.window) + '-token window')
+  return parts.length > 1 ? 'the first of ' + parts.join(', ') : parts[0]
+}
+
+/**
+ * What `delay` says when it cannot schedule the next half-forced reminder. One home
+ * for the wording, next to delayText: the reminder module decides when to refuse,
+ * this says how.
  */
 export function delayRefusal(kind, info) {
   const d = info || {}
@@ -849,13 +848,12 @@ export function delayRefusal(kind, info) {
     case 'too-early': return 'No reminder has fired yet this cycle - keep working; when the soft reminder comes, answer it with fold or delay.'
     case 'escalated': return 'The half-forced reminder has already fired for this cycle - fold now; scheduling is no longer available until after the next fold.'
     case 'once': return 'You have already scheduled this cycle - the next reminder is fixed; fold now if the stage is finished.'
-    case 'fixed-half': return 'A fixed half-forced threshold is configured, so there is no soft reminder to schedule - fold now if the stage is done.'
     case 'done': return '100% means the stage is done - call fold now.'
     case 'zero': return '0% cannot project the stage length - give an estimate of 1-100, or fold if the stage is actually done.'
     case 'no-growth': return 'Nothing has accumulated since the last fold to project the stage - keep working.'
     case 'no-baseline': return 'No growth baseline for this session yet.'
-    case 'over-ceiling': return 'Projecting that share would put the next reminder at ~' + fmt(d.landing) + ' tokens - past the ~' + fmt(d.thresholdAbs) + '-token ceiling (the smaller of the forced-fold ' + d.forcePercent + '% and compaction-engine ' + d.enginePercent + '% of the ' + fmt(d.window) + '-token window). You are at ~' + fmt(d.currentAbs) + ' tokens in context (' + fmt(d.grown) + ' grown on a ' + fmt(d.baseline) + ' baseline), so report ' + d.minPercent + '%-99% of the big stage done (100% means the stage is finished - call fold instead); anything lower projects a longer stage. Split the work into a smaller stage and call delay again.'
-    case 'over-ceiling-past': return 'The next reminder cannot be scheduled inside the ~' + fmt(d.thresholdAbs) + '-token ceiling (the smaller of the forced-fold ' + d.forcePercent + '% and compaction-engine ' + d.enginePercent + '% of the ' + fmt(d.window) + '-token window): you have already grown ~' + fmt(d.grown) + ' tokens on a ' + fmt(d.baseline) + ' baseline (~' + fmt(d.currentAbs) + ' tokens in context), and no completion share keeps the reminder before the ceiling. Fold now.'
+    case 'over-ceiling': return 'Projecting that share would put the next reminder at ~' + fmt(d.landing) + ' tokens - past the ~' + fmt(d.thresholdAbs) + '-token ceiling (' + ceilingText(d) + '). You are at ~' + fmt(d.currentAbs) + ' tokens in context (' + fmt(d.grown) + ' grown on a ' + fmt(d.baseline) + ' baseline), so report ' + d.minPercent + '%-99% of the big stage done (100% means the stage is finished - call fold instead); anything lower projects a longer stage. Split the work into a smaller stage and call delay again.'
+    case 'over-ceiling-past': return 'The next reminder cannot be scheduled inside the ~' + fmt(d.thresholdAbs) + '-token ceiling (' + ceilingText(d) + '): you have already grown ~' + fmt(d.grown) + ' tokens on a ' + fmt(d.baseline) + ' baseline (~' + fmt(d.currentAbs) + ' tokens in context), and no completion share keeps the reminder before the ceiling. Fold now.'
     default: return 'delay cannot schedule right now.'
   }
 }

@@ -460,7 +460,7 @@ const TOOL_CONTRACTS = {
     }
   },
   delay: {
-    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work - the smallest chunk that still makes a clean checkpoint (say, one function changed with its test, not a whole module or a single edit). It ends where you would no longer need its middle steps verbatim; a handoff to someone else would suffice. When unsure, err smaller - an oversized stage reads as low completion and is more likely refused. percent = completion of the current big stage, 0-100 (100 = done, call fold instead); this is your estimate, not a measurement. The projected end cannot pass the forced-fold / compaction-engine threshold - a share that would project beyond it is refused, with the smallest share that fits, so split an oversized stage and retry.',
+    description: 'Estimate how far the CURRENT big stage has progressed, so the SECOND (half-forced) reminder can land at its projected end - you may schedule this only once per fold cycle. A big stage is one coherent unit of work - the smallest chunk that still makes a clean checkpoint (say, one function changed with its test, not a whole module or a single edit). It ends where you would no longer need its middle steps verbatim; a handoff to someone else would suffice. When unsure, err smaller - an oversized stage reads as low completion and is more likely refused. percent = completion of the current big stage, 0-100 (100 = done, call fold instead); this is your estimate, not a measurement. The projected end cannot pass the half-forced reminder threshold or the forced-fold / compaction-engine threshold, whichever comes first - a share that would project beyond it is refused, with the smallest share that fits, so split an oversized stage and retry.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1676,6 +1676,29 @@ test('the half-forced rung closes scheduling for the rest of the cycle', async (
   const blocked = await tools.get('delay').execute({ percent: 50 }, { agent })
   assert.equal(blocked.recorded, false)
   assert.match(blocked.detail, /half-forced reminder has already fired/)
+})
+
+test('a configured half-forced threshold is the second rung, and delay can only pull it earlier', async (t) => {
+  const readings = { tokens: 1000, window: 300000 }
+  // softGrowthRatio 0.1 -> T1 = 30,000; halfForcedRatio 0.5 -> the rung is 150,000.
+  const { handlers, tools } = mount(t, { softGrowthRatio: 0.1, halfForcedRatio: 0.5 }, { tokenMeter: fakeMeter(readings) })
+  const agent = { session: { surface: { nodes: [] } } }
+  await settle(handlers, agent)
+  readings.tokens = 31000
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Soft reminder 1:/)
+  readings.tokens = 61000                                      // grown 60,000
+  const over = await tools.get('delay').execute({ percent: 30 }, { agent }) // lands at 200,000, past the rung
+  assert.equal(over.recorded, false)
+  assert.match(over.detail, /half-forced reminder threshold/)
+  assert.match(over.detail, /41%-99%/)
+  const ok = await tools.get('delay').execute({ percent: 50 }, { agent })    // next 120,000: earlier than the rung
+  assert.equal(ok.recorded, true)
+  assert.equal(ok.next_threshold, 120000)
+  readings.tokens = 1000 + 121000
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Reminder 2 \(half-forced\):/)
+  const late = await tools.get('delay').execute({ percent: 50 }, { agent })
+  assert.equal(late.recorded, false)
+  assert.match(late.detail, /half-forced reminder has already fired/)
 })
 
 test('by default the soft rung is 40% of the window, still capped at 100k', async (t) => {

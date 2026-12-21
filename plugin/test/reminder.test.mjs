@@ -6,6 +6,7 @@ const baseCfg = {
   enabled: true, noticeStep: 0,
   softGrowthRatio: 0.1, softGrowthCeiling: 100000,
   forceFoldAt: 0.8, minFoldTokens: 8000,
+  halfForcedRatio: 0, halfForcedCeiling: 0,
 }
 
 // The reminder module is a deep module: tests drive its three-intent interface
@@ -245,41 +246,84 @@ test('delay before the soft reminder has fired is refused', async () => {
   assert.match(d.detail, /No reminder has fired yet/)
 })
 
-test('a configured half-forced threshold skips the soft rung and refuses delay', async () => {
-  // window 300k, ratio 5% -> T2 = max(minFoldTokens 8000, 15000) = 15000
-  const m = mount({ halfForcedRatio: 0.05 })
-  m.set(10000)
-  assert.equal(await m.reminder.advance(m.session), undefined, 'seed')
-  m.set(10000 + 14999)
-  assert.equal(await m.reminder.advance(m.session), undefined, 'under T2 stays silent - and never a soft rung')
-  m.set(10000 + 15000)
-  const first = await m.reminder.advance(m.session)
-  assert.equal(first.form, 'notice', 'the first reminder is half-forced, not soft')
-  assert.match(first.text, /Reminder 1 \(half-forced\):/)
-  assert.match(first.text, /Soft reminders are off/)
-  const d = await m.reminder.delay(m.session, 50)
-  assert.equal(d.recorded, false)
-  assert.match(d.detail, /fixed half-forced threshold/)
-  // the next forced rung is one T2 further on (step = round(T2) = 15000)
-  m.set(10000 + 29999)
-  assert.equal(await m.reminder.advance(m.session), undefined)
+test('a configured half-forced threshold is the second rung, and the step carries on from it', async () => {
+  // window 300k, ratio 50% -> T2 = 150,000; T1 = 30,000, step = 30,000.
+  const m = mount({ halfForcedRatio: 0.5 })
+  m.set(10000); await m.reminder.advance(m.session) // seed
   m.set(10000 + 30000)
-  const next = await m.reminder.advance(m.session)
-  assert.equal(next.form, 'notice')
-  assert.match(next.text, /Reminder 2 \(forced\):/)
+  assert.equal((await m.reminder.advance(m.session)).form, 'soft-notice', 'the soft rung still comes first')
+  m.set(10000 + 149999)
+  assert.equal(await m.reminder.advance(m.session), undefined, 'under the rung stays silent, never at T1 + step')
+  m.set(10000 + 150000)
+  const half = await m.reminder.advance(m.session)
+  assert.equal(half.form, 'notice', 'the second reminder is the configured half-forced rung')
+  assert.match(half.text, /Reminder 2 \(half-forced\):/)
+  m.set(10000 + 179999)
+  assert.equal(await m.reminder.advance(m.session), undefined)
+  m.set(10000 + 180000)
+  const forced = await m.reminder.advance(m.session)
+  assert.match(forced.text, /Reminder 3 \(forced\):/, 'one step past the rung is forced')
 })
 
-test('a half-forced ceiling alone is an absolute threshold when the window is unknown', async () => {
-  const m = mount({ halfForcedCeiling: 20000 })
+test('a delay landing below the half-forced threshold replaces it for the cycle', async () => {
+  // T2 = 50% of 300k = 150,000; the occupancy ceiling is 80% = 240,000 and does not bind.
+  const m = mount({ halfForcedRatio: 0.5 })
+  m.set(10000); await m.reminder.advance(m.session)          // seed, baseline 10,000
+  m.set(10000 + 30000); await m.reminder.advance(m.session)  // soft (grown 30,000)
+  m.set(10000 + 60000)                                        // grown 60,000
+  const over = await m.reminder.delay(m.session, 30)          // 60,000*100/30 = 200,000 > 150,000
+  assert.equal(over.recorded, false)
+  assert.match(over.detail, /41%-99%/)
+  assert.match(over.detail, /half-forced reminder threshold/)
+  const ok = await m.reminder.delay(m.session, 50)            // next 120,000: earlier than the rung
+  assert.equal(ok.recorded, true)
+  assert.equal(ok.next_threshold, 120000)
+  m.set(10000 + 119999)
+  assert.equal(await m.reminder.advance(m.session), undefined)
+  m.set(10000 + 120000)
+  assert.match((await m.reminder.advance(m.session)).text, /Reminder 2 \(half-forced\):/, 'the delay replaces the rung')
+  m.set(10000 + 149999)
+  assert.equal(await m.reminder.advance(m.session), undefined, 'the configured rung itself no longer fires')
+  m.set(10000 + 150000)
+  assert.match((await m.reminder.advance(m.session)).text, /Reminder 3 \(forced\):/, 'one step past the landing')
+  const after = await m.reminder.delay(m.session, 50)
+  assert.equal(after.recorded, false)
+  assert.match(after.detail, /half-forced reminder has already fired/)
+})
+
+test('a half-forced threshold at or below the soft one is not a rung', async () => {
+  // ratio 5% = 15,000, at or below T1 = 30,000: no second rung, so the ladder keeps
+  // its natural T1 + step and delay is an ordinary lever again.
+  const a = mount({ halfForcedRatio: 0.05 })
+  a.set(10000); await a.reminder.advance(a.session) // seed
+  a.set(10000 + 30000)
+  assert.equal((await a.reminder.advance(a.session)).form, 'soft-notice')
+  a.set(10000 + 60000)
+  assert.match((await a.reminder.advance(a.session)).text, /Reminder 2 \(half-forced\):/, 'T1 + step is the second rung')
+  a.set(10000 + 90000)
+  assert.match((await a.reminder.advance(a.session)).text, /Reminder 3 \(forced\):/)
+  const b = mount({ halfForcedRatio: 0.05 })
+  b.set(10000); await b.reminder.advance(b.session)
+  b.set(10000 + 30000); await b.reminder.advance(b.session) // soft
+  b.set(10000 + 40000)                                       // grown 40,000
+  const d = await b.reminder.delay(b.session, 50)
+  assert.equal(d.recorded, true, 'a value that is not a rung never refuses delay')
+  assert.equal(d.next_threshold, 80000)
+})
+
+test('a half-forced ceiling alone is the rung when the window is unknown', async () => {
+  // window 0 -> T1 = softGrowthCeiling = 20,000; the rung is the absolute 50,000.
+  const m = mount({ softGrowthCeiling: 20000, halfForcedCeiling: 50000 })
   m.metrics.window = 0
-  m.set(5000)
-  assert.equal(await m.reminder.advance(m.session), undefined)
-  m.set(5000 + 19999)
-  assert.equal(await m.reminder.advance(m.session), undefined)
+  m.set(5000); await m.reminder.advance(m.session) // seed
   m.set(5000 + 20000)
-  const first = await m.reminder.advance(m.session)
-  assert.equal(first.form, 'notice')
-  assert.match(first.text, /Reminder 1 \(half-forced\):/)
+  assert.equal((await m.reminder.advance(m.session)).form, 'soft-notice', 'T1 is the soft ceiling')
+  m.set(5000 + 30000)                                        // grown 30,000
+  const over = await m.reminder.delay(m.session, 50)          // next 60,000 >= 50,000 of growth
+  assert.equal(over.recorded, false)
+  assert.match(over.detail, /61%-99%/)
+  m.set(5000 + 50000)
+  assert.match((await m.reminder.advance(m.session)).text, /Reminder 2 \(half-forced\):/, 'the ceiling alone is the rung')
 })
 
 test('a fresh session does not seed a zero baseline before the request envelope is priced', async () => {

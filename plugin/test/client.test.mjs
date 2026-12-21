@@ -830,6 +830,7 @@ test('the advanced block starts collapsed and holds the knobs nobody touches', (
   const collapsed = renderToText(render()).join('')
   assert.match(collapsed, /advanced/, 'the block is on screen, to be opened')
   assert.match(collapsed, /slimSkipTools/, 'the exemption list sits in the open slimming group')
+  assert.match(collapsed, /halfForcedRatio/, 'the half-forced rung sits in the open folding group')
   for (const key of MOVED) assert.ok(!collapsed.includes(key), key + ' renders only inside the collapsed block')
   // Collapsing is visual only: the values still load and save through FIELDS.
   for (const key of MOVED) assert.ok(client.FIELDS.some((field) => field.key === key), key + ' stays in the form list')
@@ -848,7 +849,6 @@ test('the advanced block starts collapsed and holds the knobs nobody touches', (
   header.props.onClick()
   const open = renderToText(render()).join('')
   for (const key of MOVED) assert.ok(open.includes(key), key + ' shows once the block is open')
-  assert.match(open, /halfForcedRatio/, 'the half-forced knobs stay with them')
 })
 test('the restore button asks twice, then fills the form with the defaults; save applies them', async () => {
   const { client, render, clock } = loadWithHooks()

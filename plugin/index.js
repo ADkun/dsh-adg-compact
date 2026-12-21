@@ -2296,7 +2296,8 @@ function budgetTool({ cfg, kernel, meter }) {
  * divide by zero) and p=100 means done - both tell the model what to do instead of
  * scheduling. It works at most once per fold cycle: after the half-forced reminder
  * fires, scheduling is closed and delay can only send the model to fold. A projection
- * past the forced-fold / compaction-engine ceiling is refused rather than clamped.
+ * past the half-forced reminder threshold or the forced-fold / compaction-engine
+ * threshold, whichever comes first, is refused rather than clamped.
  */
 function delayTool({ reminder }) {
   return {
@@ -2309,9 +2310,9 @@ function delayTool({ reminder }) {
       'no longer need its middle steps verbatim; a handoff to someone else would suffice. When unsure, ' +
       'err smaller - an oversized stage reads as low completion and is more likely refused. percent = ' +
       'completion of the current big stage, 0-100 (100 = done, call fold instead); this is your ' +
-      'estimate, not a measurement. The projected end cannot pass the forced-fold / compaction-engine ' +
-      'threshold - a share that would project beyond it is refused, with the smallest share that fits, ' +
-      'so split an oversized stage and retry.',
+      'estimate, not a measurement. The projected end cannot pass the half-forced reminder threshold ' +
+      'or the forced-fold / compaction-engine threshold, whichever comes first - a share that would ' +
+      'project beyond it is refused, with the smallest share that fits, so split an oversized stage and retry.',
     parameters: {
       type: 'object',
       additionalProperties: false,
