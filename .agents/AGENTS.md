@@ -14,7 +14,7 @@
 | `prompt-cost` | 1 | 2026-12-16 | `knowledge/instruction-diff-cost-threshold.md` |
 | `prompt-wording` | 1 | 2026-12-17 | `knowledge/fold-prompt-wording.md` |
 | `release` | 3 | 2026-12-16 | `knowledge/release/` |
-| `reminders` | 2 | 2026-12-21 | `knowledge/reminders/` |
+| `reminders` | 2 | 2026-12-22 | `knowledge/reminders/` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |
 | `skill-reinject` | 3 | 2026-12-20 | `knowledge/skill-reinject/` |
 | `stash-reinject` | 1 | 2026-12-20 | `knowledge/stash-reinject.md` |
@@ -28,5 +28,6 @@
 | `big-stage` | 1 | 2026-12-20 | `findings/big-stage-soft-definition.md` |
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
 | `fold-cache` | 1 | 2026-12-19 | `findings/fold-cache-miss-not-plugin.md` |
+| `reminders` | 1 | 2026-12-21 | `findings/half-forced-knob-copy-omits-growth-basis.md` |
 | `skill-reinject` | 1 | 2026-12-19 | `findings/skill-reinject-shadowedrange-miss.md` |
 | `tool-limit` | 1 | 2026-12-18 | `findings/doc-gate-red-from-tmp-scratch.md` |

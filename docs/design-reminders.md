@@ -30,8 +30,8 @@ last_reviewed: 2026-12-21
 
 ## 渐进升级阶梯
 阈值都以 grown = 当前 token − 基线计：
-- 软首阈值：`T1 = max(minFoldTokens, min(window × softGrowthRatio, softGrowthCeiling))`（默认 30% 与 100k，下限为最小可折叠量 8k）；**`window` 未知时 `T1 = softGrowthCeiling`**（比例兜底到绝对上限）。`softGrowthRatio = 0` 时 T1 = 0，软提醒关闭（不再套 minFoldTokens 地板）。
-- 半强制阈值：`T2 = max(minFoldTokens, min(window × halfForcedRatio, halfForcedCeiling))`；比例与上限各 0 = 那个值不参与，两者都 0 = 关闭这一档（默认 60% 与 40 万 token）；窗口未知或只填上限时按这个绝对上限算（上限也没填就落到 `minFoldTokens`）。**`T2` 算出来 > 0 就永远算半强制点，`T1` 只能更早不能把它挤没**：`T1 > 0` 且 `T1 < T2` 时它才是第二档（先软后它）；`T1 = 0`（即 `softGrowthRatio = 0` 关）或 `T1 ≥ T2` 时软提醒不生效，到 `T2` 第一声就是半强制（`Reminder 1 (half-forced)`）。设得比强制折叠阈值还高也轮不到它：`advance` 到那条占用线上就静默，由插件硬折接管。
+- 软首阈值：`T1 = max(minFoldTokens, min(window × softGrowthRatio, softGrowthCeiling))`（默认 30% 与 80k，下限为最小可折叠量 8k）；**`window` 未知时 `T1 = softGrowthCeiling`**（比例兜底到绝对上限）。`softGrowthRatio = 0` 时 T1 = 0，软提醒关闭（不再套 minFoldTokens 地板）。
+- 半强制阈值：`T2 = max(minFoldTokens, min(window × halfForcedRatio, halfForcedCeiling))`；比例与上限各 0 = 那个值不参与，两者都 0 = 关闭这一档（默认 60% 与 30 万 token）；窗口未知或只填上限时按这个绝对上限算（上限也没填就落到 `minFoldTokens`）。**`T2` 算出来 > 0 就永远算半强制点，`T1` 只能更早不能把它挤没**：`T1 > 0` 且 `T1 < T2` 时它才是第二档（先软后它）；`T1 = 0`（即 `softGrowthRatio = 0` 关）或 `T1 ≥ T2` 时软提醒不生效，到 `T2` 第一声就是半强制（`Reminder 1 (half-forced)`）。设得比强制折叠阈值还高也轮不到它：`advance` 到那条占用线上就静默，由插件硬折接管。
 - 档间距：`step = noticeStep > 0 ? min(noticeStep, A) : round(A)`，A 是本周期实际第一档（正常 `A = T1`，软提醒关或 `T1 ≥ T2` 时 `A = T2`；默认每多涨一个 A 升一档，填得再大也压到不超过 A）。
 - 第 1 档（软，仅 `T1 > 0` 且 `T1 < T2`）：`grown ≥ T1` 发软提醒，只发一次；模型必须 `fold` 或 `delay` 二选一（措辞即压力：忽略就会被半强制接管、失去排期权）。
 - 半强制档（正常是第 2 档；无软提醒时第一声就是它）：`delay` 过就落在 `grown×100/p` 的落点，没 delay 就落在 `T2`（未设时 `T1 + step`）；落点（基线+next 的绝对占用）必须严格低于三者中的最小：半强制阈值（基线+`T2`，`T2 > 0` 时）、强制折叠阈值（`forceFoldAt×window`）、压缩引擎阈值（`thresholdRatio×window`），超过则拒绝并给出可填的完成度区间（至少报多少 %）（窗口未知时不看后两者，仍看 `T2`，同 I31）；拒文还会说下一次提醒何时到、比原估算早多少。**落点低于 `T2` 时以落点作这一周期的半强制点**：配置值在本周期内不再参与，其后强制档从落点起按 `step` 升级。此后 `delay` 拒绝，措辞更直白、明说"排期已关闭"。
@@ -39,7 +39,7 @@ last_reviewed: 2026-12-21
 - 绝对兜底：`tokens / window ≥ forceFoldAt`（默认 0.8）时不经模型、直接强制折叠一次；失败只记日志、不拦这一步。窗口未知时这条按 I31 不生效（没有占用可比），由上面的绝对上限阶梯顶住。
 
 ### 为什么半强制阈值是普通配置
-`forceFoldAt` 那次折叠由插件直接发起，模型没有说话的回合，也就来不及调 `stash`：暂存是模型在折前主动存下的文本，跳过它，那次硬折就只是一次没有上下文的搬家。半强制阈值把「先说一句、再硬折」的界线交给用户：到这一档，模型收到的是最后一条带 `stash` 机会的提醒，再往上才是插件不问就折。默认就开在这一档（60% 与 40 万），第二档不再只是软首阈值后的一步；把两个值都填 0 就退回 `T1 + step`。旧版的「手动钉死半强制阈值」是同一对键的互斥用法（跳过软提醒、`delay` 恒拒绝），本次改成同轴配合后该模式消失；原先设了非零值的部署现在读作第二档，语义只多不少。见 design 的 R27、testing-guide 的 T-T14 与 I54。
+`forceFoldAt` 那次折叠由插件直接发起，模型没有说话的回合，也就来不及调 `stash`：暂存是模型在折前主动存下的文本，跳过它，那次硬折就只是一次没有上下文的搬家。半强制阈值把「先说一句、再硬折」的界线交给用户：到这一档，模型收到的是最后一条带 `stash` 机会的提醒，再往上才是插件不问就折。默认就开在这一档（60% 与 30 万），第二档不再只是软首阈值后的一步；把两个值都填 0 就退回 `T1 + step`。旧版的「手动钉死半强制阈值」是同一对键的互斥用法（跳过软提醒、`delay` 恒拒绝），本次改成同轴配合后该模式消失；原先设了非零值的部署现在读作第二档，语义只多不少。见 design 的 R27、testing-guide 的 T-T14 与 I54。
 
 ## 不变量（阶梯部分）
 - I51 一次性与重置：同一周期每档只发一次（`notices` 单调递增），绝不每步重复刷屏；任意折叠重置基线并清空阶梯（`notices` / `threshold` / `next` / `delayed` 全清），下一次从本周期实际第一档重新开始（通常软提醒；软提醒关时是半强制）。

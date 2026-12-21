@@ -1168,9 +1168,9 @@ test('the soft threshold scales with the window and stops at the ceiling', async
   const other = mount(t, {}, { tokenMeter: fakeMeter(wide) })
   const session = { surface: { nodes: [] } }
   await settle(other.handlers, { session })
-  wide.tokens = 1000 + 99999
+  wide.tokens = 1000 + 79999
   assert.deepEqual((await settle(other.handlers, { session })).messages, [])
-  wide.tokens = 1000 + 100000 // the ceiling: 30% of a million would be 300k
+  wide.tokens = 1000 + 80000 // the ceiling: 30% of a million would be 300k
   assert.equal((await settle(other.handlers, { session })).messages.length, 1)
 })
 
@@ -1705,7 +1705,7 @@ test('a configured half-forced threshold is the second rung, and delay can only 
   assert.match(late.detail, /half-forced reminder has already fired/)
 })
 
-test('by default the soft rung is 30% of the window, still capped at 100k', async (t) => {
+test('by default the soft rung is 30% of the window, still capped at 80k', async (t) => {
   const narrow = { tokens: 1000, window: 200000 }
   const a = mount(t, {}, { tokenMeter: fakeMeter(narrow) })
   const sa = { session: { surface: { nodes: [] } } }
@@ -1715,27 +1715,27 @@ test('by default the soft rung is 30% of the window, still capped at 100k', asyn
   narrow.tokens = 1000 + 60000 // 30% of 200k
   assert.match((await settle(a.handlers, sa)).messages[0].content[0].text, /Soft reminder 1:/)
 
-  // On a 1M window 30% would be 300k; the 100k ceiling binds first.
+  // On a 1M window 30% would be 300k; the 80k ceiling binds first.
   const big = { tokens: 1000, window: 1000000 }
   const c = mount(t, {}, { tokenMeter: fakeMeter(big) })
   const sc = { session: { surface: { nodes: [] } } }
   await settle(c.handlers, sc)
-  big.tokens = 1000 + 99999
+  big.tokens = 1000 + 79999
   assert.deepEqual((await settle(c.handlers, sc)).messages, [])
-  big.tokens = 1000 + 100000 // capped at 100k
+  big.tokens = 1000 + 80000 // capped at 80k
   assert.match((await settle(c.handlers, sc)).messages[0].content[0].text, /Soft reminder 1:/)
 })
 
-test('by default the half-forced rung is 60% of the window, capped at 400k', async (t) => {
+test('by default the half-forced rung is 60% of the window, capped at 300k', async (t) => {
   const big = { tokens: 1000, window: 1000000 }
   const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(big) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
-  big.tokens = 1000 + 100000 // soft at the 100k ceiling
+  big.tokens = 1000 + 80000 // soft at the 80k ceiling
   assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Soft reminder 1:/)
-  big.tokens = 1000 + 399999
-  assert.deepEqual((await settle(handlers, agent)).messages, [], 'under the 400k ceiling of the half rung')
-  big.tokens = 1000 + 400000
+  big.tokens = 1000 + 299999
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'under the 300k ceiling of the half rung')
+  big.tokens = 1000 + 300000
   assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Reminder 2 \(half-forced\):/)
 })
 

@@ -26,12 +26,12 @@ test('DEFAULTS is derived one value per key', () => {
   assert.equal(CONFIG_KEYS.length, 33)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
   assert.equal(DEFAULTS.softGrowthRatio, 0.3)
-  assert.equal(DEFAULTS.softGrowthCeiling, 100000)
+  assert.equal(DEFAULTS.softGrowthCeiling, 80000)
   assert.equal(DEFAULTS.minFoldTokens, 8000)
   assert.equal(DEFAULTS.slimThresholdTokens, 8192)
   assert.equal(DEFAULTS.retainRatio, 0.16)
   assert.equal(DEFAULTS.halfForcedRatio, 0.6)
-  assert.equal(DEFAULTS.halfForcedCeiling, 400000)
+  assert.equal(DEFAULTS.halfForcedCeiling, 300000)
   assert.equal(DEFAULTS.slimSkipTools, '')
   assert.equal(DEFAULTS.idleFoldMode, 'off')
   assert.equal(DEFAULTS.idleFoldAfterMinutes, 0)
@@ -70,7 +70,7 @@ test('buildConfig returns every key at its default, with the right type', () => 
 })
 
 test('buildConfig clamps and coerces exactly as before', () => {
-  assert.equal(buildConfig({ softGrowthCeiling: 500 }).softGrowthCeiling, 100000) // below the floor -> default
+  assert.equal(buildConfig({ softGrowthCeiling: 500 }).softGrowthCeiling, 80000) // below the floor -> default
   assert.equal(buildConfig({ softGrowthCeiling: 2000.9 }).softGrowthCeiling, 2000) // floored
   assert.equal(buildConfig({ protectMessages: 'x' }).protectMessages, 0) // not a number -> default
   assert.equal(buildConfig({ softGrowthRatio: 1.5 }).softGrowthRatio, 0.3) // share out of range -> default
@@ -148,7 +148,7 @@ test('the form field list covers exactly the descriptor keys', () => {
   assert.equal(fields.softGrowthRatio.min, 0)
   assert.equal(fields.softGrowthRatio.default, '30')
   assert.equal(fields.halfForcedRatio.default, '60')
-  assert.equal(fields.halfForcedCeiling.default, '400000')
+  assert.equal(fields.halfForcedCeiling.default, '300000')
   assert.equal(fields.forceFoldAt.default, '80')
   assert.equal(fields.slimSpillSkipTools.default, 'read, glob')
   assert.equal(fields.slimThresholdTokens.default, '8192')

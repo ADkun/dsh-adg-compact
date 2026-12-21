@@ -1,6 +1,6 @@
 # knowledge / reminders
 
-2 条 · 2026-12-21 · 由 `sediment.mjs index` 生成，别手改。
+2 条 · 2026-12-22 · 由 `sediment.mjs index` 生成，别手改。
 
 | 状态 | 结论 | 文件 |
 |---|---|---|
