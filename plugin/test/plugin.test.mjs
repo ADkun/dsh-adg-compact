@@ -1159,9 +1159,9 @@ test('the soft threshold scales with the window and stops at the ceiling', async
   const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent) // first look only records the baseline
-  readings.tokens = 1000 + 79999
+  readings.tokens = 1000 + 59999
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 1000 + 80000 // 40% of a 200k window
+  readings.tokens = 1000 + 60000 // 30% of a 200k window
   assert.equal((await settle(handlers, agent)).messages.length, 1)
 
   const wide = { tokens: 1000, window: 1000000 }
@@ -1170,14 +1170,15 @@ test('the soft threshold scales with the window and stops at the ceiling', async
   await settle(other.handlers, { session })
   wide.tokens = 1000 + 99999
   assert.deepEqual((await settle(other.handlers, { session })).messages, [])
-  wide.tokens = 1000 + 100000 // the ceiling: 40% of a million would be 400k
+  wide.tokens = 1000 + 100000 // the ceiling: 30% of a million would be 300k
   assert.equal((await settle(other.handlers, { session })).messages.length, 1)
 })
 
 test('the unheeded ladder escalates soft, half-forced, then forced', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
   // noteLanguage 'zh' would make the note Chinese; the reminder text itself stays English.
-  // softGrowthRatio 0.1: soft at 30k, half-forced at 60k, forced at 90k.
+  // softGrowthRatio 0.1: soft at 30k; the default half rung is 60% of 300k = 180k,
+  // then one more step to the forced rung at 210k.
   const { handlers } = mount(t, { noteLanguage: 'zh', softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
@@ -1189,20 +1190,21 @@ test('the unheeded ladder escalates soft, half-forced, then forced', async (t) =
 
   readings.tokens = 60999
   assert.deepEqual((await settle(handlers, agent)).messages, [])
-  readings.tokens = 61000 // grown 60,000 -> half-forced
+  readings.tokens = 181000 // grown 180,000 -> the default half rung
   const second = (await settle(handlers, agent)).messages[0].content[0].text
   assert.match(second, /Reminder 2 \(half-forced\):/)
   assert.match(second, /call fold immediately/)
   assert.match(second, /retrievable/)
   assert.doesNotMatch(second, /[\u4e00-\u9fff]/, 'the repeat reminder carries no Chinese either')
 
-  readings.tokens = 91000 // grown 90,000 -> forced
+  readings.tokens = 211000 // grown 210,000 -> forced
   assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Reminder 3 \(forced\):/)
 })
 
 test('a step wider than the first threshold is clamped to it', async (t) => {
   const readings = { tokens: 1000, window: 200000 }
-  const { handlers } = mount(t, { noticeStep: 500000, softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
+  // The configured rung is off here, so the second reminder is the clamped step itself.
+  const { handlers } = mount(t, { noticeStep: 500000, softGrowthRatio: 0.1, halfForcedRatio: 0, halfForcedCeiling: 0 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 1000 + 20000 // soft at 10% of 200k
@@ -1662,13 +1664,15 @@ test('delay refuses the two ends and cannot schedule', async (t) => {
 
 test('the half-forced rung closes scheduling for the rest of the cycle', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
-  // softGrowthRatio 0.1: soft at 30k, half-forced at 60k.
+  // softGrowthRatio 0.1: soft at 30k; the default half rung is 60% of 300k = 180k.
   const { handlers, tools } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000
   assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Soft reminder 1:/)
-  readings.tokens = 61000 // grown 60,000 -> the half-forced rung
+  readings.tokens = 61000
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'under the default half rung')
+  readings.tokens = 181000 // grown 180,000 -> the half-forced rung
   const first = (await settle(handlers, agent)).messages[0].content[0].text
   assert.match(first, /checkpoint, not the end of the task/)
   assert.match(first, /Reminder 2 \(half-forced\):/)
@@ -1701,17 +1705,17 @@ test('a configured half-forced threshold is the second rung, and delay can only 
   assert.match(late.detail, /half-forced reminder has already fired/)
 })
 
-test('by default the soft rung is 40% of the window, still capped at 100k', async (t) => {
+test('by default the soft rung is 30% of the window, still capped at 100k', async (t) => {
   const narrow = { tokens: 1000, window: 200000 }
   const a = mount(t, {}, { tokenMeter: fakeMeter(narrow) })
   const sa = { session: { surface: { nodes: [] } } }
   await settle(a.handlers, sa)
-  narrow.tokens = 1000 + 79999
+  narrow.tokens = 1000 + 59999
   assert.deepEqual((await settle(a.handlers, sa)).messages, [])
-  narrow.tokens = 1000 + 80000 // 40% of 200k
+  narrow.tokens = 1000 + 60000 // 30% of 200k
   assert.match((await settle(a.handlers, sa)).messages[0].content[0].text, /Soft reminder 1:/)
 
-  // On a 1M window 40% would be 400k; the 100k ceiling binds first.
+  // On a 1M window 30% would be 300k; the 100k ceiling binds first.
   const big = { tokens: 1000, window: 1000000 }
   const c = mount(t, {}, { tokenMeter: fakeMeter(big) })
   const sc = { session: { surface: { nodes: [] } } }
@@ -1722,6 +1726,19 @@ test('by default the soft rung is 40% of the window, still capped at 100k', asyn
   assert.match((await settle(c.handlers, sc)).messages[0].content[0].text, /Soft reminder 1:/)
 })
 
+test('by default the half-forced rung is 60% of the window, capped at 400k', async (t) => {
+  const big = { tokens: 1000, window: 1000000 }
+  const { handlers } = mount(t, {}, { tokenMeter: fakeMeter(big) })
+  const agent = { session: { surface: { nodes: [] } } }
+  await settle(handlers, agent)
+  big.tokens = 1000 + 100000 // soft at the 100k ceiling
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Soft reminder 1:/)
+  big.tokens = 1000 + 399999
+  assert.deepEqual((await settle(handlers, agent)).messages, [], 'under the 400k ceiling of the half rung')
+  big.tokens = 1000 + 400000
+  assert.match((await settle(handlers, agent)).messages[0].content[0].text, /Reminder 2 \(half-forced\):/)
+})
+
 test('delay after the second rung reports scheduling is closed', async (t) => {
   const readings = { tokens: 1000, window: 300000 }
   const { handlers, tools } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
@@ -1729,8 +1746,8 @@ test('delay after the second rung reports scheduling is closed', async (t) => {
   await settle(handlers, agent)
   readings.tokens = 31000
   await settle(handlers, agent) // soft rung
-  readings.tokens = 61000
-  await settle(handlers, agent) // half-forced rung -> notices = 2
+  readings.tokens = 181000
+  await settle(handlers, agent) // half-forced rung at the default 180k -> notices = 2
   const res = await tools.get('delay').execute({ percent: 50 }, { agent })
   assert.equal(res.recorded, false)
   assert.match(res.detail, /half-forced reminder has already fired/)
@@ -1738,7 +1755,8 @@ test('delay after the second rung reports scheduling is closed', async (t) => {
 
 test('delay refuses a projection past the forced-fold / engine ceiling, and a fitting share still schedules', async (t) => {
   const readings = { tokens: 1000, window: 300000 }           // ceiling 80% = 240,000
-  const { handlers, tools } = mount(t, { softGrowthRatio: 0.1 }, { tokenMeter: fakeMeter(readings) })
+  // The configured rung is off: this test is about the occupancy ceiling only.
+  const { handlers, tools } = mount(t, { softGrowthRatio: 0.1, halfForcedRatio: 0, halfForcedCeiling: 0 }, { tokenMeter: fakeMeter(readings) })
   const agent = { session: { surface: { nodes: [] } } }
   await settle(handlers, agent)
   readings.tokens = 31000                                      // soft rung (grown 30k)

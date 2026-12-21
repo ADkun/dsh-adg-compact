@@ -940,7 +940,7 @@ test('the restore button asks twice, then fills the form with the defaults; save
     const find = (key) => ops.find((op) => op.path[0] === key)
     assert.equal(find('enabled').value, true)
     assert.equal(find('minFoldTokens').value, 8000, 'a number arrives in storage units')
-    assert.equal(find('softGrowthRatio').value, 0.4, 'a percent arrives stored: the form value divided by 100')
+    assert.equal(find('softGrowthRatio').value, 0.3, 'a percent arrives stored: the form value divided by 100')
     assert.equal(find('slimSpillSkipTools').value, 'read, glob')
   }
 
@@ -2267,7 +2267,7 @@ test('a snapshot missing idleFoldMode also shows a legacy cold value, not off', 
   const field = (key) => { mount.rerender(); return walk(mount.tree, (node) => node.props && node.props.id === 'dsh-adg-compact-' + key) }
   assert.equal(field('idleFoldMode').props.value, 'cold')
   assert.equal(field('idleFoldAfterMinutes').props.value, '15')
-  assert.equal(field('softGrowthRatio').props.value, '40', 'the descriptor default is display units, not a stored share')
+  assert.equal(field('softGrowthRatio').props.value, '30', 'the descriptor default is display units, not a stored share')
   assert.match(JSON.stringify(mount.tree), /idleWarnCold/, 'the legacy cold value shows the cold warning hint')
 })
 

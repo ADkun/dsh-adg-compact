@@ -36,14 +36,15 @@ export const CONFIG_KEYS = [
   { key: 'protectMessages', kind: 'number', default: 0, min: 0, group: 'advanced' },
   { key: 'minFoldTokens', kind: 'number', default: 8000, min: 100, group: 'folding' },
   { key: 'noticeStep', kind: 'number', default: 0, min: 0, group: 'advanced' },
-  { key: 'softGrowthRatio', kind: 'percent', default: 0.4, min: 0.01, max: 1, group: 'folding' },
+  { key: 'softGrowthRatio', kind: 'percent', default: 0.3, min: 0.01, max: 1, group: 'folding' },
   { key: 'softGrowthCeiling', kind: 'number', default: 100000, min: 1000, group: 'folding' },
   // The last reminder before the plugin's own forced fold at forceFoldAt: the
-  // ladder's second rung, a normal knob (0/0 = no rung configured, the natural
-  // one-step rung applies). A rung at or below the soft first threshold is not a
-  // rung, so a small value reads as unset.
-  { key: 'halfForcedRatio', kind: 'percent', default: 0, min: 0, max: 1, group: 'folding' },
-  { key: 'halfForcedCeiling', kind: 'number', default: 0, min: 0, group: 'folding' },
+  // ladder's second rung, a normal knob. Defaults: 60% of the window with a 400k
+  // token ceiling, so the forced phase starts at 60%; 0/0 turns the rung off and
+  // the natural one-step rung applies. A rung at or below the soft first threshold
+  // is not a rung, so a small value reads as unset.
+  { key: 'halfForcedRatio', kind: 'percent', default: 0.6, min: 0, max: 1, group: 'folding' },
+  { key: 'halfForcedCeiling', kind: 'number', default: 400000, min: 0, group: 'folding' },
   { key: 'forceFoldAt', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'folding' },
   { key: 'thresholdRatio', kind: 'percent', default: 0.8, min: 0.01, max: 1, group: 'advanced' },
   { key: 'retainRatio', kind: 'percent', default: 0.16, min: 0.01, max: 1, group: 'advanced' },
@@ -131,17 +132,19 @@ export function buildConfig(raw) {
     const parsed = Number(value)
     return Number.isFinite(parsed) && parsed >= min ? Math.floor(parsed) : fallback
   }
-  // A share of the window: strictly between nothing and everything.
-  const ratio = (value, fallback) => {
+  // A share of the window: between nothing and everything, with the descriptor's own
+  // floor. halfForcedRatio's floor is 0, so 0 must reach the caller as "off" instead
+  // of falling back to its new non-zero default.
+  const ratio = (value, fallback, min) => {
     const parsed = Number(value)
-    return Number.isFinite(parsed) && parsed > 0 && parsed <= 1 ? parsed : fallback
+    return Number.isFinite(parsed) && parsed >= min && parsed <= 1 ? parsed : fallback
   }
   const coerce = (k) => {
     const v = pick(k.key)
     switch (k.kind) {
       case 'bool': return typeof v === 'boolean' ? v : k.default
       case 'number': return count(v, k.default, k.min)
-      case 'percent': return ratio(v, k.default)
+      case 'percent': return ratio(v, k.default, k.min)
       case 'choice': {
         const choice = typeof v === 'string' ? v.trim().toLowerCase() : v
         return k.options.includes(choice) ? choice : k.default

@@ -25,13 +25,13 @@ test('the client form block is generated from the descriptor (no hand drift)', (
 test('DEFAULTS is derived one value per key', () => {
   assert.equal(CONFIG_KEYS.length, 33)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
-  assert.equal(DEFAULTS.softGrowthRatio, 0.4)
+  assert.equal(DEFAULTS.softGrowthRatio, 0.3)
   assert.equal(DEFAULTS.softGrowthCeiling, 100000)
   assert.equal(DEFAULTS.minFoldTokens, 8000)
   assert.equal(DEFAULTS.slimThresholdTokens, 8192)
   assert.equal(DEFAULTS.retainRatio, 0.16)
-  assert.equal(DEFAULTS.halfForcedRatio, 0)
-  assert.equal(DEFAULTS.halfForcedCeiling, 0)
+  assert.equal(DEFAULTS.halfForcedRatio, 0.6)
+  assert.equal(DEFAULTS.halfForcedCeiling, 400000)
   assert.equal(DEFAULTS.slimSkipTools, '')
   assert.equal(DEFAULTS.idleFoldMode, 'off')
   assert.equal(DEFAULTS.idleFoldAfterMinutes, 0)
@@ -73,7 +73,7 @@ test('buildConfig clamps and coerces exactly as before', () => {
   assert.equal(buildConfig({ softGrowthCeiling: 500 }).softGrowthCeiling, 100000) // below the floor -> default
   assert.equal(buildConfig({ softGrowthCeiling: 2000.9 }).softGrowthCeiling, 2000) // floored
   assert.equal(buildConfig({ protectMessages: 'x' }).protectMessages, 0) // not a number -> default
-  assert.equal(buildConfig({ softGrowthRatio: 1.5 }).softGrowthRatio, 0.4) // share out of range -> default
+  assert.equal(buildConfig({ softGrowthRatio: 1.5 }).softGrowthRatio, 0.3) // share out of range -> default
   assert.equal(buildConfig({ slimSpillSkipTools: '  read  ' }).slimSpillSkipTools, '  read  ') // kept verbatim
   assert.equal(buildConfig({ summaryEffort: 'HIGH' }).summaryEffort, 'high') // lowercased
   assert.equal(buildConfig({}).summaryEffort, 'minimal')
@@ -144,7 +144,9 @@ test('the form field list covers exactly the descriptor keys', () => {
   assert.equal(fields.enabled.default, true)
   assert.equal(fields.minFoldTokens.default, '8000')
   assert.equal(fields.retainRatio.default, '16')
-  assert.equal(fields.softGrowthRatio.default, '40')
+  assert.equal(fields.softGrowthRatio.default, '30')
+  assert.equal(fields.halfForcedRatio.default, '60')
+  assert.equal(fields.halfForcedCeiling.default, '400000')
   assert.equal(fields.forceFoldAt.default, '80')
   assert.equal(fields.slimSpillSkipTools.default, 'read, glob')
   assert.equal(fields.slimThresholdTokens.default, '8192')
