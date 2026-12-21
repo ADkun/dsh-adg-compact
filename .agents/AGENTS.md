@@ -30,4 +30,3 @@
 | `fold-cache` | 1 | 2026-12-19 | `findings/fold-cache-miss-not-plugin.md` |
 | `reminders` | 1 | 2026-12-21 | `findings/half-forced-knob-copy-omits-growth-basis.md` |
 | `skill-reinject` | 1 | 2026-12-19 | `findings/skill-reinject-shadowedrange-miss.md` |
-| `tool-limit` | 1 | 2026-12-18 | `findings/doc-gate-red-from-tmp-scratch.md` |
