@@ -177,5 +177,6 @@ last_reviewed: 2026-12-21
 | publish 重跑报 Release 已存在 | 已有兜底：存在则 `gh release upload --clobber`；若仍失败看 gh 鉴权与 tag 名 |
 | verify 卡在 `npm ci --prefix plugin` | registry 可达性与鉴权；版本锁在 `package-lock.json`，不要手改 |
 | 本地 Windows 构建报 LNK1104 | 只影响本地：把 `TMP` / `TEMP` 指进 `_tmp/`，CI 不需要 |
+| 本地编译报 `could not execute process …\out\build_script_build`、`另一个程序正在使用此文件 (os error 32)` 或 `拒绝访问 (os error 5)` | 杀软把 cargo 刚编出来的 build script 当恶意拦了（本机卡巴斯基实测：`target/release/build/constant_time_eq/…/out/build_script_build.exe` 被判 `W32.Malware`，而 VT 只有 1/70 报、源码就是 crate 自己的 `build.rs`）：请用户暂停实时防护，或把 `target/` 与 cargo registry 加进排除项，再重跑 |
 | 设置页更新报 checksum mismatch | 下载的资产与 `SHA256SUMS.txt` 不一致：看是否镜像返回了旧内容，重试或临时设 `ADGC_GITHUB_MIRRORS` 为空只走直连 |
 | 「更新」按钮说 dev-link | 当前是 `link:` 安装或源码树：这是拒绝覆盖开发树的预期行为，用 `git` 更新 |

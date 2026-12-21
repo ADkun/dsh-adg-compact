@@ -10,6 +10,7 @@ DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成�
 
 ```sh
 export TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp   # 缺了它 zstd 的链接器会失败
+# 编译报「另一个程序正在使用此文件 / 拒绝访问」时先怀疑杀软查杀刚编出的 build script（见 docs/releasing.md 的排障）
 cargo build --release                               # 内核；改过 Rust 必须先跑，再跑 Node 用例
 node --test plugin/test/*.test.mjs                 # 插件用例（跑的就是上面那个 exe）
 cargo test --release                                # Rust 用例
