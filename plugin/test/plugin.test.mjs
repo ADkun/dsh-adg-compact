@@ -1269,7 +1269,7 @@ test('a subagent session does not inherit the baseline of its parent', async (t)
 })
 
 test('a baseline left high by a fold re-anchors down, so growth counts from the real size', async (t) => {
-  // Reproduces the fold bug: runFold settles the baseline from a provider-anchored
+  // Reproduces the fold bug: the fold settles the baseline from a provider-anchored
   // total that overstates the small post-fold remainder (83,000 here, truth 26,000).
   // A warm session used to keep that inflated anchor forever; it must re-anchor down
   // so the reminder fires at 26,000 + threshold, not 83,000 + threshold.

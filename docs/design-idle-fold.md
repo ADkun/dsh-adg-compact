@@ -29,12 +29,12 @@ last_reviewed: 2026-12-19
 
 ## IdleFold 调度（`plugin/lib/idle-fold.mjs`）
 
-每个会话一份内存状态：`timer`（在臂的定时器）、`dueAt`、`endedAt`、`pendingPreheatId`（待确认的那条消息 id）、`preheatTurn`、`attempt`。调度器只观察 `session/event` 的轮回边界；`agent/pre-step` 的 claimed 消息 id 才确认预热轮。`session` 支只投一条合成消息、本身不发模型调用；`direct` 支经 `foldNow` → `runFold` 走一次真实折叠（一次摘要请求 + 四件套事件）。
+每个会话一份内存状态：`timer`（在臂的定时器）、`dueAt`、`endedAt`、`pendingPreheatId`（待确认的那条消息 id）、`preheatTurn`、`attempt`。调度器只观察 `session/event` 的轮回边界；`agent/pre-step` 的 claimed 消息 id 才确认预热轮。`session` 支只投一条合成消息、本身不发模型调用；`direct` 支经 `foldNow` → 折叠门走一次真实折叠（一次摘要请求 + 四件套事件）。
 
 - **起算点**：上一轮 `turn/end` 的 `event.time`。不是最后事件时间（唤醒记账、装载时间戳不算），也不在回合进行中计时。
 - **上一轮被中断**：没有 `turn/end` 时，冷折叠的 `idleMinutes` 回溯该轮最后一个真实活动事件——工具调用/结果、审批、命令等，或带非空文字块/任意非文字内容块（图片、文件等）的 `user/message`；唤醒记账不算，`source.kind` 为 `dsh-rewind` 的 `user/message` 一律不算（不看内容）。
 - **`turn/start`**：取消该会话的定时器。除预热轮外的任何 `turn/start` 都会清掉旧计时；该轮 `turn/end` 再按新的 `endedAt` 重新计时。
-- **到点**（`warm` 且 `enabled` 且通过子代理门）：先做**无模型**的粗筛——`currentTokens(session) < minFoldTokens` 就静默作废，只记日志。粗筛过了按 `idleFoldWarmTrigger` 分两支：`session` 支 `agent.followup(message)`；`direct` 支 `await foldNow(session)`（即 `runFold`，无 focus；共享折叠锁由 `foldNow` 自己拿，被占就 `{busy:true}` 跳过）。两支到点都先把这一段的 `attempt` 记上——它才是缓存判定的凭据。
+- **到点**（`warm` 且 `enabled` 且通过子代理门）：先做**无模型**的粗筛——`currentTokens(session) < minFoldTokens` 就静默作废，只记日志。粗筛过了按 `idleFoldWarmTrigger` 分两支：`session` 支 `agent.followup(message)`；`direct` 支 `await foldNow(session)`（经折叠门，无 focus；锁在门里，被占就 `{busy:true}` 跳过）。两支到点都先把这一段的 `attempt` 记上——它才是缓存判定的凭据。
 - **预热轮**（只属于 `session` 支）：下一条 `turn/start` 之后，`agent/pre-step` 的 claimed 消息只有这条 `pendingPreheatId` 时，才标为 `preheatTurn`（不看 turn 序号）。预热轮自己的 `turn/end` **不重臂**。这轮没调 `fold`、折被拒或抛错时只记日志，**不重试**。
 - **每段闲置只触发一次**：到点（不论发没发、没得折）该段耗尽；只有一个新的非预热 `turn/start` 之后的 `turn/end` 才开下一段。
 - **重载**：定时器全丢，日志还在。启动时 `reconcile` 对每个 live idle 会话读日志的最后 `turn/end`：未到点按剩余时间重排，已过点**逾期作废**（不补）。
@@ -42,11 +42,11 @@ last_reviewed: 2026-12-19
 
 ### 不变量
 
-- **IdleFold·I1**：`idleFoldMode` 是唯一闸门——`off` 不臂任何计时；`warm` 只走预热，绝不触发 `cold` 的唤醒冷折叠；`cold` 仍走原来的 `agent/pre-step` step 1 路径（`idleMinutes` ≥ `idleFoldAfterMinutes` → `foldSpan(cold:true)`，用 `summaryModel`）。三值互斥。
+- **IdleFold·I1**：`idleFoldMode` 是唯一闸门——`off` 不臂任何计时；`warm` 只走预热，绝不触发 `cold` 的唤醒冷折叠；`cold` 仍走原来的 `agent/pre-step` step 1 路径（`idleMinutes` ≥ `idleFoldAfterMinutes` → 经折叠门 `cold: true`，用 `summaryModel`）。三值互斥。
 - **IdleFold·I2**：计时锚只能是上一轮 `turn/end`；运行中不计时；一段闲置至多发起一次预热（`followup` 或直发折叠，二选一）；重臂只发生在 `turn/end`——折叠自己追加的 `compaction/*` 与 `user/message` 都不是轮回边界，所以两条发起路都自然「每段一次」；预热轮不重臂，非预热轮的下一个 `turn/end` 才开新段。
 - **IdleFold·I3**：到点先 `currentTokens < minFoldTokens` 的轻量判定；不达标静默作废，不发消息。到点后无论没得折、模型没调 fold、折叠失败，都不重试。
-- **IdleFold·I4**：`session` 支的唯一入口是 `agent.followup`、唯一效果是那条 `idle-preheat` 英文合成 user 消息；`direct` 支不写消息、不开轮，直接 `await runFold`（与 `/hotfold` 空输入同一个 `foldSpan`）。两支都不新增折叠实现、不写新事件类型。
-- **IdleFold·I10**：两条发起路走同一次折叠——同一个 `foldSpan`、同样四件套（`compaction/start` → `summary` → 带 `surfaceOp: replace` 的 `user/message` → `end`）与同一条缓存判定；区别只在：`session` 支多花一圈前台往返，且那条合成触发消息本身落在折叠区间里——所以它折的条数**总比 `direct` 多一条**，真实内容区间相同；`protectMessages` ≥ 1 时软窗起点也随之后移，多出来的仍是那一条（真内核 plan 实测 `protectMessages` 0/1/2：`direct` 1..5 / 1..4 / 1..3，`session` 1..5 / 1..5 / 1..4）。`direct` 支与 `/hotfold`、`/coldfold` 共用同一把会话内折叠锁（`folding`；撞上 `{busy:true}` 只记日志，不排队、不重试）；`session` 支不在这把锁里（它经 fold 工具，由工具调度器与 `agent.status === 'running'` 把关）。
+- **IdleFold·I4**：`session` 支的唯一入口是 `agent.followup`、唯一效果是那条 `idle-preheat` 英文合成 user 消息；`direct` 支不写消息、不开轮，直接 `await` 折叠门（与 `/hotfold` 空输入同一个 `foldSpan`）。两支都不新增折叠实现、不写新事件类型。
+- **IdleFold·I10**：两条发起路走同一次折叠——同一个 `foldSpan`、同样四件套（`compaction/start` → `summary` → 带 `surfaceOp: replace` 的 `user/message` → `end`）与同一条缓存判定；区别只在：`session` 支多花一圈前台往返，且那条合成触发消息本身落在折叠区间里——所以它折的条数**总比 `direct` 多一条**，真实内容区间相同；`protectMessages` ≥ 1 时软窗起点也随之后移，多出来的仍是那一条（真内核 plan 实测 `protectMessages` 0/1/2：`direct` 1..5 / 1..4 / 1..3，`session` 1..5 / 1..5 / 1..4）。`direct` 支与 `/hotfold`、`/coldfold`、fold 工具及两个守卫共用同一把会话内折叠锁（在折叠门里；撞上 `{busy:true}` 只记日志，不排队、不重试）；`session` 支经 fold 工具，也走这把锁（另由工具调度器与 `agent.status === 'running'` 把关）。
 - **IdleFold·I5**：`idleFoldAfterMinutes` 选非 `off` 时必填（最小 1）；旧 `coldCompactAfterMinutes > 0` 读作 cold + 该分钟；显式 mode 优先。
 - **IdleFold·I8**：预热轮里 `fold` 成功返回（`folded` 或 `deferred`）就调 `ToolRunContext.concludeTurn()` 硬停（`concludesTurn`）：该步 `step/end` 后直接 `turn/end reason=completed`，不再发下一次模型请求；普通 fold 不设该位。`fold` 抛错（`ToolExecutionFailure` 带不了 `concludesTurn`）后，下一次 `agent/pre-step` 返回 `{kind:'reject'}`，`turn/end reason=blocked`。同一步若另有已递达的 next-step 工作，下一轮 `agent/pre-step` 的 `preheatSpent` 同样 reject（blocked）——仍不发模型请求。
 - **IdleFold·I9**：预热轮只按 `agent/pre-step` claimed 消息的 `message.id` 确认——`messages.length === 1` 且 id 等于 `pendingPreheatId`；`turn/start` 的序号不单独定案，认不出就不硬停。

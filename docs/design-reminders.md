@@ -13,7 +13,7 @@ last_reviewed: 2026-12-21
 提醒的触发、升级、延迟与 GrowthState 的读写收在一个 module：`plugin/lib/reminder.mjs`。对外只暴露三个意图：
 - `advance(session) → { text, form } | undefined`：这一步该注入的**唯一**一句（或没有）。`form` ∈ `notice`（半强制 / 强制）｜`soft-notice`（软提醒），直接就是注入消息的 `source.form`。
 - `delay(session, percent) → { recorded, percent, next_threshold?, detail }`：1–99% 在软提醒之后把第 2 次提醒重排到 `grown×100/p`（落点须严格低于半强制阈值与折叠阈值，见 I53；没有软提醒的周期没有 delay）；100 回"直接 fold"、0 拒绝估值；本周期已排过、或已过半强制，各回一句拒绝（I53）。
-- `reset(session)`：任意折叠成功后重锚基线、清空阶梯——`runFold` / 强制 / 冷折叠三条成功路径都只调它，这是唯一的收口。
+- `reset(session)`：任意折叠成功后重锚基线、清空阶梯——折叠门（`plugin/lib/fold-door.mjs`）在 `folded` 时只调它一次，这是唯一的收口。
 
 依赖经注入解耦，模块不碰内核与宿主：`measure(session) → { tokens, surfaceTokens, window, kind }`、`store`（`load(id)` / `save(id, text)`，之上才是内核 `state` 表）、实时 `cfg`、`log`。模型可见措辞仍只在 `plugin/lib/fold.mjs`（`renderSoftNotice` / `renderHalfForcedNotice` / `renderForcedNotice` / `delayText` / `delayRefusal`）：本模块决定**何时说、说到第几档**，fold.mjs 决定**说什么**。`advance` 永不抛错——读/写失败只记日志，能算就发、算不了返 `undefined`。
 

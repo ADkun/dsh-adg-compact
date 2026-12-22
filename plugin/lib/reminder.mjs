@@ -416,7 +416,7 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
   /**
    * Any fold re-anchors the baseline to the settled size and drops the ladder, so
    * growth counts from the real post-fold size and the next reminder is a fresh
-   * soft rung. The one reset path for runFold / forcedFold / coldFold.
+   * soft rung. The one reset path, called by the fold door for every fold that lands.
    */
   async function reset(session) {
     if (!session) return

@@ -7,6 +7,7 @@
 
 | 主题 | 条目 | 更新 | 去处 |
 |---|---|---|---|
+| `architecture` | 2 | 2026-12-23 | `knowledge/architecture/` |
 | `context-image` | 5 | 2026-12-18 | `knowledge/context-image/` |
 | `dsh-client-ui` | 1 | 2026-12-22 | `knowledge/composer-seat-fixed-portal.md` |
 | `dsh-market` | 1 | 2026-12-16 | `knowledge/dsh-market-version-source.md` |
@@ -29,5 +30,8 @@
 | `big-stage` | 1 | 2026-12-20 | `findings/big-stage-soft-definition.md` |
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
 | `fold-cache` | 1 | 2026-12-19 | `findings/fold-cache-miss-not-plugin.md` |
+| `fold-plan` | 1 | 2026-12-22 | `findings/budget-plan-request-drift.md` |
+| `health` | 1 | 2026-12-22 | `findings/health-manifest-drift.md` |
+| `idle-fold` | 1 | 2026-12-22 | `findings/idle-dock-missing-hidden-guard.md` |
 | `reminders` | 1 | 2026-12-21 | `findings/half-forced-knob-copy-omits-growth-basis.md` |
 | `skill-reinject` | 2 | 2026-12-22 | `findings/skill-reinject/` |

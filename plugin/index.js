@@ -46,6 +46,7 @@ import { NEWS_SERVICE_KEY, createFoldNews, registerNewsService } from './lib/new
 import { STATS_SERVICE_KEY, createSessionStats, createSlotGate, registerStatsService } from './lib/stats-service.mjs'
 import { CLEANUP_SERVICE_KEY, createCleanupService, registerCleanupService, scanLiveSessionIds } from './lib/cleanup-service.mjs'
 import { createIdleFold } from './lib/idle-fold.mjs'
+import { createFoldDoor } from './lib/fold-door.mjs'
 import { IDLE_SERVICE_KEY, createIdleWarnings, registerIdleService } from './lib/idle-warning.mjs'
 import { createCompactionEngine, loadCompactionSeam } from './lib/compaction-engine.mjs'
 import { createHealth } from './lib/health.mjs'
@@ -613,10 +614,9 @@ export async function apply(ctx, config) {
     } catch { /* an absent host seam is handled by expire() */ }
     return undefined
   }
-  // One fold at a time per session, shared by everything that bypasses the tool
-  // scheduler: the two fold commands and the direct idle preheat. Without it a
-  // preheat firing while a person types /hotfold would pay for two summaries.
-  const folding = new Set()
+  // The door reports to the idle preheat and the preheat calls the door: one `let`
+  // breaks the cycle, and nothing reads it before setup ends.
+  let door = null
   const idleFold = createIdleFold({
     cfg,
     log,
@@ -624,28 +624,20 @@ export async function apply(ctx, config) {
     findAgent,
     makePreheatMessage: () => userMessage({ text: renderIdlePreheat(), source: { kind: NS, form: 'idle-preheat' } }),
     onWarning: (session, verdict) => idleWarnings.warn(session, verdict),
-    // The direct launcher: the same runFold `/hotfold` runs, with no focus, taking the
-    // shared lock. A fold already in flight is a skip, never a second summary.
+    // The direct launcher: the same fold `/hotfold` runs, with no focus, through the
+    // door. A fold already in flight is a skip, never a second summary.
     foldNow: async (session) => {
-      if (folding.has(session)) return { busy: true }
-      folding.add(session)
-      try {
-        // The report is this call's own: a foreign fold finishing during the flight
-        // must not consume the attempt (afterFold's fromDirect flag).
-        const result = await runFold(foldDeps, session, undefined, undefined, { idleReport: false })
-        try { await idleFold.afterFold(session, result, true) } catch (error) { log('idle preheat report skipped: ' + message(error)) }
-        return result
-      } catch (error) {
-        idleFold.afterFoldError(session, error, true)
-        throw error
-      } finally {
-        folding.delete(session)
-      }
+      // The report is this call's own: a foreign fold finishing during the flight
+      // must not consume the attempt (the door's 'direct' report).
+      const result = await door.fold(session, { report: 'direct' })
+      return result.status === 'busy' ? { busy: true } : result
     },
   })
   ctx.effect(() => () => idleFold.dispose(), NS + ': idle fold timers')
-
-  const foldDeps = { cfg, kernel, meter, llm, log, reminder, news, stats, idleFold, folding, imagePath, filePath }
+  // Every fold goes through the door: the tool, both commands, the forced and cold
+  // guards, the direct preheat and the compaction engine. It holds the one lock per
+  // session, assembles the fold call, and runs what follows a landed fold.
+  door = createFoldDoor({ foldSpan, cfg, kernel, meter, llm, news, stats, imagePath, filePath, reminder, idleFold, log })
   // Each registration is recorded for the health check before its error (if any)
   // goes on to the platform: a host that stops accepting a tool must not be silent.
   const registerTracked = (tool) => {
@@ -658,11 +650,11 @@ export async function apply(ctx, config) {
       throw error
     }
   }
-  ctx.effect(() => registerTracked(foldTool(foldDeps)), NS + ': register fold')
+  ctx.effect(() => registerTracked(foldTool({ door, idleFold })), NS + ': register fold')
   ctx.effect(() => registerTracked(unfoldTool({ cfg, kernel })), NS + ': register unfold')
   ctx.effect(() => registerTracked(recallTool({ cfg, kernel })), NS + ': register recall')
   ctx.effect(() => registerTracked(budgetTool({ cfg, kernel, meter })), NS + ': register budget')
-  ctx.effect(() => registerTracked(delayTool(foldDeps)), NS + ': register delay')
+  ctx.effect(() => registerTracked(delayTool({ reminder })), NS + ': register delay')
   ctx.effect(() => registerTracked(stashTool({ stash: stashReinject })), NS + ': register stash')
   // The human-driven doors onto the same fold: `/hotfold` (warm prefix) and `/coldfold`
   // (cold request, no cache reuse), each optionally with a focus. They ride in only
@@ -670,7 +662,7 @@ export async function apply(ctx, config) {
   // tools and the automatic behaviours and nothing breaks.
   ctx.inject(['commands'], (scope) => {
     health.commandsInjected()
-    for (const command of foldCommands(foldDeps)) {
+    for (const command of foldCommands({ door })) {
       scope.effect(() => {
         try {
           const dispose = scope.commands.register(command)
@@ -690,8 +682,8 @@ export async function apply(ctx, config) {
     return slimmer(exec, result, next)
   })
 
-  const forceFold = createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats, imagePath, filePath })
-  const coldFold = createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats, imagePath, filePath })
+  const forceFold = createForcedFold({ cfg, meter, door, log })
+  const coldFold = createColdFolder({ cfg, door, log })
 
   // A notice rides the step it was computed for: appending after the inner
   // listener lets every other context source settle first.
@@ -815,7 +807,7 @@ export async function apply(ctx, config) {
         meter,
         llm,
         measure: (session) => currentTokens(meter(), session),
-        foldOnce: (session, options) => runFold(foldDeps, session, options.focus, options.signal, options),
+        foldOnce: (session, options) => door.fold(session, options),
       })
       health.compaction({ seam: true, registered: true })
       log('the compaction engine is registered as ctx.compaction; its folds run the same path as the fold tool')
@@ -957,40 +949,13 @@ function registerTool(ctx, tool) {
 }
 
 /**
- * One fold, shared by the tool and the fold commands: fold the span, and on a real
- * fold reset the growth baseline so the next notice counts from here. Returns the
- * raw foldSpan result, still carrying the internal `foldable` diagnostic.
- *
- * The settle reads `measure().totalTokens` the instant the fold lands, when the
- * token meter is still anchored to the request that preceded it: totalTokens mixes
- * that provider sample with a heuristic delta for the folded span, so after a large
- * fold it overstates the small remainder (a provider/heuristic gap, tens of
- * thousands of tokens, survives the delta). Persisting that inflated number would
- * delay the next reminder by the same margin. We do not try to guess the true
- * remainder here - no fresh provider sample exists yet. The baseline is allowed to
- * read high for this one write, and the reminder module re-anchors it down on the
- * first step whose measurement proves lower (see the downward re-anchor there). A
- * resume from the stale archive self-heals the same way.
+ * What a caller says when the session is already folding. One sentence for the tool
+ * and both commands: the door only answers `busy`, and the words belong to the one
+ * the caller is speaking to (the model, or the person who typed the command).
  */
-async function runFold(deps, session, focus, signal, extra) {
-  const { cfg, kernel, meter, llm, log, reminder, news, stats, imagePath, filePath } = deps
-  let result
-  try {
-    result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, signal, log, news, stats, imagePath, filePath, ...(extra || {}) })
-  } catch (error) {
-    if (deps.idleFold && !(extra && extra.idleReport === false)) deps.idleFold.afterFoldError(session, error)
-    throw error
-  }
-  // Any fold re-anchors the growth baseline and clears the soft-reminder state: the
-  // reminder module's one reset path.
-  if (result.status === 'folded') await reminder.reset(session)
-  if (deps.idleFold && !(extra && extra.idleReport === false)) {
-    try { await deps.idleFold.afterFold(session, result) } catch (error) { log('idle preheat report skipped: ' + message(error)) }
-  }
-  return result
-}
+const FOLD_BUSY = 'A fold is already running in this session.'
 
-function foldTool(deps) {
+function foldTool({ door, idleFold }) {
   return {
     name: 'fold',
     description:
@@ -1037,11 +1002,12 @@ function foldTool(deps) {
       const focus = args && typeof args.focus === 'string' ? args.focus : undefined
       // The boundary (registerTool → projectDeclared) keeps the internal transaction
       // record foldSpan returns for the compaction engine out of the tool's value.
-      const result = await runFold(deps, session, focus, exec.signal)
+      const result = await door.fold(session, { focus, signal: exec.signal })
+      if (result.status === 'busy') throw new Error(FOLD_BUSY)
       // The idle preheat turn exists only to call fold once. Its job is over once
       // this result is committed: the Host's data bit ends the turn here (no next
       // model call) instead of asking a prompt to talk the model out of working).
-      if (deps.idleFold && deps.idleFold.isPreheatTurn(session) && typeof exec.concludeTurn === 'function') exec.concludeTurn()
+      if (idleFold && idleFold.isPreheatTurn(session) && typeof exec.concludeTurn === 'function') exec.concludeTurn()
       return result
     },
   }
@@ -1056,14 +1022,10 @@ function foldTool(deps) {
  * by hand rather than by an idle timer. The text after either command is the same
  * `focus`. A refusal (nothing foldable) is a success carrying the reason, the way
  * `/compact` reports an empty history; a fold that throws is an error. No second code
- * path: both run the exact `runFold` the tool does, `coldfold` only adds `{ cold: true }`.
+ * path: both go through the same fold door the tool does, `coldfold` only adds
+ * `{ cold: true }`.
  */
-function foldCommands(deps) {
-  // One fold at a time per session, shared by both commands and the direct idle
-  // preheat: they bypass the tool scheduler (commands go straight through the
-  // registry), so without this a fast double invocation - hot then cold - would pay
-  // for two model summaries and hand the loser a misleading "conversation changed".
-  const { folding } = deps
+function foldCommands({ door }) {
   const make = (name, description, cold) => ({
     name,
     description,
@@ -1071,17 +1033,14 @@ function foldCommands(deps) {
     async handler(invocation) {
       const session = invocation.agent && invocation.agent.session
       if (!session) return { kind: 'error', text: 'This command needs a live session.' }
-      if (folding.has(session)) return { kind: 'error', text: 'A fold is already running in this session.' }
       const focus = typeof invocation.rawInput === 'string' ? invocation.rawInput.trim() : ''
-      folding.add(session)
       try {
-        const result = await runFold(deps, session, focus.length > 0 ? focus : undefined, invocation.signal, cold ? { cold: true } : undefined)
+        const result = await door.fold(session, { focus: focus.length > 0 ? focus : undefined, signal: invocation.signal, ...(cold ? { cold: true } : {}) })
+        if (result.status === 'busy') return { kind: 'error', text: FOLD_BUSY }
         return { kind: 'success', text: foldText(result) }
       } catch (error) {
         if (invocation.signal && invocation.signal.aborted) return { kind: 'error', text: 'Fold cancelled.' }
         return { kind: 'error', text: message(error) }
-      } finally {
-        folding.delete(session)
       }
     },
   })
@@ -2626,8 +2585,7 @@ function quietSessionOf(exec) {
  * fails leaves the conversation untouched and lets the step proceed - an
  * exception here would turn a full window into a stopped session.
  */
-function createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats, imagePath, filePath }) {
-  const running = new WeakSet()
+function createForcedFold({ cfg, meter, door, log }) {
   return async function forceFold(session, signal) {
     if (!cfg.enabled || !session) return undefined
     const service = meter()
@@ -2636,20 +2594,19 @@ function createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats,
     if (!window || tokens <= 0) return undefined
     const share = tokens / window
     if (share < cfg.forceFoldAt) return undefined
-    if (running.has(session)) return undefined
-    running.add(session)
     try {
       // A forced fold drops the soft window: at the ceiling the choice is folding
       // or overflowing, and the newest user message is still protected.
-      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, relax: true, signal, log, news, stats, imagePath, filePath })
-      if (result.status === 'folded') await reminder.reset(session)
+      const result = await door.fold(session, { relax: true, signal, report: 'none' })
+      if (result.status === 'busy') {
+        log('forced fold skipped at ' + Math.round(share * 100) + '% of the window: a fold is already running in this session')
+        return undefined
+      }
       log('forced fold at ' + Math.round(share * 100) + '% of the window: ' + describeFold(result))
       return result
     } catch (error) {
       log('forced fold failed at ' + Math.round(share * 100) + '% of the window: ' + message(error))
       return undefined
-    } finally {
-      running.delete(session)
     }
   }
 }
@@ -2668,8 +2625,7 @@ function createForcedFold({ cfg, kernel, meter, llm, reminder, log, news, stats,
  * It fires at the first step of a turn and nowhere else: mid-turn the cache is
  * warm by definition, and the ordinary forced fold owns that decision.
  */
-function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats, imagePath, filePath }) {
-  const running = new WeakSet()
+function createColdFolder({ cfg, door, log }) {
   return async function coldFold(session, payload) {
     if (!cfg.enabled || !session || !payload) return false
     if (String(cfg.idleFoldMode || 'off') !== 'cold') return false
@@ -2681,13 +2637,13 @@ function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats,
       log('cold check at step ' + payload.step + ': idle ' + (idle === undefined ? 'unknown' : Math.round(idle) + ' min') + ', threshold ' + minutes + ' min')
     }
     if (idle === undefined || idle < minutes) return false
-    if (running.has(session)) return false
-    running.add(session)
     const quiet = Math.round(idle)
     try {
-      const service = meter()
-      const result = await foldSpan({ session, kernel, meter: service, llm: llm(), cfg, cold: true, signal: payload.signal, log, news, stats, imagePath, filePath })
-      if (result.status === 'folded') await reminder.reset(session)
+      const result = await door.fold(session, { cold: true, signal: payload.signal, report: 'none' })
+      if (result.status === 'busy') {
+        log('cold fold skipped after ' + quiet + ' min idle: a fold is already running in this session')
+        return false
+      }
       log('cold fold after ' + quiet + ' min idle: ' + describeFold(result))
       // Only a real fold settles the question; nothing foldable leaves the
       // pressure guard to decide what happens next.
@@ -2695,8 +2651,6 @@ function createColdFolder({ cfg, kernel, meter, llm, reminder, log, news, stats,
     } catch (error) {
       log('cold fold failed after ' + quiet + ' min idle: ' + message(error))
       return false
-    } finally {
-      running.delete(session)
     }
   }
 }

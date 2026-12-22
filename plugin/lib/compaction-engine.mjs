@@ -5,7 +5,7 @@
  * The platform contract (@deepseek-ai/dsh-compaction) asks a backend when to
  * fold, how to name a transaction, and how to fail an explicit request. This
  * file answers those questions and nothing else: every fold it drives runs the
- * exact `runFold`/`foldSpan` the `fold` tool and the fold commands run, so the
+ * exact fold door (`lib/fold-door.mjs`) the `fold` tool and the fold commands run, so the
  * log four-tuple (R1), the failure ordering (I15), the archive and the ledger
  * are one implementation whichever door opened the fold. There is no second
  * fold here to keep in sync.
@@ -73,7 +73,7 @@ export async function loadCompactionSeam() {
  * caller decides what a missing engine means and logs it.
  *
  * deps: { cfg, log, meter(), llm(), measure(session), foldOnce(session, options) }
- * where foldOnce is this plugin's runFold with the engine's extra options.
+ * where foldOnce is this plugin's fold door with the engine's extra options.
  */
 export function createCompactionEngine(seam, ctx, deps) {
   const { CompactionEngine, ManualCompactionError, toolPairingBalancedBefore, toolPairingBalancedAfter } = seam
@@ -176,6 +176,8 @@ export function createCompactionEngine(seam, ctx, deps) {
       // trigger rather than fought to the last token here.
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const result = await foldOnce(session, { signal, relax: overflow })
+        // Another door holds the session's fold lock: the fold in flight is about to
+        // relieve the window, so this attempt is a skip rather than a failure.
         if (result.status !== 'folded') return last
         last = result
         if (measure(session) < spec.thresholdTokens) break
@@ -200,6 +202,7 @@ export function createCompactionEngine(seam, ctx, deps) {
               throw new ManualCompactionError('busy', 'a compaction is already active in this session (an unmatched compaction/start at seq ' + dangling + ')')
             }
             const result = await foldOnce(agent.session, { signal: operationSignal, sourceCommandId })
+            if (result.status === 'busy') throw new ManualCompactionError('busy', 'a fold is already running in this session')
             // No safe useful range is a null answer, not a failure - the same
             // no-op semantics as the pressure path, and nothing was written.
             if (result.status !== 'folded') return null
@@ -241,6 +244,7 @@ export function createCompactionEngine(seam, ctx, deps) {
         }
       }
       const result = await foldOnce(session, { signal, range: { start, end } })
+      if (result.status === 'busy') throw new Error('a fold is already running in this session; nothing was replaced')
       if (result.status !== 'folded') {
         throw new Error('the requested range could not be folded: ' + (result.detail || result.reason || 'no reason given'))
       }

@@ -13,7 +13,7 @@ last_reviewed: 2026-12-18
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 571 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 579 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -79,7 +79,7 @@ ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，�
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
 | T-U01 | `/hotfold`、`/coldfold` 命令 | 有 `commands` 服务时两条都注册、无则缺省不报错，六工具照旧 | — | `plugin.test`「the /hotfold and /coldfold commands ride in only when a command registry is present」/「no command registry, no fold commands - and the tools still load」 |
-| T-U02 | `/hotfold`、`/coldfold` 命令 | 命令走与工具相同的 `runFold`：四事件齐全、回报文案一致；`coldfold` 走冷形状而 `hotfold` 走热形状（请求首条 system 不同），两者共用一把在飞锁（同时触发只付一次） | I13 | `command.test`「the registered /hotfold command runs and reports the same way the tool does」/「the /coldfold command folds through the cold shape, unlike /hotfold」/「hot and cold folds share one in-flight guard across both commands」 |
+| T-U02 | 折叠门、`/hotfold`、`/coldfold` 命令 | 命令走与工具相同的折叠门（`plugin/lib/fold-door.mjs`）：四事件齐全、回报文案一致；`coldfold` 走冷形状而 `hotfold` 走热形状（请求首条 system 不同），两者共用一把在飞锁（同时触发只付一次）；门本身按会话一把锁、撞上答 `busy`、提醒基线只在 `folded` 时清一次、闲置预热的上报按门给参数 | I13 | `command.test`「the registered /hotfold command runs and reports the same way the tool does」/「the /coldfold command folds through the cold shape, unlike /hotfold」/「hot and cold folds share one in-flight guard across both commands」；`fold-door.test`「a session folds one at a time: the second caller is told busy」/「the reminder baseline resets once on a landed fold and never on a refusal」/「the idle preheat report follows the door: ordinary, direct, or not at all」 |
 | T-U03 | `/hotfold` 命令 | 命令后的文字逐字作为 `focus` 进摘要请求；空输入不带 focus | — | `command.test`「the registered /hotfold command runs and reports the same way the tool does」/「an empty /hotfold still folds, and sends no focus line」 |
 | T-U04 | `/hotfold` 命令 | 无可折以 `success` 带原因回报（同 `/compact` 空历史）；无会话为 `error` | — | `command.test`「a /hotfold with nothing to fold is a success carrying the reason」/「a /hotfold without a live session is an error, not a throw」 |
 | T-E01 | CompactionEngine | 压力未到、或可折段低于 minFoldTokens：返回 null，零写入 | CompactionEngine·I49 | `compaction-engine`「pressure below the threshold is a no-op that writes nothing」/「a stretch below minFoldTokens is a no-op even above the pressure threshold」 |

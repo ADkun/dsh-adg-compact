@@ -305,7 +305,7 @@ export function createIdleFold({ cfg, now = () => Date.now(), setTimer, clearTim
         arm(session, Number(event.time) || now())
       }
     },
-    /** A fold landed or was refused through runFold: judge only the preheat attempt. */
+    /** A fold landed or was refused through the fold door: judge only the preheat attempt. */
     async afterFold(session, result, fromDirect = false) {
       const state = states.get(session)
       if (!state || !state.attempt) return

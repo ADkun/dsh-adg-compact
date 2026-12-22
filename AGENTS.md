@@ -2,7 +2,7 @@
 
 DSH 的上下文折叠插件：**模型自己决定何时把一段对话换成一条笔记**，原文进本地归档，随时用 `unfold` / `recall` 原样取回。Rust 内核做字节活（压缩、行偏移、全文检索、削工具输出），Node 插件管说话（何时动手、说什么、失败怎么讲）。六个工具：`fold` / `unfold` / `recall` / `budget` / `delay` / `stash`，外加两个可选注册的用户命令 `/hotfold`（热折叠：复用会话缓存前缀）与 `/coldfold`（冷折叠：强制冷请求、不复用缓存），都与 `fold` 工具同一条折叠路径，由人触发、可带一句 `focus`。
 
-阅读顺序（非施工步骤）：想懂它是什么 → `docs/design.md`；想知下一步做什么 → `docs/roadmap.md`；想知道怎么算没改坏 → `docs/testing-guide.md`；只想知道怎么装怎么用 → `README.md`；要发版或维护版本 → `docs/releasing.md`。
+阅读顺序（非施工步骤）：想懂它是什么 → `docs/design.md`；想对齐术语 → `docs/glossary.md`；想知下一步做什么 → `docs/roadmap.md`；想知道怎么算没改坏 → `docs/testing-guide.md`；只想知道怎么装怎么用 → `README.md`；要发版或维护版本 → `docs/releasing.md`。
 
 工作记录与可复用资产索引：`.agents/AGENTS.md`。
 
@@ -64,7 +64,7 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 571 通过、0 失败 |
+| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 579 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 102 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |

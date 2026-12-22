@@ -412,7 +412,7 @@ test('a direct preheat fold is still judged for a cache drop, against the last f
   armed(ctl, session, clock)
   clock.advance(10 * 60_000)
   await clock.timers[0].fn(); await flush()
-  // runFold reports the result back to the idle module; a direct fold is the same fold.
+  // The fold door reports the result back to the idle module; a direct fold is the same fold.
   await ctl.afterFold(session, result, true)
   assert.equal(warnings.length, 1, 'the direct launcher is judged like the session launcher')
   assert.ok(warnings[0].actual <= 20.01 && warnings[0].actual >= 19.99)
