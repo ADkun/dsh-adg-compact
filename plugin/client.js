@@ -2241,22 +2241,17 @@ window.__ModuleLoader__.load({
         return handle.subscribe(() => setRemote(handle.get()));
       }, [handle]);
 
-      React.useEffect(() => {
-        if (!remote || typeof remote.snapshot !== "function" || closed) return undefined;
-        let live = true;
+      useRemotePoll({
+        read: remote && typeof remote.snapshot === "function" ? () => remote.snapshot() : null,
+        onTable: (answer) => { if (answer && answer.ok === true) setResult(answer.value || null); },
+        everyMs: HEALTH_POLL_MS,
+        times: Infinity,
         // The mount read always runs (it is what tells this row whether it has anything
         // to say); the 30-second ticks skip while the page is hidden.
-        const ask = async (fromPoll) => {
-          if (fromPoll === true && typeof document !== "undefined" && document.visibilityState === "hidden") return;
-          let answer = null;
-          try { answer = await remote.snapshot(); } catch (error) { answer = null; }
-          if (!live || !answer || answer.ok !== true) return;
-          setResult(answer.value || null);
-        };
-        ask(false);
-        const id = setInterval(() => { ask(true); }, HEALTH_POLL_MS);
-        return () => { live = false; clearInterval(id); };
-      }, [remote, closed]);
+        mountReadAlways: true,
+        enabled: !closed,
+        deps: [remote, closed],
+      });
 
       // Closing is final for this page - the poll stops with it - and the cross and
       // the row's own body mean exactly the same thing (I61).
@@ -2397,6 +2392,50 @@ window.__ModuleLoader__.load({
       muteFoot: { padding: "7px 12px 9px", fontSize: "10px", lineHeight: "1.7", color: "var(--dsw-alias-label-tertiary)" },
       muteReset: { padding: 0, font: "inherit", cursor: "pointer", color: "var(--dsw-alias-state-business-primary)", background: "transparent", border: "none", textDecoration: "underline", textUnderlineOffset: "2px" },
     };
+
+    /**
+     * One remote table, read on a rhythm.
+     *
+     * `read()` answers the table - a throw is handed on as null - and `onTable` gets
+     * every answer that lands while the component is still mounted. `everyMs` is the
+     * beat; `times` is how many reads one run makes before it stops on its own
+     * (Infinity: until the deps change or the component unmounts), one read in flight
+     * at a time. `enabled: false` parks the whole thing without reading.
+     *
+     * A tick on a hidden page is not made: no read, none of `times` spent, and the next
+     * beat simply looks again - what was skipped is not caught up when the page comes
+     * back. The one read that does run on a hidden page is the mount read of a dock
+     * that needs it to know whether it has anything to say (`mountReadAlways`); a
+     * 1-second dock's first read is just its first tick, so it waits like the rest.
+     */
+    function useRemotePoll(opts) {
+      const read = typeof opts.read === "function" ? opts.read : null;
+      const onTable = typeof opts.onTable === "function" ? opts.onTable : null;
+      const parked = opts.enabled === false || !read || !onTable;
+      React.useEffect(() => {
+        if (parked) return undefined;
+        let live = true;
+        let timer = null;
+        let left = opts.times;
+        let first = true;
+        const schedule = () => { if (live) timer = setTimeout(tick, opts.everyMs); };
+        const tick = async () => {
+          timer = null;
+          if (!live) return;
+          const mountRead = first;
+          first = false;
+          if (!(mountRead && opts.mountReadAlways === true) && typeof document !== "undefined" && document.visibilityState === "hidden") { schedule(); return; }
+          let table = null;
+          try { table = await read(); } catch (error) { table = null; }
+          if (!live) return;
+          onTable(table);
+          left -= 1;
+          if (left > 0) schedule();
+        };
+        tick();
+        return () => { live = false; if (timer !== null) clearTimeout(timer); };
+      }, opts.deps);
+    }
 
     /**
      * The tint a notice row takes under the pointer: one layer up from the row's
@@ -2770,27 +2809,15 @@ window.__ModuleLoader__.load({
       // reused across switches, so this cannot be left to unmount.
       React.useEffect(() => { setNews(createNewsState()); setHeld(false); }, [sessionId]);
 
-      React.useEffect(() => {
-        if (!latest || !sessionId) return undefined;
-        let live = true;
-        let timer = null;
-        let followup = running ? 0 : 1;
-        const schedule = () => { if (live) timer = setTimeout(tick, 1000); };
-        const tick = async () => {
-          timer = null;
-          if (!live) return;
-          if (typeof document !== "undefined" && document.visibilityState === "hidden") { schedule(); return; }
-          let table = null;
-          try { table = await latest(); } catch (error) { table = null; }
-          if (!live) return;
-          setNews((prev) => newsNext(prev, table, sessionId));
-          if (running) { schedule(); return; }
-          // Not running: this poll plus one more, then stop.
-          if (followup > 0) { followup -= 1; schedule(); }
-        };
-        tick();
-        return () => { live = false; if (timer !== null) clearTimeout(timer); };
-      }, [latest, sessionId, running]);
+      useRemotePoll({
+        read: latest,
+        onTable: (table) => setNews((prev) => newsNext(prev, table, sessionId)),
+        everyMs: 1000,
+        // Not running: this poll plus one more, then stop.
+        times: running ? Infinity : 2,
+        enabled: Boolean(sessionId),
+        deps: [latest, sessionId, running],
+      });
 
       // The seconds on the working line tick once a second, and stop when it lands.
       React.useEffect(() => {
@@ -3039,34 +3066,30 @@ window.__ModuleLoader__.load({
         return handle.subscribe(() => setRemote(handle.get()));
       }, [handle]);
 
-      React.useEffect(() => {
-        if (!remote || typeof remote.status !== "function") return undefined;
-        // A row that could not hand over ("downloaded, but <path> still wins") is still
-        // watching: it must retire on its own once the kernel that really runs is
-        // current, so it keeps asking like any other broken state.
-        const watching = phase !== "closed" && (phase !== "installed" || stuck);
-        if (!watching) return undefined;
-        let live = true;
-        // The mount read always runs: it is what decides whether this row has a gap
-        // worth watching. The 30-second ticks skip while the page is hidden.
-        const ask = async (fromPoll) => {
-          if (fromPoll === true && typeof document !== "undefined" && document.visibilityState === "hidden") return;
-          let answer = null;
-          try { answer = await remote.status(); } catch (error) { answer = null; }
-          if (!live || !answer || !answer.ok) return;
+      // A row that could not hand over ("downloaded, but <path> still wins") is still
+      // watching: it must retire on its own once the kernel that really runs is
+      // current, so it keeps asking like any other broken state.
+      const watching = phase !== "closed" && (phase !== "installed" || stuck);
+      useRemotePoll({
+        read: remote && typeof remote.status === "function" ? () => remote.status() : null,
+        onTable: (answer) => {
+          if (!answer || !answer.ok) return;
           const next = answer.value && answer.value.kernel;
           setKernel(next);
           // Someone else installed or refreshed one: an error on screen is no longer
           // true, and a "nothing was replaced" row has nothing left to explain.
           if (!kernelGap({ kernel: next })) setPhase((prev) => (prev === "failed" || prev === "installed" ? "idle" : prev));
-        };
-        ask(false);
-        // Only while it is broken: a page whose kernel is fine must not keep a timer
-        // alive for a line nobody can see.
-        if (!gap && phase !== "failed") return () => { live = false; };
-        const id = setInterval(() => { ask(true); }, KERNEL_POLL_MS);
-        return () => { live = false; clearInterval(id); };
-      }, [remote, phase, gap]);
+        },
+        everyMs: KERNEL_POLL_MS,
+        // The mount read always runs: it is what decides whether this row has a gap
+        // worth watching. The 30-second ticks skip while the page is hidden. Only while
+        // it is broken: a page whose kernel is fine must not keep a timer alive for a
+        // line nobody can see.
+        times: gap || phase === "failed" ? Infinity : 1,
+        mountReadAlways: true,
+        enabled: watching,
+        deps: [remote, phase, gap],
+      });
 
       React.useEffect(() => {
         // Six seconds is for a swap that happened. A download that did not take over
@@ -3260,28 +3283,16 @@ window.__ModuleLoader__.load({
       // A switched-to Session never inherits the previous one's counters, its ledger,
       // or a panel left open over it.
       React.useEffect(() => { setRecord(null); setLedger(null); setOpen(false); setQuery(""); }, [sessionId]);
-      React.useEffect(() => {
-        if (!latest || !sessionId) return undefined;
-        let live = true;
-        let timer = null;
-        let followup = running ? 0 : 1;
-        const schedule = () => { if (live) timer = setTimeout(tick, 1000); };
-        const tick = async () => {
-          timer = null;
-          if (!live) return;
-          if (typeof document !== "undefined" && document.visibilityState === "hidden") { schedule(); return; }
-          let table = null;
-          try { table = await latest(); } catch (error) { table = null; }
-          if (!live) return;
-          setRecord(statsOf(table, sessionId));
-          if (running) { schedule(); return; }
-          // Not running: this poll plus one more, then stop. A fold or trim that
-          // landed in the last step still reaches the strip.
-          if (followup > 0) { followup -= 1; schedule(); }
-        };
-        tick();
-        return () => { live = false; if (timer !== null) clearTimeout(timer); };
-      }, [latest, sessionId, running]);
+      useRemotePoll({
+        read: latest,
+        onTable: (table) => setRecord(statsOf(table, sessionId)),
+        everyMs: 1000,
+        // Not running: this poll plus one more, then stop. A fold or trim that landed
+        // in the last step still reaches the strip.
+        times: running ? Infinity : 2,
+        enabled: Boolean(sessionId),
+        deps: [latest, sessionId, running],
+      });
       // One read per open, not a poll: the panel is a snapshot of the ledger plus the
       // decision the next step will make, and both move only when this Session moves.
       const readPlan = async () => {
@@ -3527,22 +3538,14 @@ window.__ModuleLoader__.load({
       const running = typeof props.useSession === "function" ? props.useSession(selectRunning) : false;
       const [record, setRecord] = React.useState(null);
       React.useEffect(() => { setRecord(null); }, [sessionId]);
-      React.useEffect(() => {
-        if (!latest || !sessionId) return undefined;
-        let live = true; let timer = null; let followup = running ? 0 : 1;
-        const schedule = () => { if (live) timer = setTimeout(tick, 1000); };
-        const tick = async () => {
-          timer = null; if (!live) return;
-          if (typeof document !== "undefined" && document.visibilityState === "hidden") { schedule(); return; }
-          let table = null; try { table = await latest(); } catch (error) { table = null; }
-          if (!live) return;
-          setRecord(idleWarningOf(table, sessionId));
-          if (running) { schedule(); return; }
-          if (followup > 0) { followup -= 1; schedule(); }
-        };
-        tick();
-        return () => { live = false; if (timer !== null) clearTimeout(timer); };
-      }, [latest, sessionId, running]);
+      useRemotePoll({
+        read: latest,
+        onTable: (table) => setRecord(idleWarningOf(table, sessionId)),
+        everyMs: 1000,
+        times: running ? Infinity : 2,
+        enabled: Boolean(sessionId),
+        deps: [latest, sessionId, running],
+      });
       const dismissClick = async () => { try { if (dismiss && await dismiss(sessionId)) setRecord(null); } catch (error) { void error; } };
       // The body is the target, not only the cross (I61): both call the one handler,
       // so a click anywhere writes the one dismissal the store knows about.

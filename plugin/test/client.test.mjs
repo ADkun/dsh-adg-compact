@@ -2565,6 +2565,15 @@ test('the two thirty-second docks skip their poll while the page is hidden too',
   }
 })
 
+test('every dock polls through the one poller, so the hidden-page guard has one home', () => {
+  // Five docks used to carry five copies of the same loop, and the guard went missing
+  // from three of them (the hidden-page tests above). The loop, the guard and the
+  // mount-read exception live in useRemotePoll now; a dock that writes its own loop is
+  // how that drift starts again.
+  assert.equal((source.match(/visibilityState === "hidden"/g) || []).length, 1, 'one hidden-page guard, in the one poller')
+  assert.equal((source.match(/useRemotePoll\(\{/g) || []).length, 5, 'all five docks poll through it')
+})
+
 test('the skill blocklist reads a comma list and pins a name the catalog no longer lists', () => {
   const client = loadClient()
   assert.equal(client.splitBlocklistNames(' bro , grill-me , BRO ').join(' '), 'bro grill-me')
@@ -3160,7 +3169,6 @@ test('with no DOM the panel is still a sibling of the strip, never its child', a
   assert.equal(mount.tree.children[0], openStrip)
   assert.equal(mount.tree.children[1], dialog)
 })
-
 
 
 
