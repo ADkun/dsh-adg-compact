@@ -3,6 +3,13 @@ window.__ModuleLoader__.load({
   factory: (require) => {
     const React = require("react");
     const h = React.createElement;
+    // The composer wraps its dock in a container-type:inline-size box, which is a
+    // containing block for fixed descendants: a "fixed" panel drawn inside it lands
+    // in that box's coordinates and stretches the page. So the panel goes out to
+    // document.body through a portal. react-dom may be absent (the Node tests load
+    // this file with React stubbed and no DOM), hence the guard.
+    let ReactDOM = null;
+    try { ReactDOM = require("react-dom"); } catch (error) { ReactDOM = null; }
     const NS = "dsh-adg-compact";
     const inject = ["slots", "locale", "configForms", "remote", "remote.session"];
 
@@ -132,6 +139,65 @@ window.__ModuleLoader__.load({
         method: "list",
         invocation: { kind: "direct" },
         parameters: [],
+        result: { mode: "src-json" },
+      }, {
+        // This Session's skill ledger: every skill a fold has taken away, with what the
+        // next step does with it. One session id in, the whole plan out.
+        id: NS + "#mutePlan",
+        service: "adgcSkillMute",
+        namespace: "adgcSkillMute",
+        method: "plan",
+        invocation: { kind: "direct" },
+        parameters: [{
+          name: "sessionId",
+          wire: "sessionId",
+          source: "json",
+          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+        }],
+        result: { mode: "src-json" },
+      }, {
+        // One checkbox: the name, and whether this Session re-injects it. It answers
+        // with the whole plan, so the panel repaints from one write's own answer.
+        id: NS + "#muteSet",
+        service: "adgcSkillMute",
+        namespace: "adgcSkillMute",
+        method: "mute",
+        invocation: { kind: "direct" },
+        parameters: [{
+          name: "sessionId",
+          wire: "sessionId",
+          source: "json",
+          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+        }, {
+          name: "name",
+          wire: "name",
+          source: "json",
+          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteName", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteName", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+        }, {
+          name: "muted",
+          wire: "muted",
+          source: "json",
+          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#mutedFlag", create: () => require("zod").boolean(), jsonSchema: { type: "boolean" } },
+          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#mutedFlag", create: () => require("zod").boolean(), jsonSchema: { type: "boolean" } },
+        }],
+        result: { mode: "src-json" },
+      }, {
+        // The footer's one reset: drop every mute this Session holds.
+        id: NS + "#muteClear",
+        service: "adgcSkillMute",
+        namespace: "adgcSkillMute",
+        method: "clear",
+        invocation: { kind: "direct" },
+        parameters: [{
+          name: "sessionId",
+          wire: "sessionId",
+          source: "json",
+          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
+        }],
         result: { mode: "src-json" },
       }]),
     };
@@ -286,6 +352,25 @@ window.__ModuleLoader__.load({
       statsSlims: "裁 {count}",
       statsSaved: "压 {tokens}",
       statsDetail: "折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）",
+      skillMuteTitle: "本会话技能补回白名单",
+      skillMuteCount: "{n} 条",
+      skillMuteEmpty: "本会话还没有用过 skill",
+      skillMuteFilter: "筛名字",
+      skillMuteNoMatch: "没有匹配的名字",
+      skillMuteAlready: "已在上下文",
+      skillMutePending: "待补回",
+      skillMuteSkipped: "本轮没轮到",
+      skillMuteBlocked: "已屏蔽",
+      skillMuteMuted: "已屏蔽 {n} 项",
+      skillMuteNone: "没有屏蔽任何 skill",
+      skillMuteReset: "全部恢复",
+      skillMuteNote: "取消只影响之后的折叠；已在上下文的那份留到被折掉\n全局名单在设置页",
+      skillMuteOff: "重注入已在设置里关闭",
+      skillMuteUnknown: "这个会话的名单暂时取不到，稍后再打开",
+      skillMuteWriteFailed: "这次没写进去，再点一次；一直不行多半是内核比插件旧（看输入框上方那条提示）",
+      skillMuteStrip: "折叠账本 · 点开看本会话的技能补回白名单",
+      skillMuteUser: "用户 /调用",
+      skillMuteModel: "模型加载",
       updateTitle: "更新与内核",
       updatePlugin: "插件版本",
       updateCheck: "检查更新",
@@ -556,6 +641,25 @@ window.__ModuleLoader__.load({
       statsSlims: "trim {count}",
       statsSaved: "saved {tokens}",
       statsDetail: "folds saved {fold} · trims saved {slim} · {segments} cuts ({lossy} lossy)",
+      skillMuteTitle: "Skill re-injection whitelist",
+      skillMuteCount: "{n}",
+      skillMuteEmpty: "No skill has been loaded in this session yet",
+      skillMuteFilter: "Filter names",
+      skillMuteNoMatch: "No name matches",
+      skillMuteAlready: "In context",
+      skillMutePending: "Next step",
+      skillMuteSkipped: "Not this round",
+      skillMuteBlocked: "Muted",
+      skillMuteMuted: "{n} muted",
+      skillMuteNone: "Nothing muted",
+      skillMuteReset: "Restore all",
+      skillMuteNote: "Turning one off only affects later folds; a copy already in context stays until a fold takes it.\nThe global list is in settings.",
+      skillMuteOff: "Re-injection is off in settings",
+      skillMuteUnknown: "This session's ledger is unavailable right now. Open it again in a moment.",
+      skillMuteWriteFailed: "That did not save. Try again; if it keeps failing the kernel is probably older than the plugin (see the line above the composer).",
+      skillMuteStrip: "Session ledger · open the skill re-injection whitelist for this session",
+      skillMuteUser: "Loaded by you",
+      skillMuteModel: "Loaded by the model",
       updateTitle: "Updates and kernel",
       updatePlugin: "Plugin version",
       updateCheck: "Check for updates",
@@ -2263,6 +2367,32 @@ window.__ModuleLoader__.load({
       // and tertiary colour the shipped pills and the context meter use, so it
       // sits between them without introducing a colour or a second type scale.
       stat: { display: "inline-flex", alignItems: "center", flex: "none", minWidth: 0, fontSize: "calc(var(--dsh-content-font-size-secondary, 13px) - 1px)", lineHeight: "calc(20px + var(--dsh-content-font-delta-secondary, 0px))", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
+      // The strip is also the panel's door: the reading keeps its words and its
+      // colour, and only the pointer and the open state say it is one control now.
+      muteTrigger: { cursor: "pointer", padding: "0 4px", margin: "0 -4px", borderRadius: "4px", outline: "none" },
+      muteTriggerOpen: { color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)" },
+      // A floating card above the strip. Fixed, not absolute: the composer clips its
+      // own overflow, so a panel drawn inside it would be cut off at the first row
+      // (see skillMuteSpot for the placement).
+      mutePanel: { position: "fixed", zIndex: 40, boxSizing: "border-box", display: "block", width: "362px", padding: "10px 0 0", fontFamily: "var(--dsw-font-family)", fontSize: "12px", lineHeight: "1.6", textAlign: "left", whiteSpace: "normal", color: "var(--dsw-alias-label-secondary)", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", boxShadow: "var(--dsw-shadow-lv2)" },
+      muteHead: { display: "flex", alignItems: "baseline", gap: "8px", padding: "0 12px 7px", color: "var(--dsw-alias-label-primary)" },
+      muteCount: { marginLeft: "auto", fontSize: "10px", color: "var(--dsw-alias-label-tertiary)" },
+      // The panel's subtitle: the strip's old hover detail, now a quiet second line.
+      muteSubtitle: { padding: "0 12px 7px", fontSize: "10px", lineHeight: "1.5", color: "var(--dsw-alias-label-tertiary)" },
+      muteFilter: { padding: "0 12px 8px" },
+      muteInput: { boxSizing: "border-box", width: "100%", padding: "3px 8px", fontSize: "11px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "4px", outline: "none" },
+      // A flex column of rows that each keep their own height, and the same reason the
+      // settings picker gives: a grid whose auto rows shrink to an ellipsizing item's
+      // content collapses a long list into slivers.
+      muteList: { display: "flex", flexDirection: "column", maxHeight: "216px", overflowY: "auto", borderTop: "1px solid var(--dsw-alias-border-l1)", borderBottom: "1px solid var(--dsw-alias-border-l1)" },
+      muteRow: { flex: "none", display: "flex", alignItems: "baseline", gap: "8px", padding: "5px 12px", cursor: "pointer" },
+      muteCheck: { flex: "none", width: "12px", height: "12px", margin: 0, position: "relative", top: "1px", accentColor: "var(--dsw-alias-state-business-primary)" },
+      muteName: { flex: "none", color: "var(--dsw-alias-label-primary)" },
+      muteSrc: { flex: "none", fontSize: "10px", color: "var(--dsw-alias-label-tertiary)" },
+      muteState: { flex: "none", marginLeft: "auto", fontSize: "10px", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
+      muteEmptyText: { padding: "5px 12px", fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
+      muteFoot: { padding: "7px 12px 9px", fontSize: "10px", lineHeight: "1.7", color: "var(--dsw-alias-label-tertiary)" },
+      muteReset: { padding: 0, font: "inherit", cursor: "pointer", color: "var(--dsw-alias-state-business-primary)", background: "transparent", border: "none", textDecoration: "underline", textUnderlineOffset: "2px" },
     };
 
     /**
@@ -3012,6 +3142,62 @@ window.__ModuleLoader__.load({
       return Number.isFinite(size) && size > 0 ? size : 0;
     }
 
+    // ------------------------------------------------- the skill ledger's panel
+    // The strip's door: one floating card listing every skill this Session's folds
+    // have taken away, with a checkbox per row. The rows and their state words come
+    // from the same judgement the step uses (skill-reinject's plan), so a box that is
+    // ticked means exactly "the next fold after this one will put it back".
+
+    const SKILL_MUTE_WIDTH = 362;
+    const SKILL_MUTE_EDGE = 8;
+    const SKILL_MUTE_GAP = 8;
+    // Past a dozen rows the panel scrolls instead of growing, and a filter earns its
+    // line: a column of names is what a person scans, and 60 names is not a column.
+    const SKILL_MUTE_FILTER_FROM = 12;
+
+    /** The plan out of Remote's {ok, value} envelope; a failure is null, never a guess. */
+    function mutePlanOf(answer) {
+      if (!answer || answer.ok !== true) return null;
+      const value = answer.value;
+      return value && typeof value === "object" && Array.isArray(value.rows) ? value : null;
+    }
+
+    /** The short word a row carries: what the next step does with this skill. */
+    function skillMuteStateLabel(state, t) {
+      if (state === "blocked") return t("skillMuteBlocked");
+      if (state === "already") return t("skillMuteAlready");
+      if (state === "pending") return t("skillMutePending");
+      return t("skillMuteSkipped");
+    }
+
+    /** The rows a query leaves: a case-insensitive substring of the name, order kept. */
+    function skillMuteRows(rows, query) {
+      const list = Array.isArray(rows) ? rows : [];
+      const needle = String(query == null ? "" : query).trim().toLowerCase();
+      if (!needle) return list;
+      return list.filter((row) => String(row.name).toLowerCase().indexOf(needle) >= 0);
+    }
+
+    /**
+     * Where the panel goes: above the strip, clamped inside the viewport.
+     *
+     * 'fixed' is not a style preference. The composer clips its own overflow, so a
+     * panel positioned inside it loses its first row; the rect is the trigger's own
+     * box, and the panel grows upward from it - at the bottom of the page there is no
+     * room below. 'height' is 0 on the first paint (nothing measured yet), which puts
+     * the card just above the strip until its own height is known.
+     */
+    function skillMuteSpot(rect, height, width) {
+      const box = rect || {};
+      const page = Number(width) > 0 ? Number(width) : 0;
+      const tall = Number(height) > 0 ? Number(height) : 0;
+      const wantLeft = (Number(box.left) || 0) - SKILL_MUTE_EDGE;
+      const left = page > 0
+        ? Math.max(SKILL_MUTE_EDGE, Math.min(wantLeft, page - SKILL_MUTE_WIDTH - SKILL_MUTE_EDGE))
+        : Math.max(SKILL_MUTE_EDGE, wantLeft);
+      return { left, top: Math.max(SKILL_MUTE_EDGE, (Number(box.top) || 0) - tall - SKILL_MUTE_GAP) };
+    }
+
     /**
      * The dock entry under the composer card: 折 x 裁 y 压 z for this Session.
      *
@@ -3020,25 +3206,54 @@ window.__ModuleLoader__.load({
      * run once a second like the banner, so a fold or a trim lands in the strip
      * inside the step that caused it. Nothing to say -> nothing rendered; no
      * room for it -> nothing rendered either (see STATS_MIN_PAGE_WIDTH).
+     *
+     * The strip is also the skill ledger's only door: the words stay, the click opens
+     * the panel. One read when it opens, one write per checkbox, and the panel repaints
+     * from what the write answered - no polling, no second source of truth.
      */
     function SessionStatsDock(props) {
       const t = typeof props.t === "function" ? props.t : ((key) => key);
       const sessionId = typeof props.sessionId === "string" ? props.sessionId : "";
       const latest = typeof props.latest === "function" ? props.latest : null;
+      const planRead = typeof props.plan === "function" ? props.plan : null;
+      const writeMute = typeof props.mute === "function" ? props.mute : null;
+      const resetMutes = typeof props.clear === "function" ? props.clear : null;
       const running = typeof props.useSession === "function" ? props.useSession(selectRunning) : false;
       const [record, setRecord] = React.useState(null);
+      const [open, setOpen] = React.useState(false);
+      const [ledger, setLedger] = React.useState(null);
+      const [query, setQuery] = React.useState("");
+      const [spot, setSpot] = React.useState(null);
+      const [hover, setHover] = React.useState(false);
+      // A write that answered nothing is not a quiet "no change": say so, or the box
+      // bounces back with no explanation and the control looks broken again.
+      const [writeFailed, setWriteFailed] = React.useState(false);
+      const trigger = React.useRef(null);
+      const card = React.useRef(null);
+      // The Session this paint belongs to, updated every render: a plan answer that
+      // started under another Session must not be painted over the one on screen.
+      const currentSession = React.useRef(sessionId);
+      currentSession.current = sessionId;
       // Whether this page can hold the strip at all. A phone rotated, a window
       // dragged or a sidebar folded changes that without this Session changing,
       // so it is re-decided on every viewport change, not once at mount.
       const [fits, setFits] = React.useState(() => statsRowFits(pageWidth()));
       React.useEffect(() => {
         if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
-        const read = () => setFits(statsRowFits(pageWidth()));
+        const read = () => {
+          const next = statsRowFits(pageWidth());
+          setFits(next);
+          // The strip is the panel's only door, so a page too narrow for the strip is
+          // a page with no panel: close it here rather than leave it floating with no
+          // door back to it.
+          if (!next) setOpen(false);
+        };
         window.addEventListener("resize", read);
         return () => { window.removeEventListener("resize", read); };
       }, []);
-      // A switched-to Session never inherits the previous one's counters.
-      React.useEffect(() => { setRecord(null); }, [sessionId]);
+      // A switched-to Session never inherits the previous one's counters, its ledger,
+      // or a panel left open over it.
+      React.useEffect(() => { setRecord(null); setLedger(null); setOpen(false); setQuery(""); }, [sessionId]);
       React.useEffect(() => {
         if (!latest || !sessionId) return undefined;
         let live = true;
@@ -3061,10 +3276,214 @@ window.__ModuleLoader__.load({
         tick();
         return () => { live = false; if (timer !== null) clearTimeout(timer); };
       }, [latest, sessionId, running]);
+      // One read per open, not a poll: the panel is a snapshot of the ledger plus the
+      // decision the next step will make, and both move only when this Session moves.
+      const readPlan = async () => {
+        if (!planRead) return;
+        const want = sessionId;
+        let answer = null;
+        try { answer = await planRead(want); } catch (error) { answer = null; }
+        // A late answer belongs here only while this Session is still the one on screen;
+        // otherwise it would paint the previous Session's names over the current one.
+        if (currentSession.current !== want) return;
+        // No answer at all (the Remote refused or threw) is not "an empty ledger": it
+        // must say it could not read, never leave a titled shell with no words in it.
+        // A list already on screen stays, so a failed re-read never erases it.
+        if (answer) setLedger(answer);
+        else setLedger((was) => was || { session: want, enabled: false, cap: 0, muted: 0, rows: [], unknown: true });
+      };
+      // Above the strip, or pinned to the viewport edge when the strip is low. The
+      // height is only known after the card is laid out, so this runs again whenever
+      // what the card holds changes.
+      React.useEffect(() => {
+        if (!open) return undefined;
+        const place = () => {
+          const node = trigger.current;
+          if (!node || typeof node.getBoundingClientRect !== "function") return;
+          const next = skillMuteSpot(node.getBoundingClientRect(), card.current ? card.current.offsetHeight : 0, pageWidth());
+          setSpot((was) => (was && was.left === next.left && was.top === next.top ? was : next));
+        };
+        place();
+        if (typeof window === "undefined" || typeof window.addEventListener !== "function") return undefined;
+        window.addEventListener("resize", place);
+        return () => { window.removeEventListener("resize", place); };
+      }, [open, ledger, query]);
+      // Escape and a click outside close it, and the strip takes the focus back: the
+      // panel is a detour, and wherever it was opened from is where the reader was.
+      React.useEffect(() => {
+        if (!open) return undefined;
+        if (typeof document === "undefined" || typeof document.addEventListener !== "function") return undefined;
+        const back = () => {
+          const node = trigger.current;
+          if (node && typeof node.focus === "function") node.focus();
+        };
+        const close = () => { setOpen(false); back(); };
+        const onKey = (event) => { if (event && event.key === "Escape") close(); };
+        const onDown = (event) => {
+          const target = event && event.target;
+          const inside = (node) => Boolean(node && target && typeof node.contains === "function" && node.contains(target));
+          if (inside(card.current) || inside(trigger.current)) return;
+          // Same exit as Escape: close and hand the focus back to the strip.
+          close();
+        };
+        document.addEventListener("keydown", onKey);
+        document.addEventListener("mousedown", onDown);
+        return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", onDown); };
+      }, [open]);
+      const openPanel = () => {
+        // Drop the last list before reading, so a reopened panel does not flash the old
+        // names for a frame while the fresh plan is on its way.
+        setLedger(null);
+        setWriteFailed(false);
+        setOpen(true);
+        setQuery("");
+        readPlan();
+      };
+      // `muted` is the store's word, not the checkbox's: a ticked box means "still
+      // re-injected", so it is `muted = !checked`. Passing the checkbox value straight
+      // through once sent false for an untick - "stop muting" to a skill that was never
+      // muted - which changed nothing and read as a dead control.
+      const toggleRow = async (name, muted) => {
+        if (!writeMute) return;
+        const want = sessionId;
+        let answer = null;
+        try { answer = await writeMute(want, name, muted === true); } catch (error) { answer = null; }
+        // The write answers with the whole fresh plan: repaint from it, so a box on
+        // screen can never disagree with what the store now holds. A late answer for a
+        // Session the reader already left is discarded.
+        if (currentSession.current !== want) return;
+        setWriteFailed(!answer);
+        if (answer) setLedger(answer);
+      };
+      const restoreAll = async () => {
+        if (!resetMutes) return;
+        const want = sessionId;
+        let answer = null;
+        try { answer = await resetMutes(want); } catch (error) { answer = null; }
+        if (currentSession.current !== want) return;
+        setWriteFailed(!answer);
+        if (answer) setLedger(answer);
+      };
+      const rows = ledger ? ledger.rows : [];
+      const shown = skillMuteRows(rows, query);
+      const mutedCount = Number(ledger && ledger.muted) || 0;
+      const filtering = rows.length > SKILL_MUTE_FILTER_FROM;
+      const unknown = Boolean(ledger && ledger.unknown === true);
+      // A ledger marked unreachable must not be painted as "the switch is off" or "nothing
+      // folded". `unknown` carries that distinction from the service's empty plan.
       const view = statsLine(record, t);
-      // Nothing to say, or nowhere to say it.
+      const card0 = !open ? null : h("div", {
+        ref: card,
+        role: "dialog",
+        "aria-label": t("skillMuteTitle"),
+        "data-adgc-skill-mute": "",
+        // Laid out but invisible for the first measurement: the card's own height is
+        // only known after it exists, and it is what says whether it fits above the
+        // strip. A flash at the corner would be worse than one hidden frame.
+        style: spot
+          ? Object.assign({}, n.mutePanel, { left: spot.left + "px", top: spot.top + "px" })
+          : Object.assign({}, n.mutePanel, { left: "0px", top: "0px", visibility: "hidden" }),
+      },
+        h("div", { style: n.muteHead },
+          h("span", {}, t("skillMuteTitle")),
+          // The head count is a claim about a real list, so an unreachable ledger shows none.
+          ledger && !unknown ? h("small", { style: n.muteCount }, t("skillMuteCount").replace("{n}", String(rows.length))) : null),
+        // The strip shows only 折/裁/压; the detail it once put on hover (folds saved,
+        // trims saved, cut segments) gets its home back as a small secondary subtitle.
+        view ? h("div", { style: n.muteSubtitle }, view.title) : null,
+        filtering ? h("div", { style: n.muteFilter },
+          h("input", {
+            type: "search",
+            value: query,
+            spellCheck: false,
+            autoComplete: "off",
+            style: n.muteInput,
+            placeholder: t("skillMuteFilter"),
+            "aria-label": t("skillMuteFilter"),
+            onChange: (event) => setQuery(event && event.target ? event.target.value : ""),
+          })) : null,
+        // No answer yet (or the read failed): say nothing rather than "nothing folded
+        // away", which would be a claim the panel cannot make. The old list stays up
+        // through a failed write too, so a mute that did not land is never drawn as if
+        // it had. A ledger marked unreachable says so in one neutral line instead of the
+        // empty line, and never pretends the switch is off or that nothing was folded.
+        !ledger ? null : unknown
+          ? h("div", { style: n.muteEmptyText }, t("skillMuteUnknown"))
+          : h("div", { style: n.muteList },
+          shown.length === 0
+            ? h("div", { style: n.muteEmptyText }, rows.length === 0 ? t("skillMuteEmpty") : t("skillMuteNoMatch"))
+            : shown.map((row) => h("label", { key: row.name, style: n.muteRow },
+              h("input", {
+                type: "checkbox",
+                checked: row.state !== "blocked",
+                style: n.muteCheck,
+                "aria-label": row.name,
+                onChange: (event) => toggleRow(row.name, !Boolean(event && event.target && event.target.checked)),
+              }),
+              h("span", { style: n.muteName }, row.name),
+              h("span", { style: n.muteSrc }, row.category === "user" ? t("skillMuteUser") : t("skillMuteModel")),
+              h("span", {
+                style: Object.assign({}, n.muteState, row.state === "blocked"
+                  ? { color: "var(--dsw-alias-state-warn-primary)" }
+                  : row.state === "already" ? { color: "var(--dsw-alias-state-success-primary)" } : {}),
+              }, skillMuteStateLabel(row.state, t))))),
+        // The footer is all claims about a real list (counts, note, the settings switch-off
+        // line); an unreachable ledger backs none of them, so it is omitted.
+        !ledger || unknown ? null : h("div", { style: n.muteFoot },
+          writeFailed ? h("span", { style: { color: "var(--dsw-alias-state-warn-primary)" } }, t("skillMuteWriteFailed"), h("br", null)) : null,
+          mutedCount > 0
+            ? h("span", {}, t("skillMuteMuted").replace("{n}", String(mutedCount)), " · ",
+              h("button", { type: "button", style: n.muteReset, onClick: restoreAll }, t("skillMuteReset")))
+            : h("span", {}, t("skillMuteNone")),
+          h("br", null),
+          h("span", { style: { whiteSpace: "pre-line" } }, t("skillMuteNote")),
+          ledger && ledger.enabled === false ? h("span", {}, h("br", null), t("skillMuteOff")) : null));
+      // Nothing to say, or nowhere to say it. The panel goes with the strip: this
+      // Session's ledger has no other door.
       if (!view || !fits) return null;
-      return h("span", { "data-adgc-stats": "", title: view.title || undefined, style: n.stat }, view.text);
+      const strip = h("span", {
+        ref: trigger,
+        "data-adgc-stats": "",
+        role: "button",
+        tabIndex: 0,
+        "aria-haspopup": "dialog",
+        "aria-expanded": open ? "true" : "false",
+        // The hover title says what the click does; the panel itself carries the
+        // numbers a reader came for.
+        title: t("skillMuteStrip"),
+        style: Object.assign({}, n.stat, n.muteTrigger, open ? n.muteTriggerOpen : hover ? { background: ROW_HOVER_BG } : {}),
+        onMouseEnter: () => setHover(true),
+        onMouseLeave: () => setHover(false),
+        onClick: (event) => {
+          const target = event && event.target;
+          // A click that came out of the card is the card's (a checkbox, the reset,
+          // the filter) and must not also close the thing it lives in.
+          if (card.current && target && typeof card.current.contains === "function" && card.current.contains(target)) return;
+          if (open) setOpen(false);
+          else openPanel();
+        },
+        onKeyDown: (event) => {
+          if (!event || (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar")) return;
+          // Only the strip itself: a keypress inside the card belongs to the input
+          // or the box that has the focus.
+          if (trigger.current && event.target && event.target !== trigger.current) return;
+          if (event.preventDefault) event.preventDefault();
+          if (open) setOpen(false);
+          else openPanel();
+        },
+      }, view.text, " ▾");
+      // The panel is a sibling of the strip, never its child: a role=dialog inside a
+      // role=button is invalid ARIA. In the browser it is portalled to document.body
+      // so no ancestor's containment, overflow or transform can clip it or turn its
+      // "fixed" into a box-relative offset that stretches the page. Where there is no
+      // DOM (the Node tests) it stays a plain sibling under a display:contents wrapper,
+      // which keeps the flex row's layout as if the two were direct children.
+      if (!card0) return strip;
+      const canPortal = Boolean(
+        ReactDOM && typeof ReactDOM.createPortal === "function"
+        && typeof document !== "undefined" && document && document.body);
+      const panel = canPortal ? ReactDOM.createPortal(card0, document.body) : card0;
+      return h("span", { style: { display: "contents" } }, strip, panel);
     }
     /** The adgcIdle table, unwrapped from Remote's {ok, value} envelope. */
     function idleTableOf(answer) {
@@ -3222,6 +3641,7 @@ window.__ModuleLoader__.load({
       let statsRemote;
       let idleRemote;
       let skillsRemote;
+      let skillMuteRemote;
       // A Remote call answers with an envelope: {ok:true, value} or {ok:false, error}.
       // The table lives in .value - reading it one level too high is how the banner
       // first shipped invisible.
@@ -3240,6 +3660,21 @@ window.__ModuleLoader__.load({
       const dismissIdle = async (sessionId) => {
         if (!idleRemote || typeof idleRemote.dismiss !== "function") return false;
         try { const answer = await idleRemote.dismiss(sessionId); return !!(answer && answer.ok === true && answer.value === true); } catch (error) { return false; }
+      };
+      // The ledger's three calls. A failure is null, never an empty plan: the panel
+      // keeps whatever it had rather than painting "nothing loaded" over a
+      // working list.
+      const readSkillMute = async (sessionId) => {
+        if (!skillMuteRemote || typeof skillMuteRemote.plan !== "function") return null;
+        try { return mutePlanOf(await skillMuteRemote.plan(sessionId)); } catch (error) { return null; }
+      };
+      const writeSkillMute = async (sessionId, name, muted) => {
+        if (!skillMuteRemote || typeof skillMuteRemote.mute !== "function") return null;
+        try { return mutePlanOf(await skillMuteRemote.mute(sessionId, name, muted === true)); } catch (error) { return null; }
+      };
+      const clearSkillMutes = async (sessionId) => {
+        if (!skillMuteRemote || typeof skillMuteRemote.clear !== "function") return null;
+        try { return mutePlanOf(await skillMuteRemote.clear(sessionId)); } catch (error) { return null; }
       };
       ctx.effect(() => {
         let disposed = false;
@@ -3295,8 +3730,13 @@ window.__ModuleLoader__.load({
             seams.remotes.adgcSkills = true;
             return () => { skillsRemote = undefined; seams.remotes.adgcSkills = false; };
           });
+          const followSkillMute = ctx.inject(["remote.adgcSkillMute"], (scope) => {
+            skillMuteRemote = scope.remote.adgcSkillMute;
+            seams.remotes.adgcSkillMute = true;
+            return () => { skillMuteRemote = undefined; seams.remotes.adgcSkillMute = false; };
+          });
           teardown = () => {
-            for (const follow of [followUpdate, followNews, followStats, followCleanup, followHealth, followIdle, followSkills]) {
+            for (const follow of [followUpdate, followNews, followStats, followCleanup, followHealth, followIdle, followSkills, followSkillMute]) {
               try { if (follow && typeof follow.dispose === "function") follow.dispose(); } catch (error) { void error; }
             }
             unmount();
@@ -3355,11 +3795,11 @@ window.__ModuleLoader__.load({
       // The session ledger in the composer's statistics row: after the usage pill
       // (order 1), before the context ring the bar appends after this list.
       ctx.effect(
-        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: latestStats }) }, SessionStatsDock))),
+        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: latestStats, plan: readSkillMute, mute: writeSkillMute, clear: clearSkillMutes }) }, SessionStatsDock))),
         "dsh-adg-compact: session stats dock");
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, useSkillCatalog };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, mutePlanOf, skillMuteRows, skillMuteStateLabel, skillMuteSpot, SKILL_MUTE_WIDTH, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, useSkillCatalog };
   },
 });

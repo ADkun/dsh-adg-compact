@@ -61,7 +61,7 @@ last_reviewed: 2026-12-19
 - `mean5` = 该会话**此前**最近 5 条有 `usage` 的 API 请求的 cacheRate 算术平均（不足依次 4→3→2→1 条；0 条不判）；按 `usage` 从日志倒扫（`recentCacheShares`，不含本次 summary）；
 - 报警当且仅当 `actual` 同时比 `expected` 和 `mean5` 都低 **≥ 20 个百分点**（写死，不可配）。`mean5 = 0` 一律不判（防无缓存命中率的模型误报）；算不出 `expected` 时只比 `mean5`；没有 usage 不判。
 
-命中时：`adgcIdle` 的 store 为这个会话写一条记录 `{id, at, actual, expected, mean5, dismissed:false}`。存归档库 `session_idle` 表（`state.list`/`state.get`/`state.put` 的 `slot: 'idle'`，与 growth/stats/stash 四槽分列，互不覆盖）——**持久**，刷新/重启仍在。
+命中时：`adgcIdle` 的 store 为这个会话写一条记录 `{id, at, actual, expected, mean5, dismissed:false}`。存归档库 `session_idle` 表（`state.list`/`state.get`/`state.put` 的 `slot: 'idle'`，与 growth/stats/stash/skills 各占一槽，互不覆盖）——**持久**，刷新/重启仍在。
 
 警告条挂在 `conversation.input.dock` 的座位 `adgc-idle-warning`（order 7）：只该会话可见，无超时，**只有用户的显式关闭动作（点条身或点 ×，I61）才消失**（两处都走 `adgcIdle.dismiss(sessionId)`，把 `dismissed` 写成 true 并落库；误关不是终局——下一次命中缓存骤降时 `warn()` 用 `dismissed:false` 的新记录覆盖写同一条，它会自己回来）。命中恢复、改设置、关模式都不自动收回；不弹窗、不自动改设置、不全局广播、不翻未加载的落盘会话。原句：**「闲置预热折叠」时缓存已失效，建议降低「闲置时间」，使其于缓存过期之前触发。**
 
@@ -72,4 +72,4 @@ last_reviewed: 2026-12-19
 
 ## 状态槽的落地（schema）
 
-`session_idle(session_hash PRIMARY KEY, idle_json TEXT NOT NULL, updated_at INTEGER NOT NULL)` 是四张会话状态表之一，与 `session_state`（growth）、`session_stats`（stats）、`session_stash`（stash）严格分列；清理孤儿会话时一并删；`state.list` 的 `slot` 闭集增加 `idle`。`adgcIdle` 是第六个客户端 Remote 命名空间（`latest` / `dismiss`），`conversation.input.dock` 多一个座位，健康清单同步计入（6 槽位 9 座位、5 个宿主 Remote、6 个客户端命名空间）。
+`session_idle(session_hash PRIMARY KEY, idle_json TEXT NOT NULL, updated_at INTEGER NOT NULL)` 是会话状态表之一，与 `session_state`（growth）、`session_stats`（stats）、`session_stash`（stash）、`session_skills`（skills）严格分列；清理孤儿会话时一并删；`state.list` 的 `slot` 闭集增加 `idle`。`adgcIdle` 是它的客户端 Remote 命名空间（`latest` / `dismiss`），`conversation.input.dock` 多一个座位。槽位数、座位数与服务名以 `plugin/lib/health.mjs` 的 `CONTRACTS` 为准，本文不重复计数。

@@ -13,6 +13,13 @@
  * rebuilds it and the injected copies (which are themselves folded next time) keep
  * it sticky without any durable ledger.
  *
+ * `plan` answers the reader's question rather than the step's: a monotone pool over
+ * every skill this session has loaded, so a body still sitting on the surface - the
+ * one the NEXT fold will take away and put back - is a row someone can switch off
+ * before that happens, and so is one an older fold already put back. The two share
+ * one judgement, because a panel whose checkboxes disagree with the request is worse
+ * than no panel.
+ *
  * The three load shapes, all recorded in the session log:
  *   - user  : role user, source.kind 'skill-invocation', name in source
  *   - model : top-level `skill` tool result (classic) - call args carry the name
@@ -165,7 +172,13 @@ export function activeSkills(loads) {
     text: a.text,
     firstSeq: a.firstSeq,
     lastSeq: a.lastSeq,
+    textSeq: a.textSeq,
   }))
+}
+
+/** A cap as this module means it: a positive whole number, or 0 for unlimited. */
+export function capOf(value) {
+  return Number(value) > 0 ? Math.floor(Number(value)) : 0
 }
 
 /**
@@ -177,7 +190,7 @@ export function selectSkills(active, { userSkills = true, modelSkills = true, ma
   const user = kept.filter((s) => s.category === 'user').sort((a, b) => a.firstSeq - b.firstSeq)
   const model = kept.filter((s) => s.category === 'model').sort((a, b) => b.lastSeq - a.lastSeq)
   const ordered = user.concat(model)
-  const cap = Number(max) > 0 ? Math.floor(Number(max)) : 0
+  const cap = capOf(max)
   return cap > 0 ? ordered.slice(0, cap) : ordered
 }
 
@@ -310,6 +323,9 @@ function shadowedEvents(session, entry) {
  */
 export function createSkillReinject({ cfg, measure = () => null, log = () => {} }) {
   const cache = new WeakMap()
+  // The panel's ledger is a different question from this step's set: it is every
+  // skill any fold of this session has taken away, so it keeps its own scan.
+  const pools = new WeakMap()
   const message = (error) => (error && error.message ? error.message : String(error))
 
   function observe(session, event) {
@@ -369,21 +385,73 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
     return entry
   }
 
-  function messagesFor(session, decision) {
-    if (!cfg.reinjectSkills) return []
-    const entry = entryFor(session)
-    if (!entry || !entry.active || entry.active.length === 0) return []
-    // A blocked skill is dropped before the cap is applied, so it never consumes a
-    // slot another skill could use.
-    const blocked = parseBlocklist(cfg.reinjectSkillsBlocklist)
-    const pool = blocked.size ? entry.active.filter((skill) => !blocked.has(String(skill.name).toLowerCase())) : entry.active
-    if (pool.length === 0) return []
-    let selected = selectSkills(pool, {
-      userSkills: cfg.reinjectUserSkills,
-      modelSkills: cfg.reinjectModelSkills,
-      max: cfg.reinjectSkillsMax,
-    })
-    if (selected.length === 0) return []
+  /** Fold a batch of loads into the session pool, keeping the order names first appeared in. */
+  function absorb(pool, loads) {
+    for (const skill of loads) {
+      const key = String(skill.name).toLowerCase()
+      const seq = Number.isFinite(skill.textSeq) ? skill.textSeq : skill.lastSeq
+      const seen = pool.byName.get(key)
+      if (!seen) {
+        pool.byName.set(key, { name: skill.name, category: skill.category, text: skill.text, firstSeq: skill.firstSeq, lastSeq: skill.lastSeq, textSeq: seq })
+        continue
+      }
+      // Take the newest body by seq, the same rule activeSkills uses. A later-absorbed
+      // summary can reach an OLDER seq with its hull, so its copy is not automatically
+      // newer; overwriting on arrival would put an older body where the newest belongs.
+      if (seq >= seen.textSeq) { seen.text = skill.text; seen.textSeq = seq }
+      seen.category = seen.category === 'user' || skill.category === 'user' ? 'user' : 'model'
+      seen.firstSeq = Math.min(seen.firstSeq, skill.firstSeq)
+      seen.lastSeq = Math.max(seen.lastSeq, skill.lastSeq)
+    }
+  }
+
+  /**
+   * Every skill this session has loaded, in the order each name first appeared in the
+   * log (the Map is filled as the scan walks forward, so the newest sits at the bottom).
+   *
+   * The reader's question is "which skills could a fold take away and put back?", and
+   * that is not limited to what a fold has already taken: a body sitting on the surface
+   * right now is exactly what the NEXT fold removes and then re-injects. Scanning only
+   * the summaries' spans would answer after the fact - the panel could not show a skill
+   * used a minute ago, which is the one moment muting it still spares the coming round.
+   * So the scan covers every event; `loadsOfEvent` decides which are loads.
+   *
+   * entryFor above answers the narrower question - what the LATEST fold took, which is
+   * what a step may re-inject.
+   *
+   * The scan only ever moves forward: scannedTo remembers the last seq absorbed, and a
+   * read that throws leaves it there so the next call rescans that seq.
+   */
+  function poolFor(session) {
+    if (!session || typeof session !== 'object') return []
+    let pool = pools.get(session)
+    if (!pool) {
+      pool = { scannedTo: 0, byName: new Map(), callNames: new Map() }
+      pools.set(session, pool)
+    }
+    const end = Number(session.seq)
+    if (!Number.isFinite(end) || end <= 0) return [...pool.byName.values()]
+    const from = Math.min(pool.scannedTo, end)
+    for (let seq = from; seq < end; seq += 1) {
+      let event
+      try {
+        event = session.eventAt(seq)
+      } catch (error) {
+        // A throw is not the empty gap eventAt answers with undefined. Stop before the
+        // seq we could not read and leave scannedTo there, so the next call rescans it.
+        // If we stepped over it and pushed scannedTo past, a load that threw once would
+        // never be read again and its skill would vanish from the panel for good.
+        log('skill mute pool skipped seq ' + seq + ': ' + message(error))
+        return [...pool.byName.values()]
+      }
+      if (event) absorb(pool, activeSkills(loadsOfEvent(event.seq === undefined ? { ...event, seq } : event, pool.callNames)))
+      pool.scannedTo = seq + 1
+    }
+    return [...pool.byName.values()]
+  }
+
+  /** Whether the window already stands where a fold fires anyway, so a re-injection yields to it. */
+  function standsDown(session) {
     let reading = null
     try {
       reading = measure(session)
@@ -391,12 +459,92 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
       reading = null
       log('skill re-inject measure skipped: ' + message(error))
     }
-    if (reading && reading.window > 0 && reading.tokens / reading.window >= cfg.forceFoldAt) return []
-    const wanted = new Set(selected.map((skill) => skill.name))
-    const present = presentSkillNames(session, decision, wanted)
-    selected = selected.filter((skill) => !present.has(skill.name) && String(skill.text || '').trim() !== '')
-    return selected.map((skill) => skillMessage(skill, REINJECT_FRAMING))
+    return Boolean(reading && reading.window > 0 && reading.tokens / reading.window >= cfg.forceFoldAt)
   }
 
-  return { observe, messagesFor }
+  /**
+   * The one decision chain: what this step carries, and what it leaves out. Both
+   * messagesFor and plan come through here - a second copy of this chain is what
+   * would let the panel's checkboxes disagree with the request that is sent.
+   *
+   * `muted` is an iterable of lowercased names this session has switched off, and
+   * `want` the names whose presence on the surface is worth looking for: a step asks
+   * only about what it is about to send, the panel asks about every row it lists.
+   */
+  function judge(session, decision, active, options = {}) {
+    const mutes = new Set()
+    for (const name of options.muted || []) {
+      const key = String(name).toLowerCase()
+      if (key) mutes.add(key)
+    }
+    // A blocked or muted skill is dropped before the cap is applied, so it never
+    // consumes a slot another skill could use.
+    const blocked = parseBlocklist(cfg.reinjectSkillsBlocklist)
+    const allowed = (active || []).filter((skill) => {
+      const key = String(skill.name).toLowerCase()
+      return !blocked.has(key) && !mutes.has(key)
+    })
+    const enabled = Boolean(cfg.reinjectSkills)
+    let selected = enabled
+      ? selectSkills(allowed, {
+        userSkills: cfg.reinjectUserSkills,
+        modelSkills: cfg.reinjectModelSkills,
+        max: cfg.reinjectSkillsMax,
+      })
+      : []
+    if (selected.length > 0 && standsDown(session)) selected = []
+    const wanted = options.want ? new Set(options.want) : new Set(selected.map((skill) => skill.name))
+    const present = presentSkillNames(session, decision, wanted)
+    const carrying = selected.filter((skill) => !present.has(skill.name) && String(skill.text || '').trim() !== '')
+    return { enabled, cap: capOf(cfg.reinjectSkillsMax), blocked, mutes, present, carrying }
+  }
+
+  function messagesFor(session, decision, muted) {
+    if (!cfg.reinjectSkills) return []
+    const entry = entryFor(session)
+    if (!entry || !entry.active || entry.active.length === 0) return []
+    return judge(session, decision, entry.active, { muted }).carrying.map((skill) => skillMessage(skill, REINJECT_FRAMING))
+  }
+
+  /**
+   * What the panel shows: this session's ledger, one row per skill the session has
+   * loaded, each carrying what the next step does with it.
+   *
+   *   already  a copy of the body is on the surface right now
+   *   pending  this step's re-injection will carry it
+   *   skipped  no body comes this round (over the cap, its category switch is off,
+   *            the pressure gate stands down, or the latest fold did not shadow it)
+   *   blocked  this session has muted it - and that wins over "already"
+   */
+  async function plan(session, options = {}) {
+    const opts = options || {}
+    const pool = poolFor(session)
+    const entry = session && typeof session === 'object' ? entryFor(session) : undefined
+    const verdict = judge(session, opts.decision, entry && entry.active ? entry.active : [], {
+      muted: opts.muted,
+      want: pool.map((skill) => skill.name),
+    })
+    const present = new Set([...verdict.present].map((name) => String(name).toLowerCase()))
+    const carrying = new Set(verdict.carrying.map((skill) => String(skill.name).toLowerCase()))
+    const rows = []
+    for (const skill of pool) {
+      const key = String(skill.name).toLowerCase()
+      // A name the global list blocks is not a row: this panel is the session's own
+      // ledger, and that list is in settings.
+      if (verdict.blocked.has(key)) continue
+      // A load with no body has nothing to put back, so it is not a row either.
+      if (String(skill.text || '').trim() === '') continue
+      const state = verdict.mutes.has(key) ? 'blocked' : present.has(key) ? 'already' : carrying.has(key) ? 'pending' : 'skipped'
+      rows.push({ name: skill.name, category: skill.category === 'user' ? 'user' : 'model', state })
+    }
+    return {
+      session: session && session.id !== undefined && session.id !== null ? String(session.id) : '',
+      enabled: verdict.enabled,
+      cap: verdict.cap,
+      muted: rows.filter((row) => row.state === 'blocked').length,
+      rows,
+    }
+  }
+
+  return { observe, messagesFor, plan }
 }

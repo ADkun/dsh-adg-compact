@@ -46,6 +46,7 @@ import { STATS_SERVICE_KEY } from './stats-service.mjs'
 import { IDLE_SERVICE_KEY } from './idle-warning.mjs'
 import { UPDATE_SERVICE_KEY } from './update-service.mjs'
 import { SKILLS_SERVICE_KEY } from './skills-service.mjs'
+import { SKILL_MUTE_SERVICE_KEY } from './skill-mute.mjs'
 
 export const HEALTH_SERVICE_KEY = 'adgcHealth'
 export { REPO }
@@ -65,8 +66,8 @@ export const CONTRACTS = Object.freeze({
   tools: Object.freeze(['fold', 'unfold', 'recall', 'budget', 'delay', 'stash']),
   commands: Object.freeze(['hotfold', 'coldfold']),
   events: Object.freeze(['tools/post-execute', 'agent/pre-step', 'session/event']),
-  hostRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, IDLE_SERVICE_KEY, SKILLS_SERVICE_KEY]),
-  clientRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, HEALTH_SERVICE_KEY, IDLE_SERVICE_KEY, SKILLS_SERVICE_KEY]),
+  hostRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, IDLE_SERVICE_KEY, SKILLS_SERVICE_KEY, SKILL_MUTE_SERVICE_KEY]),
+  clientRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, HEALTH_SERVICE_KEY, IDLE_SERVICE_KEY, SKILLS_SERVICE_KEY, SKILL_MUTE_SERVICE_KEY]),
   hostServices: Object.freeze(['tokenMeter', 'llm', 'pluginManager']),
   compactionPackage: '@deepseek-ai/dsh-compaction',
   clientSeats: Object.freeze([

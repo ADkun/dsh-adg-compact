@@ -35,6 +35,7 @@ import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
 import { createInstructionDiff } from './lib/instruction-diff.mjs'
 import { createSkillReinject } from './lib/skill-reinject.mjs'
+import { SKILL_MUTE_SERVICE_KEY, createSessionMutes, registerSkillMuteService } from './lib/skill-mute.mjs'
 import { SKILLS_SERVICE_KEY, collectSkillCatalog, scanFilesystemSkills, mergeSkillCatalog, registerSkillsService } from './lib/skills-service.mjs'
 import { createStashReinject } from './lib/stash-reinject.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
@@ -466,6 +467,21 @@ export async function apply(ctx, config) {
     }
   }
   const skillReinject = createSkillReinject({ cfg, measure, log })
+  /** How many live Sessions the panel's Remote can still resolve by id. */
+  const LIVE_SESSION_CAP = 200
+  // The Sessions a step has already seen, by id. The panel's Remote is handed an id
+  // from the browser and needs the Session object itself: the plan reads its log.
+  const liveSessions = new Map()
+  // Bounded: a host that runs for days would otherwise pin one Session object per
+  // conversation forever, and the panel only ever asks about the one on screen.
+  // Re-inserting an id moves it to the back, so eviction drops the least recently seen.
+  const rememberSession = (session) => {
+    const id = sessionIdOf(session)
+    if (!id) return
+    liveSessions.delete(id)
+    liveSessions.set(id, session)
+    if (liveSessions.size > LIVE_SESSION_CAP) liveSessions.delete(liveSessions.keys().next().value)
+  }
 
   // The settings page's "never re-inject" picker lists every skill this Host can
   // load. Read-only, resolved per call through ctx.get so a Host without the skill
@@ -494,6 +510,40 @@ export async function apply(ctx, config) {
     return mergeSkillCatalog(base, scanned)
   }
   ctx.effect(() => registerSkillsService(ctx, { read: readSkills, log, onResult: (ok, error) => health.remote(SKILLS_SERVICE_KEY, ok ? '' : (error || 'provide failed')) }), NS + ': skills service')
+  // The panel's mute set: which skills THIS session re-injects nothing for. It lives
+  // in its own state slot ('skills'), so a write here can never touch the stash, the
+  // growth baseline or the ledger.
+  const muteStore = {
+    async load(id) {
+      const reply = await call(kernel, 'state.get', { session: id, slot: 'skills' })
+      const body = reply && reply.body ? reply.body : {}
+      let raw
+      if (body.value_in_payload && reply.payload) raw = reply.payload.toString('utf8')
+      else if (body.found === true && typeof body.value === 'string') raw = body.value
+      else return null
+      try { return JSON.parse(raw) } catch { return null }
+    },
+    async save(id, names) {
+      const kept = (Array.isArray(names) ? names : []).filter((name) => typeof name === 'string' && name)
+      if (kept.length === 0) {
+        await call(kernel, 'state.delete', { session: id, slot: 'skills' })
+        return true
+      }
+      await call(kernel, 'state.put', { session: id, slot: 'skills' }, Buffer.from(JSON.stringify({ muted: kept }), 'utf8'))
+      return true
+    },
+  }
+  const sessionMutes = createSessionMutes({ load: muteStore.load, save: muteStore.save, log })
+  // The panel's one channel: read the plan, switch one name off or on, restore all.
+  // A switch answers with the whole fresh plan, so the browser repaints from one
+  // answer instead of asking again and racing itself.
+  ctx.effect(() => registerSkillMuteService(ctx, {
+    sessions: liveSessions,
+    mutes: sessionMutes,
+    plan: (session, options) => skillReinject.plan(session, options),
+    log,
+    onResult: (ok, error) => health.remote(SKILL_MUTE_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+  }), NS + ': skill mute service')
   // The stash: the model's own saved text, carried back verbatim after the fold that
   // took it. It lives in its own durable state slot ('stash') so it survives a restart
   // and a warm fold; the tool and the per-step splice share one store.
@@ -652,6 +702,8 @@ export async function apply(ctx, config) {
     if (payload && payload.agent) {
       idleFold.learnAgent(payload.agent)
       const preheatSession = payload.agent.session
+      // The panel's Remote gets an id from the browser; the plan needs this object.
+      rememberSession(preheatSession)
       idleFold.confirmPreheat(preheatSession, payload.turn, payload.messages)
       // A spent preheat attempt (its fold threw) must die before another model
       // call: reject the next step, so the model cannot resume the old task.
@@ -687,7 +739,15 @@ export async function apply(ctx, config) {
     // does not lose a procedure it was following two folds later. Silence on failure:
     // a broken re-injection must never refuse the step.
     try {
-      extra.push(...skillReinject.messagesFor(session, decision))
+      // This session's own mutes, read from the archive: a read that fails is "no
+      // mutes", so the step goes on rather than being refused over a preference.
+      let mutes = null
+      try {
+        mutes = await sessionMutes.muted(sessionIdOf(session))
+      } catch (error) {
+        log('skill mute read skipped: ' + message(error))
+      }
+      extra.push(...skillReinject.messagesFor(session, decision, mutes))
     } catch (error) {
       log('skill re-injection skipped: ' + message(error))
     }
@@ -724,6 +784,7 @@ export async function apply(ctx, config) {
   // startup list below cannot see sessions that were not live yet.
   ctx.on('agent/created', (payload) => {
     if (!payload || !payload.agent) return
+    rememberSession(payload.agent.session)
     try { idleFold.reconcile([payload.agent]) } catch (error) { log('idle preheat reconcile skipped: ' + message(error)) }
   })
 

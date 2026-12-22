@@ -22,8 +22,28 @@ last_reviewed: 2026-12-19
 | T-SK08 | 暖折叠前缀原样含注入消息；冷折叠丢弃它、保留真实用户消息 | `skill-warm.test` 的「the warm prefix carries the re-injected skill verbatim (so the session cache still matches)」 |
 | T-SK09 | 真实内核 fold 把含 skill-invocation 的区间折掉（shadowedSeqs 含该事件、surface 移除），随后真实 pre-step 把它补回 | `skill-reinject-e2e.test` 的「a REAL fold over a skill invocation re-injects it on the very next pre-step」 |
 | T-SK10 | 真实内核 fold 掉含 `tool/ptc-dispatch`（模型 PTC 加载）的区间后，真实 pre-step 以 model 类补回 | `skill-reinject-e2e.test` 的「a REAL fold over a PTC skill dispatch re-injects it on the next pre-step」 |
+| T-SK11 | 会话名单：跨多次折叠累积、按首次出现排序、旧折叠的 skill 仍是行、最新在最底 | `skill-reinject.test` 的「plan lists one row per skill a fold took away, across folds, oldest first and newest last」 |
+| T-SK12 | 状态词：正文已在上下文=已在上下文（刚加载的与补回来的都算）、这一拍会带=待补回、超名额或类别开关关=本轮没轮到 | `skill-reinject.test` 的「plan says "already" for a body on the surface, "pending" for what the step carries, "skipped" over the cap or with the switch off」 |
+| T-SK13 | 屏蔽态压过「已在上下文」 | `skill-reinject.test` 的「a muted name is "blocked", and blocked wins over "already"」 |
+| T-SK14 | 配置名单命中与空正文的加载都不进名单；没折过的会话是空名单但仍报开关 | `skill-reinject.test` 的「plan drops a blocklisted name and a load with an empty body; a session with no fold is an empty plan that still reports the switch」 |
+| T-SK15 | 屏蔽名不占名额：名额 1、首个被屏蔽时第二个顶上来 | `skill-reinject.test` 的「a muted candidate does not consume the cap: the next name takes the slot」 |
+| T-SK16 | 不传第三参时 `messagesFor` 与旧输出逐字相同（注入形状零变化） | `skill-reinject.test` 的「messagesFor with the muted argument omitted is byte-for-byte what it always returned」 |
+| T-SK17 | 存储：首读 hydrate、每次改动写穿、最后一条屏蔽删行、读失败降级为「没有屏蔽」 | `skill-mute.test` 的「the store hydrates once, writes every change through, and deletes the row when the last mute goes」 |
+| T-SK18 | 重复 `set` 不产生写入 | `skill-mute.test` 的「a repeated set that changes nothing does not write」 |
+| T-SK19 | `mute` / `clear` 回答的是写后重算的 Plan；未知会话三个方法都回空 Plan | `skill-mute.test` 的「mute and clear answer with the plan recomputed after the write, not a stale one」/「an unknown session id answers the empty plan from plan, mute and clear alike」 |
+| T-SK20 | typert 声明只有 plan / mute / clear，各是 `direct` | `skill-mute.test` 的「the remote-methods declaration names exactly plan / mute / clear, each a direct invocation」 |
+| T-SK21 | 统计条是一个控件：role=button、tabIndex 0、aria-haspopup / aria-expanded、文字＝原读数 + `▾`、title 说明动作 | `client.test` 的「the ledger strip is one control that opens the skill panel」 |
+| T-SK22 | 点开读一次 plan、再点关闭；Enter 开、Esc 关且焦点回统计条 | `client.test` 的「a click opens the panel and reads the plan once; a second click closes it; Enter opens and Escape closes with focus back」 |
+| T-SK23 | 勾选写回并从回答重画；写失败保留旧列表 | `client.test` 的「ticking a row calls mute with the session and name and repaints from the answer; a null write keeps the old list」 |
+| T-SK24 | 筛框只在超 12 行出现、忽略大小写保序 | `client.test` 的「the filter appears only past twelve rows and narrows by a case-insensitive substring, order kept」 |
+| T-SK25 | 零命中与空名单各自的文案 | `client.test` 的「a filter that matches nothing, and a session with no folded skills, each say so」 |
+| T-SK26 | `enabled:false` 多一行「设置里已关」 | `client.test` 的「a plan with re-injection switched off adds the settings line to the panel」 |
+| T-SK27 | 切会话关面板并忘掉旧名单 | `client.test` 的「switching sessions closes the panel and forgets the previous ledger」 |
+| T-SK29 | 名单是「本会话加载过的全部」：还没被折叠过的加载，折叠前就成一行、读「已在上下文」，因此能先屏蔽再折 | `skill-reinject.test` 的「a skill loaded before any fold is already a row, so it can be muted before the fold takes it」/「the ledger is ordered by first appearance across the whole log, folded or not」 |
+| T-SK28 | 内核第五槽：`skills` 槽 get / put / delete 往返，`state.delete` 只放行 stash 与 skills | `kernel.test` 的「state.delete consumes the stash and skills slots, and nothing else」；`adgc-store` 的 `skills_slot_round_trips_lists_newest_first_and_deletes` |
 
 ## 真机判据
 | ID | 判据 | 负责 |
 | --- | --- | --- |
 | M-26 | 真机：设置页出现「技能重注入」组，四个开关默认（总/用户/模型开，条数 0）。开会话，先 `/名称` 调用一个 skill（或让模型 `skill` 加载），把上下文折一次：折叠后的下一轮能看到一条含该 skill 正文的 user 消息被补回、模型能继续引用其内容；把该 skill 对应开关关掉再折一次则不再补回；条数设 1、先后加载两个 skill 只补 1 个。 | 发版人 |
+| M-27 | 真机：开会话，先后 `/名称` 调用两个 skill（或让模型 `skill` 加载）。**先别折**——点开统计条末尾的 `▾`，「本会话技能补回白名单 · N 条」里两条都已在，状态是「已在上下文」（这是核心场景：刚用过、还没被折走就能看见并关掉）；取消勾选其中一条，该行变暗显示「已屏蔽」。再折一次：被屏蔽的那条不再被补回，另一条照旧（「已在上下文」或「待补回」）；刷新页面后屏蔽仍在（落 `skills` 槽）；点「全部恢复」后两条都回到可勾选。 | 发版人 |

@@ -723,7 +723,7 @@ test('one mounted contribution carries every Host-service call this plugin answe
   const client = loadClient()
   const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss,list')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss,list,plan,mute,clear')
   for (const descriptor of contribution.descriptors) {
     assert.equal(descriptor.invocation.kind, 'direct')
     // A src-json result is what a plain-JavaScript source service publishes;
@@ -731,9 +731,10 @@ test('one mounted contribution carries every Host-service call this plugin answe
     assert.equal(descriptor.result.mode, 'src-json')
     assert.equal(descriptor.service, descriptor.namespace)
   }
-  // Every method but cleanup, the health re-check and the idle-dismiss is a zero-argument call:
-  // cleanup takes one number, the re-check one JSON string, the dismiss one session id.
-  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup' && entry.namespace !== 'adgcIdle' && entry.method !== 'refresh')) {
+  // Every method but cleanup, the health re-check, the idle-dismiss and the skill-mute trio is a
+  // zero-argument call: cleanup takes one number, the re-check one JSON string, the dismiss one
+  // session id, and plan/clear take a session id while mute takes a name and a flag too.
+  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup' && entry.namespace !== 'adgcIdle' && entry.namespace !== 'adgcSkillMute' && entry.method !== 'refresh')) {
     assert.equal([...descriptor.parameters].length, 0)
   }
   const healthMethods = contribution.descriptors.filter((entry) => entry.namespace === 'adgcHealth')
@@ -1615,6 +1616,7 @@ test('the ledger strip follows a run and never inherits another session', async 
     statsSlims: '裁 {count}',
     statsSaved: '压 {tokens}',
     statsDetail: '折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）',
+    skillMuteStrip: '折叠账本 · 点开看本会话的技能补回白名单',
   }
   const t = (key) => words[key]
   let table = { a: { folds: 1, foldSaved: 12000, slims: 2, slimSaved: 400, segments: 3, lossy: 1 } }
@@ -1623,15 +1625,15 @@ test('the ledger strip follows a run and never inherits another session', async 
   await flush()
   const strip = findStats(mount.tree)
   assert.ok(strip, 'a Session with a ledger shows the strip')
-  assert.equal(renderToText(strip).join(''), '折 1 裁 2 压 12.4k')
-  assert.equal(strip.props.title, '折叠省 12.0k · 削瘦省 400 · 裁 3 段（有损 1）')
+  assert.equal(renderToText(strip).join(''), '折 1 裁 2 压 12.4k ▾')
+  assert.equal(strip.props.title, '折叠账本 · 点开看本会话的技能补回白名单')
 
   // A trim lands mid-run: the strip catches up within the second, which is the
   // whole reason it polls instead of reading once.
   table = { a: { folds: 1, foldSaved: 12000, slims: 3, slimSaved: 3000, segments: 4, lossy: 1 } }
   clock.advance(1000)
   await flush()
-  assert.equal(renderToText(findStats(mount.tree)).join(''), '折 1 裁 3 压 15.0k')
+  assert.equal(renderToText(findStats(mount.tree)).join(''), '折 1 裁 3 压 15.0k ▾')
 
   // The next Session has its own账 - or none at all. It never inherits these.
   props.sessionId = 'b'
@@ -1641,7 +1643,7 @@ test('the ledger strip follows a run and never inherits another session', async 
   table = { b: { folds: 0, slims: 1, slimSaved: 900 } }
   clock.advance(1000)
   await flush()
-  assert.equal(renderToText(findStats(mount.tree)).join(''), '裁 1 压 900')
+  assert.equal(renderToText(findStats(mount.tree)).join(''), '裁 1 压 900 ▾')
 })
 
 test('the strip claims room the page can spare, and none it cannot', () => {
@@ -1672,7 +1674,7 @@ test('a page too narrow for the strip hides it instead of narrowing the host rea
   // Rotated to a tablet: same Session, same numbers, now there is room to say them.
   resizeTo(1024)
   await flush()
-  assert.equal(renderToText(findStats(mount.tree)).join(''), '折 1 裁 2 压 12.4k')
+  assert.equal(renderToText(findStats(mount.tree)).join(''), '折 1 裁 2 压 12.4k ▾')
   // And back down to a phone, without a remount: out again.
   resizeTo(360)
   await flush()
@@ -1748,13 +1750,26 @@ function fakeClock() {
 }
 
 /** Load client.js with a small hook runtime, so the dock's effects actually run. */
-function loadWithHooks() {
+function loadWithHooks(options = {}) {
   const clock = fakeClock()
+  // Some panels read their trigger/card through a ref and hand focus back on close;
+  // opt-in ref tracking (assign the rendered element to props.ref.current) plus a
+  // focus spy lets a test see that. Off by default: other components set their refs
+  // imperatively (timers, flags) and must not have an element written over them.
+  const trackRefs = options.trackRefs === true
+  const focused = []
   let exports
   let state = null
   let pass = () => {}
   const react = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    createElement: (type, props, ...children) => {
+      const el = { type, props: props || {}, children }
+      if (trackRefs) {
+        el.focus = () => { focused.push(el) }
+        if (props && props.ref && typeof props.ref === 'object') props.ref.current = el
+      }
+      return el
+    },
     useState(init) {
       const i = state.idx++
       if (i >= state.hooks.length) state.hooks[i] = { value: typeof init === 'function' ? init() : init }
@@ -1777,10 +1792,27 @@ function loadWithHooks() {
     },
   }
   const require_ = createRequire(import.meta.url)
+  // Opt-in portal: the panel leaves the composer's subtree for document.body. The
+  // stub records the container, which is the whole point of the portal.
+  const reactDom = options.portal === true
+    ? { createPortal: (child, container) => ({ type: 'portal', props: { container }, children: [child] }) }
+    : undefined
   // The page's width and its resize channel: the strip listens on `window` for
   // both, so the harness must be able to change them mid-test.
   const viewport = { innerWidth: 0 }
   const listeners = new Map()
+  // The panel listens on document for Escape and an outside click, so the harness's
+  // document is a real-enough event target too.
+  const docListeners = new Map()
+  const docTarget = {
+    visibilityState: 'visible',
+    addEventListener(type, fn) { docListeners.set(type, (docListeners.get(type) || []).concat(fn)) },
+    removeEventListener(type, fn) {
+      const rest = (docListeners.get(type) || []).filter((entry) => entry !== fn)
+      if (rest.length) docListeners.set(type, rest)
+      else docListeners.delete(type)
+    },
+  }
   const sandbox = {
     window: {
       get innerWidth() { return viewport.innerWidth },
@@ -1790,14 +1822,18 @@ function loadWithHooks() {
         if (rest.length) listeners.set(type, rest)
         else listeners.delete(type)
       },
-      __ModuleLoader__: { load: ({ factory }) => { exports = factory((id) => (id === 'react' ? react : require_(id))) } },
+      __ModuleLoader__: {
+        load: ({ factory }) => {
+          exports = factory((id) => (id === 'react' ? react : id === 'react-dom' ? reactDom : require_(id)))
+        },
+      },
     },
     console,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval,
     clearInterval: clock.clearInterval,
-    document: { visibilityState: 'visible' },
+    document: options.portal === true ? Object.assign({}, docTarget, { body: { nodeName: 'BODY' } }) : docTarget,
     Date: { now: () => clock.now },
   }
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
@@ -1838,7 +1874,11 @@ function loadWithHooks() {
     viewport.innerWidth = width
     for (const fn of listeners.get('resize') || []) fn()
   }
-  return { client: exports, clock, render, resizeTo, listeners }
+  /** Dispatch one document event (keydown / mousedown) to every current listener. */
+  function fireDocument(type, event) {
+    for (const fn of (docListeners.get(type) || []).slice()) fn(event)
+  }
+  return { client: exports, clock, render, resizeTo, listeners, docListeners, fireDocument, focused, document: sandbox.document }
 }
 
 /** The kernel row inside the component tree, if it renders one. */
@@ -2550,6 +2590,502 @@ test('an open blocklist keeps every row in place on a click; the next open re-so
   const reopened = client.skillBlockRows(skills, ['d'], '').map((r) => r.name.toLowerCase())
   assert.equal(names(client.orderBlockRows(client.skillBlockRows(skills, ['d'], ''), reopened)), 'd a b c')
 })
+
+// ---------------------------------------------- the skill ledger's panel
+
+/** The same shape skill-reinject's plan answers with, so a fake Remote matches it. */
+function planOf(rows, over = {}) {
+  const list = Array.isArray(rows) ? rows : []
+  return Object.assign({ session: 'a', enabled: true, cap: 0, muted: list.filter((row) => row.state === 'blocked').length, rows: list }, over)
+}
+
+/** The dictionary the panel reads, with real words so state / empty text can be matched. */
+function skillMuteWords(over = {}) {
+  const words = {
+    statsFolds: '折 {count}', statsSlims: '裁 {count}', statsSaved: '压 {tokens}', statsDetail: '折叠省 {fold}',
+    skillMuteTitle: '本会话技能补回白名单', skillMuteCount: '{n} 条', skillMuteEmpty: '本会话还没有用过 skill',
+    skillMuteFilter: '筛名字', skillMuteNoMatch: '没有匹配的名字', skillMuteAlready: '已在上下文', skillMutePending: '待补回',
+    skillMuteSkipped: '本轮没轮到', skillMuteBlocked: '已屏蔽', skillMuteMuted: '已屏蔽 {n} 项', skillMuteNone: '没有屏蔽任何 skill',
+    skillMuteReset: '全部恢复', skillMuteNote: '取消只影响之后的折叠', skillMuteOff: '重注入已在设置里关闭', skillMuteUnknown: '这个会话的名单暂时取不到，稍后再打开',
+    skillMuteStrip: '折叠账本 · 点开看本会话的技能补回白名单', skillMuteUser: '用户 /调用', skillMuteModel: '模型加载',
+  }
+  const merged = Object.assign(words, over)
+  return (key) => merged[key] !== undefined ? merged[key] : key
+}
+
+/** The skill-mute panel's dialog inside the component tree. */
+function findSkillMute(node) {
+  if (!node) return null
+  if (typeof node.type === 'function') return findSkillMute(node.type(node.props))
+  if (node.props && node.props['data-adgc-skill-mute'] !== undefined) return node
+  for (const child of node.children || []) { const found = findSkillMute(child); if (found) return found }
+  return null
+}
+
+/** Every element under node, following through function components. */
+function collectElements(node, out = []) {
+  if (node == null) return out
+  if (Array.isArray(node)) { for (const child of node) collectElements(child, out); return out }
+  if (typeof node !== 'object' || !node.type) return out
+  out.push(node)
+  if (typeof node.type === 'function') collectElements(node.type(node.props || {}), out)
+  else collectElements(node.children, out)
+  return out
+}
+
+/** An <input> under node by its aria-label. */
+function findInput(node, label) {
+  return collectElements(node).find((el) => el.type === 'input' && el.props && el.props['aria-label'] === label) || null
+}
+
+/** The names the panel currently lists, read off each row's checkbox aria-label, in order. */
+function rowNames(node) {
+  return collectElements(node)
+    .filter((el) => el.type === 'input' && el.props && el.props.type === 'checkbox')
+    .map((el) => el.props['aria-label'])
+}
+
+test('the ledger strip is one control that opens the skill panel', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  let reads = 0
+  const record = { folds: 1, foldSaved: 12000, slims: 2, slimSaved: 400 }
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: record } }),
+    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]) },
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  assert.ok(strip)
+  assert.equal(strip.props.role, 'button')
+  assert.equal(strip.props.tabIndex, 0)
+  assert.equal(strip.props['aria-haspopup'], 'dialog')
+  assert.equal(strip.props['aria-expanded'], 'false')
+  // The words are unchanged and the strip is now a door: a caret follows them.
+  assert.equal(renderToText(strip).join(''), client.statsLine(record, t).text + ' ▾')
+  assert.equal(strip.props.title, t('skillMuteStrip'), 'the title says what the click does')
+  // A click opens the dialog.
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  assert.equal(findStats(mount.tree).props['aria-expanded'], 'true')
+  const dialog = findSkillMute(mount.tree)
+  assert.ok(dialog, 'the panel opened')
+  assert.equal(dialog.props.role, 'dialog')
+  assert.equal(reads, 1)
+})
+
+test('a click opens the panel and reads the plan once; a second click closes it; Enter opens and Escape closes with focus back', async () => {
+  const { client, render, fireDocument, focused } = loadWithHooks({ trackRefs: true })
+  const t = skillMuteWords()
+  let reads = 0
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]) },
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  let strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  assert.ok(findSkillMute(mount.tree), 'one click opens the panel')
+  assert.equal(reads, 1, 'the plan is read exactly once when the panel opens')
+
+  strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  assert.equal(findSkillMute(mount.tree), null, 'a second click closes it')
+  assert.equal(reads, 1, 'closing does not read again')
+
+  // Enter on the strip opens it, the strip itself being the target.
+  strip = findStats(mount.tree)
+  strip.props.onKeyDown({ key: 'Enter', preventDefault() {}, target: strip })
+  await flush()
+  assert.ok(findSkillMute(mount.tree), 'Enter opens it')
+
+  // Escape closes it and hands focus back to the strip.
+  const before = focused.length
+  fireDocument('keydown', { key: 'Escape' })
+  await flush()
+  assert.equal(findSkillMute(mount.tree), null, 'Escape closes it')
+  assert.ok(focused.length > before, 'focus goes back to the strip')
+  assert.notEqual(focused[focused.length - 1].props['data-adgc-stats'], undefined, 'the focused node is the strip')
+})
+
+test('ticking a row calls mute with the session and name and repaints from the answer; a null write keeps the old list', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const calls = []
+  let answer = planOf([{ name: 'grill-me', category: 'user', state: 'pending' }])
+  const props = {
+    t, sessionId: 'sess-1', useSession: () => false,
+    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]),
+    mute: async (sessionId, name, muted) => { calls.push([sessionId, name, muted]); return answer },
+    clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  // The row is carried next step, so its checkbox starts ticked.
+  let box = findInput(findSkillMute(mount.tree), 'grill-me')
+  assert.ok(box)
+  assert.equal(box.props.checked, true)
+
+  // Unticking is one mute - and the flag is the store's word, not the box's: an
+  // unticked box means "mute it", so the wire carries true. Sending the checkbox
+  // value straight through made this call a no-op (false = "stop muting" a skill
+  // that was never muted), which is the bug the reader saw as a dead checkbox.
+  answer = planOf([{ name: 'grill-me', category: 'user', state: 'blocked' }])
+  box.props.onChange({ target: { checked: false } })
+  await flush()
+  assert.deepEqual(calls[0], ['sess-1', 'grill-me', true], 'an untick mutes: the session id, the name, and true')
+  assert.equal(findInput(findSkillMute(mount.tree), 'grill-me').props.checked, false, 'the muted row is unchecked')
+  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteBlocked')), 'the state word is the muted one')
+
+  // A write that answers null leaves the list exactly as it was.
+  answer = null
+  findInput(findSkillMute(mount.tree), 'grill-me').props.onChange({ target: { checked: true } })
+  await flush()
+  assert.deepEqual(calls[1], ['sess-1', 'grill-me', false], 'a re-tick unmutes: false')
+  assert.equal(findInput(findSkillMute(mount.tree), 'grill-me').props.checked, false, 'a null write leaves the old muted row on screen')
+  // A bounce with no words is the bug the reader reported, at the write layer: the box
+  // flips back and nothing explains why. The footer has to say the write did not land.
+  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')), 'a write that answers nothing says so')
+
+  // And the next write that does land takes the sentence away again.
+  answer = planOf([{ name: 'grill-me', category: 'user', state: 'blocked' }])
+  findInput(findSkillMute(mount.tree), 'grill-me').props.onChange({ target: { checked: false } })
+  await flush()
+  assert.doesNotMatch(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')), 'a good write clears the warning')
+})
+
+test('a read that never answers says the ledger is unreachable instead of drawing an empty panel', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const props = {
+    t, sessionId: 'sess-1', useSession: () => false,
+    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => null,
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  const panel = findSkillMute(mount.tree)
+  assert.ok(panel, 'the panel still opens')
+  const text = renderToText(panel).join('')
+  assert.match(text, new RegExp(t('skillMuteUnknown')), 'it says it could not read the ledger')
+  assert.doesNotMatch(text, new RegExp(t('skillMuteEmpty')), 'never claims nothing was folded away')
+})
+
+test('the filter appears only past twelve rows and narrows by a case-insensitive substring, order kept', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const base = ['Alpha', 'bravo', 'Charlie', 'delta', 'Echo', 'foxtrot', 'Golf', 'hotel', 'India', 'juliet', 'Kilo', 'lima'] // 12
+  const toRows = (names) => names.map((name) => ({ name, category: 'user', state: 'pending' }))
+  let current = planOf(toRows(base))
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => current, mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  const open = () => { const strip = findStats(mount.tree); strip.props.onClick({ target: strip }) }
+  const close = () => { const strip = findStats(mount.tree); strip.props.onClick({ target: strip }) }
+  await flush()
+  open()
+  await flush()
+  assert.equal(findInput(findSkillMute(mount.tree), t('skillMuteFilter')), null, 'twelve rows: no filter yet')
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), base, 'all twelve listed, in order')
+
+  // A thirteenth row earns the filter.
+  close()
+  await flush()
+  current = planOf(toRows(base.concat(['mike'])))
+  open()
+  await flush()
+  const filter = findInput(findSkillMute(mount.tree), t('skillMuteFilter'))
+  assert.ok(filter, 'thirteen rows: the filter appears')
+  filter.props.onChange({ target: { value: 'a' } })
+  await flush()
+  const expected = base.concat(['mike']).filter((name) => name.toLowerCase().indexOf('a') >= 0)
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), expected, 'case-insensitive substring, original order kept')
+})
+
+test('a filter that matches nothing, and a session with no folded skills, each say so', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const names = ['Alpha', 'bravo', 'Charlie', 'delta', 'Echo', 'foxtrot', 'Golf', 'hotel', 'India', 'juliet', 'Kilo', 'lima', 'mike']
+  const toRows = (ns) => ns.map((name) => ({ name, category: 'user', state: 'pending' }))
+  let current = planOf(toRows(names))
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => current, mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  findInput(findSkillMute(mount.tree), t('skillMuteFilter')).props.onChange({ target: { value: 'zzz' } })
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), [], 'nothing matches')
+  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteNoMatch')), 'an empty result says no name matches')
+
+  // A session whose folds took nothing says so, which is not the same as "no match".
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  current = planOf([])
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteEmpty')), 'no rows says the session has none')
+})
+
+test('a plan with re-injection switched off adds the settings line to the panel', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'skipped' }], { enabled: false }),
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteOff')), 'the panel says re-injection is off in settings')
+})
+
+test('switching sessions closes the panel and forgets the previous ledger', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const readIds = []
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 }, b: { folds: 1, foldSaved: 2000 } } }),
+    plan: async (sessionId) => { readIds.push(sessionId); return planOf([{ name: sessionId + '-skill', category: 'user', state: 'pending' }]) },
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['a-skill'])
+
+  // Switch Session: the panel closes and the previous ledger is gone.
+  props.sessionId = 'b'
+  mount.rerender()
+  await flush()
+  assert.equal(findSkillMute(mount.tree), null, 'a switched-to Session does not keep the panel open')
+
+  // Reopening reads the new Session's plan, not the old one.
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['b-skill'])
+  assert.equal(readIds[readIds.length - 1], 'b')
+})
+
+test('a late plan answer for another session never paints the current one', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const pending = []
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 }, b: { folds: 1, foldSaved: 2000 } } }),
+    plan: (sessionId) => new Promise((resolve) => pending.push({ sessionId, resolve })),
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
+  assert.equal(pending.length, 1); assert.equal(pending[0].sessionId, 'a')
+  // Switch away while A's read is still in flight.
+  props.sessionId = 'b'; mount.rerender(); await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
+  assert.equal(pending.length, 2); assert.equal(pending[1].sessionId, 'b')
+  // A's stale answer arrives now; B's panel must not show it.
+  pending[0].resolve(planOf([{ name: 'a-skill', category: 'user', state: 'pending' }])); await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), [], 'the previous session never bleeds in')
+  pending[1].resolve(planOf([{ name: 'b-skill', category: 'user', state: 'pending' }])); await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['b-skill'])
+})
+
+test('reopening the panel paints no stale list before the fresh plan arrives', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  let current = planOf([{ name: 'one', category: 'user', state: 'pending' }])
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => current, mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['one'])
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
+  current = planOf([{ name: 'two', category: 'user', state: 'pending' }])
+  // Reopen: the old list must be dropped before the fresh read lands.
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), [], 'no stale rows during the read')
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['two'])
+})
+
+test('a click outside closes the panel and hands focus back to the strip', async () => {
+  const { client, render, fireDocument, focused } = loadWithHooks({ trackRefs: true })
+  const t = skillMuteWords()
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]),
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
+  assert.ok(findSkillMute(mount.tree), 'the panel is open')
+  const before = focused.length
+  fireDocument('mousedown', { target: {} })
+  await flush()
+  assert.equal(findSkillMute(mount.tree), null, 'an outside click closes it')
+  assert.ok(focused.length > before, 'focus goes back to the strip')
+  assert.notEqual(focused[focused.length - 1].props['data-adgc-stats'], undefined, 'the focused node is the strip')
+})
+
+test('the strip detail numbers come back as the panel subtitle', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords({ statsDetail: '折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）' })
+  const record = { folds: 1, foldSaved: 12000, slims: 2, slimSaved: 400, segments: 3, lossy: 1 }
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: record } }),
+    plan: async () => planOf([]), mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
+  const expected = client.statsLine(record, t).title
+  assert.ok(expected && expected.length > 0)
+  assert.ok(renderToText(findSkillMute(mount.tree)).join('').includes(expected), 'the hover detail is rendered as the subtitle')
+})
+
+test('an unavailable ledger says so, and never claims the switch is off or the session is empty', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => planOf([], { unknown: true, enabled: false }),
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
+  const text = renderToText(findSkillMute(mount.tree)).join('')
+  assert.match(text, new RegExp(t('skillMuteUnknown')), 'the neutral line is shown')
+  assert.doesNotMatch(text, new RegExp(t('skillMuteOff')), 'it does not claim the switch is off')
+  assert.doesNotMatch(text, new RegExp(t('skillMuteEmpty')), 'it does not claim nothing was folded')
+})
+
+test('apply wires the skill-mute remote so read, write and clear unwrap {ok,value} and send the wire args', async () => {
+  const client = loadClient()
+  const { ctx, registered } = fakeContext()
+  ctx.remote = { $mount: async () => () => {} }
+  const plan = planOf([{ name: 'grill-me', category: 'user', state: 'pending' }])
+  const calls = []
+  const remote = {
+    plan: async (sessionId) => { calls.push(['plan', sessionId]); return { ok: true, value: plan } },
+    mute: async (sessionId, name, muted) => { calls.push(['mute', sessionId, name, muted]); return { ok: true, value: plan } },
+    clear: async (sessionId) => { calls.push(['clear', sessionId]); return { ok: true, value: plan } },
+  }
+  ctx.inject = (deps, cb) => {
+    const scope = { remote: {} }
+    for (const dep of deps) {
+      const ns = String(dep).split('.')[1]
+      scope.remote[ns] = ns === 'adgcSkillMute' ? remote : {}
+    }
+    const cleanup = typeof cb === 'function' ? cb(scope) : undefined
+    return { dispose: () => { if (typeof cleanup === 'function') cleanup() } }
+  }
+  client.apply(ctx)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  const seat = registered.find((entry) => entry.meta.name === 'conversation.composer.dock' && entry.meta.id === 'adgc-stats')
+  assert.ok(seat, 'the stats seat registered')
+  const wired = seat.meta.inject()
+  assert.deepEqual(await wired.plan('sess-9'), plan, 'plan unwraps {ok, value}')
+  assert.deepEqual(await wired.mute('sess-9', 'grill-me', true), plan, 'mute unwraps {ok, value}')
+  assert.deepEqual(await wired.clear('sess-9'), plan, 'clear unwraps {ok, value}')
+  assert.deepEqual(calls, [
+    ['plan', 'sess-9'],
+    ['mute', 'sess-9', 'grill-me', true],
+    ['clear', 'sess-9'],
+  ], 'the wire args are sessionId / name / muted')
+  // A failed envelope is no plan, never a guess.
+  remote.plan = async () => ({ ok: false, error: { message: 'nope' } })
+  assert.equal(await wired.plan('sess-9'), null)
+  // The descriptor names the very wire parameters the browser fills.
+  const setDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'mute' && d.service === 'adgcSkillMute')
+  assert.equal(setDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId,name,muted')
+})
+
+test('the panel leaves the composer for document.body: no containment box can trap it or stretch the page', async () => {
+  const { client, render, document: doc } = loadWithHooks({ portal: true })
+  const t = skillMuteWords()
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]),
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  assert.equal(collectElements(strip).some((el) => el.props && el.props['data-adgc-skill-mute'] !== undefined), false, 'closed: no dialog under the strip')
+  strip.props.onClick({ target: strip }); await flush()
+  const openStrip = findStats(mount.tree)
+  const dialog = findSkillMute(mount.tree)
+  assert.ok(dialog, 'the panel opened')
+  assert.equal(collectElements(openStrip).includes(dialog), false, 'the dialog is not inside the role=button strip')
+  const portal = mount.tree.children[1]
+  assert.equal(portal.type, 'portal', 'the panel is a portal')
+  assert.equal(portal.props.container, doc.body, 'and its container is document.body, not the composer box')
+  assert.equal(portal.children[0], dialog)
+})
+
+test('with no DOM the panel is still a sibling of the strip, never its child', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]),
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  assert.equal(collectElements(strip).some((el) => el.props && el.props['data-adgc-skill-mute'] !== undefined), false, 'closed: no dialog under the strip')
+  strip.props.onClick({ target: strip }); await flush()
+  const openStrip = findStats(mount.tree)
+  const dialog = findSkillMute(mount.tree)
+  assert.ok(dialog, 'the panel opened')
+  assert.equal(collectElements(openStrip).includes(dialog), false, 'the dialog is not inside the role=button strip')
+  assert.equal(mount.tree.children.length, 2, 'strip and panel are siblings under one wrapper')
+  assert.equal(mount.tree.children[0], openStrip)
+  assert.equal(mount.tree.children[1], dialog)
+})
+
 
 
 

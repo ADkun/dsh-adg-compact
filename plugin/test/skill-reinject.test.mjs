@@ -256,4 +256,160 @@ test('two folds in a row keep a single framing line, not two', () => {
   assert.equal((out[0].content[0].text.match(/not a new task/g) || []).length, 1, 'exactly one framing line')
 })
 
+// --------------------------------------------------- the pool the panel lists
+
+test('plan lists one row per skill a fold took away, across folds, oldest first and newest last', async () => {
+  const events = [
+    userSkill('alpha', 'A', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } },
+    userSkill('beta', 'B', 2), { type: 'compaction/summary', seq: 3, data: { compactionId: 'c2', shadowedRange: { start: 2, end: 2 }, shadowedSeqs: [2] } },
+    userSkill('gamma', 'C', 4), { type: 'compaction/summary', seq: 5, data: { compactionId: 'c3', shadowedRange: { start: 4, end: 4 }, shadowedSeqs: [4] } },
+  ]
+  const plan = await createSkillReinject({ cfg: cfg(), measure: () => null }).plan(mkSession(events, [5]), {})
+  assert.deepEqual(plan.rows.map((row) => row.name), ['alpha', 'beta', 'gamma'], 'first-appearance order, newest at the bottom')
+  // The newest fold (c3) took only gamma, yet alpha and beta are still rows: the pool is monotone.
+  assert.equal(plan.rows[0].state, 'skipped')
+  assert.equal(plan.rows[1].state, 'skipped')
+  assert.equal(plan.rows[2].state, 'pending')
+})
+
+test('a skill loaded before any fold is already a row, so it can be muted before the fold takes it', async () => {
+  // The reported case: /verify-frame is in use right now and no fold has touched it.
+  // It must be listed BEFORE the fold - afterwards is one fold too late, because the
+  // fold has already put the body back by the time the row appears.
+  const events = [userSkill('verify-frame', 'VERIFY', 0)]
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const plan = await svc.plan(mkSession(events, [0]), {})
+  assert.deepEqual(plan.rows, [{ name: 'verify-frame', category: 'user', state: 'already' }])
+  const muted = await svc.plan(mkSession(events, [0]), { muted: ['verify-frame'] })
+  assert.deepEqual(muted.rows, [{ name: 'verify-frame', category: 'user', state: 'blocked' }])
+})
+
+test('the ledger is ordered by first appearance across the whole log, folded or not', async () => {
+  const events = [
+    userSkill('early', 'E', 0),
+    { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } },
+    userSkill('late', 'L', 2),
+  ]
+  const plan = await createSkillReinject({ cfg: cfg(), measure: () => null }).plan(mkSession(events, [1, 2]), {})
+  assert.deepEqual(plan.rows.map((row) => [row.name, row.state]), [['early', 'pending'], ['late', 'already']],
+    'the folded-away body comes next round; the one still on the surface reads as present')
+})
+
+test('plan says "already" for a body on the surface, "pending" for what the step carries, "skipped" over the cap or with the switch off', async () => {
+  // already: an injected copy sits on the surface, so the fold's body needs no re-send.
+  const alreadyEvents = [userSkill('a', 'A', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } }, injected('a', 'A', 'user', 2)]
+  let plan = await createSkillReinject({ cfg: cfg(), measure: () => null }).plan(mkSession(alreadyEvents, [2]), {})
+  assert.equal(plan.rows.find((row) => row.name === 'a').state, 'already')
+
+  // pending: the next step carries it.
+  const pendEvents = [userSkill('b', 'B', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } }]
+  plan = await createSkillReinject({ cfg: cfg(), measure: () => null }).plan(mkSession(pendEvents, [1]), {})
+  assert.equal(plan.rows.find((row) => row.name === 'b').state, 'pending')
+
+  // over the cap: only the first ordered name is carried, the rest are skipped.
+  const capEvents = [userSkill('u1', '1', 0), userSkill('u2', '2', 1), { type: 'compaction/summary', seq: 2, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 1 }, shadowedSeqs: [0, 1] } }]
+  plan = await createSkillReinject({ cfg: cfg({ reinjectSkillsMax: 1 }), measure: () => null }).plan(mkSession(capEvents, [2]), {})
+  assert.equal(plan.rows.find((row) => row.name === 'u1').state, 'pending')
+  assert.equal(plan.rows.find((row) => row.name === 'u2').state, 'skipped')
+
+  // the category switch off: a model load is nothing this round.
+  const modelEvents = [ptcSkill('m', 'M', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } }]
+  plan = await createSkillReinject({ cfg: cfg({ reinjectModelSkills: false }), measure: () => null }).plan(mkSession(modelEvents, [1]), {})
+  assert.equal(plan.rows.find((row) => row.name === 'm').state, 'skipped')
+})
+
+test('a muted name is "blocked", and blocked wins over "already"', async () => {
+  const events = [userSkill('a', 'A', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } }]
+  let plan = await createSkillReinject({ cfg: cfg(), measure: () => null }).plan(mkSession(events, [1]), { muted: ['a'] })
+  assert.equal(plan.rows.find((row) => row.name === 'a').state, 'blocked')
+  assert.equal(plan.muted, 1)
+
+  // A copy on the surface would read "already", but a mute is the reader's explicit choice: blocked still wins.
+  const withSurface = [userSkill('a', 'A', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } }, injected('a', 'A', 'user', 2)]
+  plan = await createSkillReinject({ cfg: cfg(), measure: () => null }).plan(mkSession(withSurface, [2]), { muted: ['a'] })
+  assert.equal(plan.rows.find((row) => row.name === 'a').state, 'blocked')
+})
+
+test('plan drops a blocklisted name and a load with an empty body; a session with no fold is an empty plan that still reports the switch', async () => {
+  const emptyLoad = { type: 'user/message', seq: 2, data: { role: 'user', id: 'z', content: [], source: { kind: 'skill-invocation', name: 'nobody', form: 'instructions' } } }
+  const events = [userSkill('bro', 'BRO', 0), userSkill('keep', 'KEEP', 1), emptyLoad, { type: 'compaction/summary', seq: 3, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 2 }, shadowedSeqs: [0, 1, 2] } }]
+  const plan = await createSkillReinject({ cfg: cfg({ reinjectSkillsBlocklist: ' bro ' }), measure: () => null }).plan(mkSession(events, [3]), {})
+  assert.deepEqual(plan.rows.map((row) => row.name), ['keep'], 'bro is blocklisted and nobody has no body: neither is a row')
+
+  const noFold = mkSession([{ type: 'assistant/message', seq: 0, data: {} }], [])
+  const plain = await createSkillReinject({ cfg: cfg(), measure: () => null }).plan(noFold, {})
+  assert.deepEqual(plain.rows, [])
+  assert.equal(plain.enabled, true, 'no fold is not the same as the switch off')
+  const off = await createSkillReinject({ cfg: cfg({ reinjectSkills: false }), measure: () => null }).plan(noFold, {})
+  assert.deepEqual(off.rows, [])
+  assert.equal(off.enabled, false)
+})
+
+test('a muted candidate does not consume the cap: the next name takes the slot', async () => {
+  const events = [userSkill('u1', '1', 0), userSkill('u2', '2', 1), { type: 'compaction/summary', seq: 2, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 1 }, shadowedSeqs: [0, 1] } }]
+  const svc = createSkillReinject({ cfg: cfg({ reinjectSkillsMax: 1 }), measure: () => null })
+  const session = mkSession(events, [2])
+  const plan = await svc.plan(session, { muted: ['u1'] })
+  assert.equal(plan.rows.find((row) => row.name === 'u1').state, 'blocked')
+  assert.equal(plan.rows.find((row) => row.name === 'u2').state, 'pending', 'the muted first name leaves the single slot to u2')
+  // The step carries exactly the surviving name, not the muted one that would otherwise lead.
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }, ['u1']).map((message) => message.source.name), ['u2'])
+})
+
+test('messagesFor with the muted argument omitted is byte-for-byte what it always returned', () => {
+  // The same session the existing splice case builds: one user skill a fold removed.
+  const events = [userSkill('grill-me', 'ASK', 0), { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } }]
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const session = mkSession(events, [1])
+  const omitted = svc.messagesFor(session, { messages: [] })
+  // Only the message id is random; everything a reader sees is identical to passing no mutes.
+  const shape = (out) => out.map((message) => ({ role: message.role, source: message.source, content: message.content }))
+  assert.deepEqual(shape(omitted), shape(svc.messagesFor(session, { messages: [] }, [])))
+  assert.equal(omitted.length, 1)
+  assert.equal(omitted[0].role, 'user')
+  assert.equal(omitted[0].source.kind, SELF_KIND)
+  assert.equal(omitted[0].source.form, SKILL_SOURCE_FORM)
+  assert.equal(omitted[0].source.name, 'grill-me')
+  assert.match(omitted[0].content[0].text, /ASK/)
+})
+
+test('a summary whose eventAt throws once is rescanned, not lost from the pool', async () => {
+  const events = [
+    userSkill('a', 'A', 0),
+    { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } },
+  ]
+  let fail = true
+  const s = {
+    id: 's', header: {}, surface: { nodes: [1] },
+    get seq() { return events.length },
+    eventAt(i) {
+      if (i === 0 && fail) throw new Error('transient read failure')
+      return events[i]
+    },
+    deriveEventMessage(e) { return e.data },
+  }
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const first = await svc.plan(s, {})
+  assert.deepEqual(first.rows.map((row) => row.name), [], 'the throw hides the load it could not read')
+  fail = false
+  const second = await svc.plan(s, {})
+  assert.deepEqual(second.rows.map((row) => row.name), ['a'], 'the next read rescans the seq it could not read')
+})
+
+test('a later summary that reaches an older seq does not overwrite the newest body', async () => {
+  const emptySkill = (name, seq) => ({ type: 'user/message', seq, data: { role: 'user', id: 'e' + seq, content: [], source: { kind: 'skill-invocation', name, form: 'instructions' } } })
+  // seq0: an OLD empty body; seq1: the NEW real body. c1 (absorbed first) took the new
+  // body; c2 (absorbed later) reaches back over the old empty one with its hull.
+  const events = [
+    emptySkill('a', 0),
+    userSkill('a', 'NEW BODY', 1),
+    { type: 'compaction/summary', seq: 2, data: { compactionId: 'c1', shadowedRange: { start: 1, end: 1 }, shadowedSeqs: [1] } },
+    { type: 'compaction/summary', seq: 3, data: { compactionId: 'c2', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } },
+  ]
+  const plan = await createSkillReinject({ cfg: cfg(), measure: () => null }).plan(mkSession(events, [3]), {})
+  // The row survives only because the newest (non-empty) body is kept: letting c2's old
+  // empty copy win would drop the row as a body-less load.
+  assert.deepEqual(plan.rows.map((row) => row.name), ['a'])
+})
+
 

@@ -371,8 +371,8 @@ fn has_call(store: &Store, map: &Map<String, Value>) -> Reply {
 fn state_slot<'a>(map: &'a Map<String, Value>) -> Result<&'a str, Fail> {
     let slot = text_field(map, "slot").unwrap_or("growth");
     match slot {
-        "growth" | "stats" | "idle" | "stash" => Ok(slot),
-        _ => Err(Fail::bad("slot must be growth, stats, idle or stash")),
+        "growth" | "stats" | "idle" | "stash" | "skills" => Ok(slot),
+        _ => Err(Fail::bad("slot must be growth, stats, idle, stash or skills")),
     }
 }
 
@@ -383,6 +383,7 @@ fn state_get_call(store: &Store, map: &Map<String, Value>) -> Reply {
         "stats" => store.get_stats(session),
         "idle" => store.get_idle(session),
         "stash" => store.get_stash(session),
+        "skills" => store.get_skills(session),
         _ => store.get_state(session),
     }
     .map_err(fault)?;
@@ -410,15 +411,19 @@ fn state_put_call(store: &Store, map: &Map<String, Value>, payload: &[u8]) -> Re
         "stats" => store.put_stats(session, json),
         "idle" => store.put_idle(session, json),
         "stash" => store.put_stash(session, json),
+        "skills" => store.put_skills(session, json),
         _ => store.put_state(session, json),
     }
     .map_err(fault)?;
     Ok((json!({ "saved": true }), Vec::new()))
 }
 
-/// Consume a stash: delete its row so nothing is left behind. Only the stash slot is
-/// deletable - growth, stats and idle are mutated in place and never consumed, so a
-/// stray delete must not let a caller wipe the baseline or the ledger.
+/// Consume a stash or a skills set: delete its row so nothing is left behind. Those
+/// two are the only deletable slots. Growth, stats and idle are mutated in place and
+/// never consumed, so a stray delete must not let a caller wipe the baseline, the
+/// ledger or the idle warning. The skills row is the second deletable one because a
+/// mute set that empties must leave no row behind - the plugin deletes it when the
+/// last mute is switched back on - while growth, stats and idle must never be wiped.
 fn state_delete_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let session = text_field(map, "session").ok_or_else(|| Fail::bad("session is required"))?;
     match state_slot(map)? {
@@ -426,7 +431,11 @@ fn state_delete_call(store: &Store, map: &Map<String, Value>) -> Reply {
             let deleted = store.delete_stash(session).map_err(fault)?;
             Ok((json!({ "deleted": deleted }), Vec::new()))
         }
-        _ => Err(Fail::bad("only the stash slot can be deleted")),
+        "skills" => {
+            let deleted = store.delete_skills(session).map_err(fault)?;
+            Ok((json!({ "deleted": deleted }), Vec::new()))
+        }
+        _ => Err(Fail::bad("only the stash and skills slots can be deleted")),
     }
 }
 

@@ -186,6 +186,12 @@ impl Store {
              -- table so it never shares a blob with growth, counters or the idle warning.
              CREATE TABLE IF NOT EXISTS session_stash(
                 session_hash TEXT PRIMARY KEY, stash_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
+             -- The per-session skill-mute set: which skills the user switched off for
+             -- this one session, held as JSON. Its own table for the same reason as the
+             -- others: one blob shared with growth would let either write clobber the
+             -- other.
+             CREATE TABLE IF NOT EXISTS session_skills(
+                session_hash TEXT PRIMARY KEY, skills_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS tool_spill(
                 block_id TEXT PRIMARY KEY, session_hash TEXT NOT NULL, kind TEXT NOT NULL,
                 created_at INTEGER NOT NULL, raw_bytes INTEGER NOT NULL, stored_bytes INTEGER NOT NULL,
@@ -560,6 +566,39 @@ impl Store {
             .context("delete session stash")?;
         Ok(removed > 0)
     }
+
+    /// Read the persisted skill-mute set for a session, if one is saved.
+    pub fn get_skills(&self, session: &str) -> Result<Option<String>> {
+        let mut stmt = self.conn.prepare("SELECT skills_json FROM session_skills WHERE session_hash = ?1")?;
+        let value = stmt
+            .query_row(params![session_key(session)], |row| row.get::<_, String>(0))
+            .optional()?;
+        Ok(value)
+    }
+
+    /// Write (or replace) the skill-mute set for a session.
+    pub fn put_skills(&self, session: &str, json: &str) -> Result<()> {
+        self.touch_session(session)?;
+        self.conn
+            .execute(
+                "INSERT INTO session_skills(session_hash, skills_json, updated_at) VALUES(?1, ?2, ?3)
+                 ON CONFLICT(session_hash) DO UPDATE SET skills_json = ?2, updated_at = ?3",
+                params![session_key(session), json, now()],
+            )
+            .context("put session skills")?;
+        Ok(())
+    }
+
+    /// Drop the skill-mute row for a session. True when a row was removed, so a
+    /// consumer can tell a real delete from one already gone instead of a silent no-op.
+    pub fn delete_skills(&self, session: &str) -> Result<bool> {
+        let removed = self
+            .conn
+            .execute("DELETE FROM session_skills WHERE session_hash = ?1", params![session_key(session)])
+            .context("delete session skills")?;
+        Ok(removed > 0)
+    }
+
     /// Every stored value of one session-state slot, newest first.
     ///
     /// The caller hydrates an in-memory view from this once per plugin load, so the
@@ -571,6 +610,7 @@ impl Store {
             "stats" => ("session_stats", "stats_json"),
             "idle" => ("session_idle", "idle_json"),
             "stash" => ("session_stash", "stash_json"),
+            "skills" => ("session_skills", "skills_json"),
             other => return Err(anyhow!("unknown state slot {other}")),
         };
         let sql = format!(
@@ -654,6 +694,7 @@ impl Store {
             self.conn.execute("DELETE FROM session_state WHERE session_hash = ?1", params![hash])?;
             self.conn.execute("DELETE FROM session_stats WHERE session_hash = ?1", params![hash])?;
             self.conn.execute("DELETE FROM session_idle WHERE session_hash = ?1", params![hash])?;
+            self.conn.execute("DELETE FROM session_skills WHERE session_hash = ?1", params![hash])?;
             report.orphan_stash += self.conn.execute("DELETE FROM session_stash WHERE session_hash = ?1", params![hash])? as i64;
             self.conn.execute("DELETE FROM sessions WHERE hash = ?1", params![hash])?;
         }
@@ -827,6 +868,43 @@ mod tests {
     }
 
     #[test]
+    fn skills_slot_round_trips_lists_newest_first_and_deletes() {
+        let root = temp_root("skills-state");
+        let store = Store::open(&root).unwrap();
+        assert_eq!(store.get_skills("s1").unwrap(), None);
+        store.put_skills("s1", "{\"muted\":[\"a\"]}").unwrap();
+        store.put_skills("s2", "{\"muted\":[\"b\",\"c\"]}").unwrap();
+        // Make s1 the older row so "newest first" is a real order, not a same-second tie.
+        store
+            .conn
+            .execute(
+                "UPDATE session_skills SET updated_at = updated_at - 60 WHERE session_hash = ?1",
+                rusqlite::params![session_key("s1")],
+            )
+            .unwrap();
+        assert_eq!(
+            store.get_skills("s1").unwrap().as_deref(),
+            Some("{\"muted\":[\"a\"]}"),
+            "the row reads back exactly as written"
+        );
+        // Newest first: s2 was written last, and s1 was pushed back sixty seconds.
+        assert_eq!(
+            store.list_state("skills", 10).unwrap(),
+            vec![
+                ("s2".to_string(), "{\"muted\":[\"b\",\"c\"]}".to_string()),
+                ("s1".to_string(), "{\"muted\":[\"a\"]}".to_string()),
+            ]
+        );
+        // Deleting reports that a row went away; a second delete reports none.
+        assert!(store.delete_skills("s1").unwrap());
+        assert!(!store.delete_skills("s1").unwrap(), "deleting an already-gone skills row reports false, not a silent success");
+        assert_eq!(store.get_skills("s1").unwrap(), None);
+        // An unknown slot is still refused.
+        assert!(store.list_state("nonsense", 10).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn deletes_consume_the_stash_slot() {
         let root = temp_root("stash-delete");
         let store = Store::open(&root).unwrap();
@@ -897,6 +975,8 @@ mod cleanup_tests {
     #[test]
     fn purges_deleted_sessions_and_aged_spills_but_keeps_live() {
         let (root, store, live_block, live_spill, old_spill, dead_block, dead_spill) = seeded("cleanup");
+        store.put_skills(LIVE, "{\"muted\":[\"live\"]}").unwrap();
+        store.put_skills(DEAD, "{\"muted\":[\"dead\"]}").unwrap();
         let report = store.cleanup(30, true, &[LIVE.to_string()]).unwrap();
         assert_eq!(report.orphan_sessions, 1, "one Session no longer on disk");
         assert_eq!(report.blocks, 1, "the dead Session's fold block");
@@ -918,6 +998,26 @@ mod cleanup_tests {
         assert!(store.get_idle(LIVE).unwrap().is_some());
         assert!(store.get_stash(LIVE).unwrap().is_some());
         assert_eq!(store.stats().unwrap().sessions, 1);
+        // Skills is purged for the dead Session and kept for the live one. Query the
+        // table directly: cleanup adds no report field for this slot.
+        let dead_skills: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM session_skills WHERE session_hash = ?1",
+                rusqlite::params![session_key(DEAD)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(dead_skills, 0, "the dead Session's skills row is purged");
+        let live_skills: i64 = store
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM session_skills WHERE session_hash = ?1",
+                rusqlite::params![session_key(LIVE)],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(live_skills, 1, "the live Session's skills row survives");
         let _ = fs::remove_dir_all(&root);
     }
 

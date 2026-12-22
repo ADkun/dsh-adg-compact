@@ -13,8 +13,8 @@ last_reviewed: 2026-12-18
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 465 通过、0 失败 |
-| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 99 通过 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 571 通过、0 失败 |
+| Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
 三条前置：**表单用例要 schemastery**——`client.test` 的三条表单用例读 `Config.dict`，而 schema 是可选依赖，跑之前先 `npm ci --prefix plugin`（装 3.19.0，锁在 `package-lock.json`；CI 的 verify 有一模一样的一步；解析不到时那三条报 `Cannot read properties of undefined`）。**改过 Rust 就先 build**——Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码（这一坑实际吃过一次），且 `TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。**平台校验器不 vendored**——`fold-e2e` 与 `compaction-engine` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`，找不到就静默跳过；开发机上它必须真的跑起来，跳过等于没验。 所有临时目录都落在 `_tmp/`（已 gitignore）。Windows 上删除归档要在 kill 之后等一拍（`setTimeout` 50 ms）并用 `maxRetries`，SQLite 句柄不是立刻放的。
@@ -219,7 +219,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | [testing-guide-slimming](testing-guide-slimming.md) 的 T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
 | 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04、T-C20 |
-| 五个服务的方法与返回形状 | 设置页更新卡 / 清理面板 / 健康检查、折叠状态条与会话台账（`client.js` 的 `REMOTE_CONTRIBUTION`，五个命名空间共用一次 `$mount`） | T-D07、T-C12、T-C14、T-H06、`client.test` |
+| 服务的方法与返回形状 | 设置页更新卡 / 清理面板 / 健康检查、折叠状态条、会话台账与技能补回白名单（`client.js` 的 `REMOTE_CONTRIBUTION`，每个命名空间各一次 `ctx.inject`，共用一次 `$mount`） | T-D07、T-C12、T-C14、T-H06、T-SK17–T-SK20、`client.test` |
 | 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
 
 ## 人工 review 项

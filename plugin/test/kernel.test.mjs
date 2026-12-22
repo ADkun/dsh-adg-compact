@@ -120,7 +120,7 @@ test('the growth baseline and the ledger are two slots, listed one slot at a tim
   await assert.rejects(() => kernel.call('state.get', { session: 'sess-a', slot: 'everything' }), (error) => error.code === 'bad_request')
 })
 
-test('state.delete consumes the stash slot and only the stash slot', async (t) => {
+test('state.delete consumes the stash and skills slots, and nothing else', async (t) => {
   const { kernel } = fresh(t)
   await kernel.call('state.put', { session: 's1', slot: 'stash' }, Buffer.from('{"id":"x","text":"hi"}'))
   assert.equal((await kernel.call('state.get', { session: 's1', slot: 'stash' })).body.value, '{"id":"x","text":"hi"}')
@@ -129,6 +129,12 @@ test('state.delete consumes the stash slot and only the stash slot', async (t) =
   assert.equal((await kernel.call('state.get', { session: 's1', slot: 'stash' })).body.found, false)
   // A second delete finds nothing left to remove.
   assert.equal((await kernel.call('state.delete', { session: 's1', slot: 'stash' })).body.deleted, false)
+  // The skills slot is the second consumable one: a mute set that empties must leave
+  // no row behind, so the plugin deletes it and the kernel must let that land.
+  await kernel.call('state.put', { session: 's1', slot: 'skills' }, Buffer.from('{"muted":["a"]}'))
+  assert.equal((await kernel.call('state.get', { session: 's1', slot: 'skills' })).body.value, '{"muted":["a"]}')
+  assert.equal((await kernel.call('state.delete', { session: 's1', slot: 'skills' })).body.deleted, true)
+  assert.equal((await kernel.call('state.get', { session: 's1', slot: 'skills' })).body.found, false)
   // Growth/stats/idle are mutated in place, never consumed: a stray delete of the
   // default (growth) slot is refused rather than wiping the baseline.
   await assert.rejects(() => kernel.call('state.delete', { session: 's1' }), (error) => error.code === 'bad_request')
