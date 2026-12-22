@@ -9,7 +9,7 @@
 |---|---|---|---|
 | `architecture` | 2 | 2026-12-23 | `knowledge/architecture/` |
 | `context-image` | 5 | 2026-12-18 | `knowledge/context-image/` |
-| `dsh-client-ui` | 1 | 2026-12-22 | `knowledge/composer-seat-fixed-portal.md` |
+| `dsh-client-ui` | 2 | 2026-12-23 | `knowledge/dsh-client-ui/` |
 | `dsh-market` | 1 | 2026-12-16 | `knowledge/dsh-market-version-source.md` |
 | `idle-fold` | 1 | 2026-12-16 | `knowledge/idle-preheat-fold.md` |
 | `plugin-cli` | 1 | 2026-12-16 | `knowledge/dsh-plugin-cli-order.md` |
