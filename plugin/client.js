@@ -2244,14 +2244,17 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (!remote || typeof remote.snapshot !== "function" || closed) return undefined;
         let live = true;
-        const ask = async () => {
+        // The mount read always runs (it is what tells this row whether it has anything
+        // to say); the 30-second ticks skip while the page is hidden.
+        const ask = async (fromPoll) => {
+          if (fromPoll === true && typeof document !== "undefined" && document.visibilityState === "hidden") return;
           let answer = null;
           try { answer = await remote.snapshot(); } catch (error) { answer = null; }
           if (!live || !answer || answer.ok !== true) return;
           setResult(answer.value || null);
         };
-        ask();
-        const id = setInterval(ask, HEALTH_POLL_MS);
+        ask(false);
+        const id = setInterval(() => { ask(true); }, HEALTH_POLL_MS);
         return () => { live = false; clearInterval(id); };
       }, [remote, closed]);
 
@@ -3044,7 +3047,10 @@ window.__ModuleLoader__.load({
         const watching = phase !== "closed" && (phase !== "installed" || stuck);
         if (!watching) return undefined;
         let live = true;
-        const ask = async () => {
+        // The mount read always runs: it is what decides whether this row has a gap
+        // worth watching. The 30-second ticks skip while the page is hidden.
+        const ask = async (fromPoll) => {
+          if (fromPoll === true && typeof document !== "undefined" && document.visibilityState === "hidden") return;
           let answer = null;
           try { answer = await remote.status(); } catch (error) { answer = null; }
           if (!live || !answer || !answer.ok) return;
@@ -3054,11 +3060,11 @@ window.__ModuleLoader__.load({
           // true, and a "nothing was replaced" row has nothing left to explain.
           if (!kernelGap({ kernel: next })) setPhase((prev) => (prev === "failed" || prev === "installed" ? "idle" : prev));
         };
-        ask();
+        ask(false);
         // Only while it is broken: a page whose kernel is fine must not keep a timer
         // alive for a line nobody can see.
         if (!gap && phase !== "failed") return () => { live = false; };
-        const id = setInterval(ask, KERNEL_POLL_MS);
+        const id = setInterval(() => { ask(true); }, KERNEL_POLL_MS);
         return () => { live = false; clearInterval(id); };
       }, [remote, phase, gap]);
 

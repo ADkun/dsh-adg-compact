@@ -30,6 +30,5 @@
 | `big-stage` | 1 | 2026-12-20 | `findings/big-stage-soft-definition.md` |
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
 | `fold-cache` | 1 | 2026-12-19 | `findings/fold-cache-miss-not-plugin.md` |
-| `idle-fold` | 1 | 2026-12-23 | `findings/dock-timers-missing-hidden-guard.md` |
 | `reminders` | 1 | 2026-12-21 | `findings/half-forced-knob-copy-omits-growth-basis.md` |
 | `skill-reinject` | 2 | 2026-12-22 | `findings/skill-reinject/` |

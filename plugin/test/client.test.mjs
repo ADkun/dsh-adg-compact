@@ -2526,6 +2526,45 @@ test('a hidden page skips the poll in every dock, and resumes once the page is s
   }
 })
 
+test('the two thirty-second docks skip their poll while the page is hidden too', async () => {
+  // The health row: 30 s a tick, and it only runs while there is something to say.
+  {
+    const { client, render, clock, document: doc } = loadWithHooks()
+    doc.visibilityState = 'hidden'
+    let snapshots = 0
+    const remote = { snapshot: async () => { snapshots += 1; return { ok: true, value: { overall: 'failed', items: [{ id: 'tools', status: 'failed', detail: 'x' }] } } } }
+    render(client.HealthDock, { t: (key) => key, healthRemote: { get: () => remote, subscribe: () => () => {} } })
+    await flush()
+    const mounted = snapshots
+    assert.ok(mounted >= 1, 'health row: the mount read still runs, so the row knows whether it has anything to say')
+    clock.advance(client.HEALTH_POLL_MS * 3)
+    await flush()
+    assert.equal(snapshots, mounted, 'health row: a hidden page does not poll')
+    doc.visibilityState = 'visible'
+    clock.advance(client.HEALTH_POLL_MS)
+    await flush()
+    assert.equal(snapshots, mounted + 1, 'health row: the next tick after the page is shown polls again')
+  }
+  // The kernel row: same cadence, and it keeps watching a kernel it could not replace.
+  {
+    const { client, render, clock, document: doc } = loadWithHooks()
+    doc.visibilityState = 'hidden'
+    let statuses = 0
+    const remote = { status: async () => { statuses += 1; return { ok: true, value: { kernel: { state: 'stale', fix: 'download', version: '0.12.0', expected: '0.13.0' } } } } }
+    render(client.KernelDock, { t: (key) => key, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+    await flush()
+    const mounted = statuses
+    assert.ok(mounted >= 1, 'kernel row: the mount read still runs, so the row learns whether there is a gap to watch')
+    clock.advance(client.KERNEL_POLL_MS * 3)
+    await flush()
+    assert.equal(statuses, mounted, 'kernel row: a hidden page does not poll')
+    doc.visibilityState = 'visible'
+    clock.advance(client.KERNEL_POLL_MS)
+    await flush()
+    assert.equal(statuses, mounted + 1, 'kernel row: the next tick after the page is shown polls again')
+  }
+})
+
 test('the skill blocklist reads a comma list and pins a name the catalog no longer lists', () => {
   const client = loadClient()
   assert.equal(client.splitBlocklistNames(' bro , grill-me , BRO ').join(' '), 'bro grill-me')
