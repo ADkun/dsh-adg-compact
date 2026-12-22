@@ -13,7 +13,9 @@ import {
   CONTRACTS,
   TESTED_DSH,
   clientItems,
+  clientSeatsExpect,
   createHealth,
+  hostServicesExpect,
   judgeHostVersion,
   mergedSnapshot,
   parseFindings,
@@ -134,6 +136,46 @@ test('the checklist names each contract once, and the service keys are the ones 
   assert.equal(CONTRACTS.clientSeats.length, 9)
   assert.equal(new Set(CONTRACTS.clientSeats.map(seatKey)).size, 9, 'seat keys are unique')
 })
+
+test('the checklist prose is generated from the contracts, so a renamed or dropped name cannot hide', () => {
+  const expectOf = (id) => CHECKS.find((check) => check.id === id).expect
+  for (const name of CONTRACTS.tools) assert.ok(expectOf('tools').includes(name), 'tools prose names ' + name)
+  assert.ok(expectOf('tools').includes(CONTRACTS.tools.length + ' 个注册调用'))
+  for (const name of CONTRACTS.events) assert.ok(expectOf('events').includes(name), 'events prose names ' + name)
+  for (const name of CONTRACTS.commands) assert.ok(expectOf('commands').includes('/' + name), 'commands prose names /' + name)
+  for (const row of CONTRACTS.hostServices) {
+    assert.ok(expectOf('services').includes('ctx.get("' + row.name + '")'), 'services prose names ' + row.name)
+    for (const method of row.methods) {
+      const named = method.name + (method.required ? '' : '（可选）')
+      assert.ok(expectOf('services').includes(named), 'services prose names ' + row.name + '.' + named)
+    }
+  }
+  // The optional method the prose used to forget: it is in the row, so it is in the prose.
+  assert.match(expectOf('services'), /llm.*resolveModelInfo（可选）/)
+  const seats = expectOf('clientSlots')
+  assert.ok(seats.includes(new Set(CONTRACTS.clientSeats.map((seat) => seat.slot)).size + ' 个槽位、' + CONTRACTS.clientSeats.length + ' 个座位'))
+  for (const seat of CONTRACTS.clientSeats) assert.ok(seats.includes(seat.id), 'clientSlots prose names ' + seat.id)
+  // Whole sentences, not only a membership check: an old name left beside the new
+  // one would pass includes() and still be a second, stale manifest.
+  assert.equal(expectOf('services'), hostServicesExpect(CONTRACTS.hostServices))
+  assert.equal(seats, clientSeatsExpect(CONTRACTS.clientSeats))
+})
+
+test('one host-service table feeds the probe and its prose, and the probe roster is the checklist', () => {
+  const optional = CONTRACTS.hostServices.flatMap((row) => row.methods.filter((method) => !method.required).map((method) => row.name + '.' + method.name))
+  assert.deepEqual(optional, ['llm.resolveModelInfo'], 'only resolveModelInfo is optional, and it is declared once')
+  const complete = probe().light()
+  assert.equal(statusOf(complete, 'services'), 'ok')
+  assert.match(detailOf(complete, 'services'), /llm: stream ok, resolveModelInfo ok/)
+  // A missing optional method is named in the detail but does not degrade the item.
+  const bare = probe({ ctx: fakeContext({ tokenMeter: { measure() {}, contextPressure() {} }, llm: { stream() {} }, pluginManager: { listBundles() {} } }).ctx }).light()
+  assert.equal(statusOf(bare, 'services'), 'ok')
+  assert.match(detailOf(bare, 'services'), /llm: stream ok, resolveModelInfo optional missing/)
+  // Every host item came from a probe, in checklist order: a host check without one says so.
+  for (const entry of complete.items) assert.doesNotMatch(entry.detail, /no probe/, entry.id + ' has a probe')
+  assert.deepEqual(complete.items.map((entry) => entry.id), CHECKS.filter((check) => check.side === 'host').map((check) => check.id))
+})
+
 
 // ------------------------------------------------------------- version math
 

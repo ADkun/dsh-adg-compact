@@ -15,7 +15,8 @@ last_reviewed: 2026-12-16
 
 `plugin/lib/health.mjs` 的 `CONTRACTS` 与 `CHECKS` 是唯一一份期望清单，探针、报告、客户端词条与用例都读它：
 
-- `CONTRACTS`：六个工具、两个命令、三个事件名、七个宿主 Remote（直接引用各服务模块导出的键，不手抄）、八个客户端命名空间、三个宿主服务、接缝包名、6 个槽位上的 9 个座位。
+- `CONTRACTS`：六个工具、两个命令、三个事件名、七个宿主 Remote（直接引用各服务模块导出的键，不手抄）、八个客户端命名空间、三个宿主服务（行表 `{ name, methods: [{ name, required }] }`）、接缝包名、6 个槽位上的 9 个座位。
+- 期望文本从同一份 `CONTRACTS` 生成：宿主服务的「期望」由 `hostServicesExpect` 按行表拼（可选方法标「（可选）」），客户端的「期望」由 `clientSeatsExpect` 按座位表拼，工具 / 事件 / 命令的名字直接插值——不再手抄第三份；`checkServices` 也按同一张行表循环出「实际」。`finish()` 按 `CHECKS` 的宿主项顺序走一张探针表（内核由调用方传入），宿主项缺探针时自报「probe: no probe for this check」而不是从清单里消失。
 - `CHECKS`：13 项（宿主侧 9、浏览器侧 4），每项带 `id` / `side` / `core` / 标题 / 期望 / 你失去了什么 / 怎么办。
 - 客户端为每个 `id` 备一份中英词条（`health_<id>` / `…Loses` / `…Fix`）；加一项检查就必须同时加两套话，用例会当场抓住。
 

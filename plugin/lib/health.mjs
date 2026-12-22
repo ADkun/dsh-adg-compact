@@ -68,7 +68,19 @@ export const CONTRACTS = Object.freeze({
   events: Object.freeze(['tools/post-execute', 'agent/pre-step', 'session/event']),
   hostRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, IDLE_SERVICE_KEY, SKILLS_SERVICE_KEY, SKILL_MUTE_SERVICE_KEY]),
   clientRemotes: Object.freeze([UPDATE_SERVICE_KEY, NEWS_SERVICE_KEY, STATS_SERVICE_KEY, CLEANUP_SERVICE_KEY, HEALTH_SERVICE_KEY, IDLE_SERVICE_KEY, SKILLS_SERVICE_KEY, SKILL_MUTE_SERVICE_KEY]),
-  hostServices: Object.freeze(['tokenMeter', 'llm', 'pluginManager']),
+  hostServices: Object.freeze([
+    Object.freeze({ name: 'tokenMeter', methods: Object.freeze([
+      Object.freeze({ name: 'measure', required: true }),
+      Object.freeze({ name: 'contextPressure', required: true }),
+    ]) }),
+    Object.freeze({ name: 'llm', methods: Object.freeze([
+      Object.freeze({ name: 'stream', required: true }),
+      Object.freeze({ name: 'resolveModelInfo', required: false }),
+    ]) }),
+    Object.freeze({ name: 'pluginManager', methods: Object.freeze([
+      Object.freeze({ name: 'listBundles', required: true }),
+    ]) }),
+  ]),
   compactionPackage: '@deepseek-ai/dsh-compaction',
   clientSeats: Object.freeze([
     Object.freeze({ slot: 'settings.section', id: NS }),
@@ -86,6 +98,24 @@ export const CONTRACTS = Object.freeze({
 /** What the client side records per seat: slot name + the registration's own id/key. */
 export function seatKey(seat) {
   return seat.slot + '#' + seat.id
+}
+
+/**
+ * The expected prose for the host-service item, generated from the same rows the
+ * probe walks: a method added, dropped or turned optional shows up in both places
+ * at once (the prose used to be a third copy and forgot llm.resolveModelInfo).
+ */
+export function hostServicesExpect(rows) {
+  return rows.map((row) => 'ctx.get("' + row.name + '") 有 ' + row.methods
+    .map((method) => method.name + (method.required ? '' : '（可选）')).join(' 与 ')).join('；')
+}
+
+/** The expected prose for the client-seat item: seats grouped by the slot they sit in. */
+export function clientSeatsExpect(seats) {
+  const bySlot = new Map()
+  for (const seat of seats) bySlot.set(seat.slot, (bySlot.get(seat.slot) || []).concat(seat.id))
+  const parts = [...bySlot].map(([slot, ids]) => slot + ' 有 ' + ids.join(' / '))
+  return bySlot.size + ' 个槽位、' + seats.length + ' 个座位都注册成功（' + parts.join('；') + '）'
 }
 
 /**
@@ -119,7 +149,7 @@ export const CHECKS = Object.freeze([
     side: 'host',
     core: true,
     title: '六个工具',
-    expect: 'ctx.tools.register 接受 fold / unfold / recall / budget / delay / stash，六个注册调用都不抛错（宿主没有枚举工具列表的接口，以注册调用结果为准）',
+    expect: 'ctx.tools.register 接受 ' + CONTRACTS.tools.join(' / ') + '，' + CONTRACTS.tools.length + ' 个注册调用都不抛错（宿主没有枚举工具列表的接口，以注册调用结果为准）',
     loses: '工具没注册上，模型就完全看不到它：折叠、取回原文、检索、预算与 delay 会消失——这是总状态「失效」的一档。',
     fix: '看「实际」里失败工具的错误原文；若是宿主接口改名或换了形状，等插件适配；改完插件要重载（新会话或重启 dsh）再看。',
   }),
@@ -128,7 +158,7 @@ export const CHECKS = Object.freeze([
     side: 'host',
     core: false,
     title: '三个事件钩子',
-    expect: 'ctx.on 挂上了 tools/post-execute、agent/pre-step、session/event；本次插件加载以来每个事件都至少触发过一次（被动计数）',
+    expect: 'ctx.on 挂上了 ' + CONTRACTS.events.join('、') + '；本次插件加载以来每个事件都至少触发过一次（被动计数）',
     loses: '事件名被宿主改名时，监听永远不触发也不报错：工具结果减重、提醒阶梯、指令 diff、折叠后的快照作废都会悄悄不干活。',
     fix: '正常用一次会话（发一条消息、调一次工具）后再点「重新检查」；仍是「尚未验证」就说明宿主没发这个名字的事件，把本报告贴进 Issue。',
   }),
@@ -137,7 +167,7 @@ export const CHECKS = Object.freeze([
     side: 'host',
     core: false,
     title: '折叠命令',
-    expect: '宿主提供 commands 注册表（ctx.inject(["commands"]) 的回调跑起来），/hotfold 与 /coldfold 经 scope.commands.register 注册成功',
+    expect: '宿主提供 commands 注册表（ctx.inject(["commands"]) 的回调跑起来），' + CONTRACTS.commands.map((name) => '/' + name).join(' 与 ') + ' 经 scope.commands.register 注册成功',
     loses: '命令注册不上时 /hotfold 与 /coldfold 打不出来；六工具与自动折叠不受影响。',
     fix: '宿主本来就没有命令注册表的话，这一项缺失不影响其余功能；以前能用的话，把「实际」的错误原文贴进 Issue。',
   }),
@@ -164,7 +194,7 @@ export const CHECKS = Object.freeze([
     side: 'host',
     core: false,
     title: '宿主服务形状',
-    expect: 'ctx.get("tokenMeter") 有 measure 与 contextPressure；ctx.get("llm") 有 stream；ctx.get("pluginManager") 有 listBundles',
+    expect: hostServicesExpect(CONTRACTS.hostServices),
     loses: '形状变了时：量不到 token 就没有提醒与强制折叠；llm.stream 不在就折不出摘要；pluginManager 不在则设置页认不出 link: 安装。',
     fix: '看「实际」缺的是哪个方法；这是宿主 API 变更，等插件适配或把报告贴进 Issue。',
   }),
@@ -182,7 +212,7 @@ export const CHECKS = Object.freeze([
     side: 'client',
     core: false,
     title: '客户端槽位',
-    expect: '6 个槽位、9 个座位都注册成功（conversation.input.dock 有 adgc-kernel / adgc-health / adgc-idle-warning / adgc-fold 四个，conversation.composer.dock 有 adgc-stats）',
+    expect: clientSeatsExpect(CONTRACTS.clientSeats),
     loses: '槽位注册不上，对应界面就不出现：设置区、导航图标、插件行或包配置页，或输入框上下的四条状态条。',
     fix: '看「实际」缺的是哪个座位；宿主改了槽位名或参数形状的话，把报告贴进 Issue 并等插件适配。',
   }),
@@ -627,20 +657,17 @@ export function createHealth(options = {}) {
         return undefined
       }
     }
-    const meter = get('tokenMeter')
-    const llm = get('llm')
-    const manager = get('pluginManager')
-    const meterOk = Boolean(meter) && typeof meter.measure === 'function'
-    const pressureOk = Boolean(meter) && typeof meter.contextPressure === 'function'
-    const llmOk = Boolean(llm) && typeof llm.stream === 'function'
-    const resolveOk = Boolean(llm) && typeof llm.resolveModelInfo === 'function'
-    const managerOk = Boolean(manager) && typeof manager.listBundles === 'function'
-    const parts = [
-      'tokenMeter: measure ' + (meterOk ? 'ok' : 'missing') + ', contextPressure ' + (pressureOk ? 'ok' : 'missing'),
-      'llm: stream ' + (llmOk ? 'ok' : 'missing') + ', resolveModelInfo ' + (resolveOk ? 'ok' : 'optional missing'),
-      'pluginManager: listBundles ' + (managerOk ? 'ok' : 'missing'),
-    ]
-    const bad = !meterOk || !pressureOk || !llmOk || !managerOk
+    const parts = []
+    let bad = false
+    for (const row of CONTRACTS.hostServices) {
+      const service = get(row.name)
+      const said = row.methods.map((method) => {
+        const ok = Boolean(service) && typeof service[method.name] === 'function'
+        if (!ok && method.required) bad = true
+        return method.name + ' ' + (ok ? 'ok' : method.required ? 'missing' : 'optional missing')
+      })
+      parts.push(row.name + ': ' + said.join(', '))
+    }
     return item('services', bad ? 'degraded' : 'ok', parts.join(' · '))
   }
 
@@ -728,18 +755,29 @@ export function createHealth(options = {}) {
     }
   }
 
+  // One probe per host-side check. The kernel is not here: it is the only async
+  // probe and arrives as the caller's kernelItem. finish() walks CHECKS, so the
+  // order and the roster come from the checklist - a host check without a probe
+  // reports itself as such instead of vanishing from the list.
+  const PROBES = {
+    hostVersion: (host) => checkHostVersion(host),
+    configSchema: checkConfig,
+    tools: checkTools,
+    events: checkEvents,
+    commands: checkCommands,
+    remotes: checkRemotes,
+    compaction: checkCompaction,
+    services: checkServices,
+  }
+
   function finish(stage, generatedAt, hostVersion, kernelItem) {
-    const items = [
-      guards('hostVersion', () => checkHostVersion(hostVersion)),
-      guards('configSchema', checkConfig),
-      guards('tools', checkTools),
-      guards('events', checkEvents),
-      guards('commands', checkCommands),
-      guards('remotes', checkRemotes),
-      guards('compaction', checkCompaction),
-      guards('services', checkServices),
-      kernelItem,
-    ]
+    const items = []
+    for (const check of CHECKS) {
+      if (check.side !== 'host') continue
+      if (check.id === 'kernel') { items.push(kernelItem); continue }
+      const run = PROBES[check.id]
+      items.push(run ? guards(check.id, () => run(hostVersion)) : item(check.id, 'unknown', 'probe: no probe for this check'))
+    }
     const summary = summarize(items)
     return {
       stage,
@@ -989,4 +1027,3 @@ export function writeReport(file, text) {
     return { ok: false, error: message(error) }
   }
 }
-
