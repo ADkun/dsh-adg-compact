@@ -3527,6 +3527,7 @@ window.__ModuleLoader__.load({
         const schedule = () => { if (live) timer = setTimeout(tick, 1000); };
         const tick = async () => {
           timer = null; if (!live) return;
+          if (typeof document !== "undefined" && document.visibilityState === "hidden") { schedule(); return; }
           let table = null; try { table = await latest(); } catch (error) { table = null; }
           if (!live) return;
           setRecord(idleWarningOf(table, sessionId));

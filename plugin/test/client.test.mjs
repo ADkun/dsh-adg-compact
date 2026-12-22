@@ -2490,6 +2490,42 @@ test('a click that lands on the idle warning × is the ×, not the row', async (
   await flush()
   assert.deepEqual(dismissed, ['a'], 'the × is the one that dismisses')
 })
+
+test('a hidden page skips the poll in every dock, and resumes once the page is shown', async () => {
+  const propsFor = (count, running, extra) => Object.assign({ t: (key) => key, sessionId: 'a', useSession: () => running, latest: async () => { count.n += 1; return { sessions: {} } } }, extra)
+  const docks = [
+    ['fold news', 'FoldNewsDock', (count, running) => propsFor(count, running)],
+    ['stats', 'SessionStatsDock', (count, running) => propsFor(count, running)],
+    ['idle warning', 'IdleWarningDock', (count, running) => propsFor(count, running, { dismiss: async () => true })],
+  ]
+  for (const [name, component, props] of docks) {
+    for (const running of [true, false]) {
+      const { client, render, clock, document: doc } = loadWithHooks()
+      doc.visibilityState = 'hidden'
+      const count = { n: 0 }
+      render(client[component], props(count, running))
+      await flush()
+      clock.advance(5000)
+      await flush()
+      assert.equal(count.n, 0, name + ': a hidden page does not poll')
+      doc.visibilityState = 'visible'
+      clock.advance(1000)
+      await flush()
+      assert.equal(count.n, 1, name + ': the next tick after the page is shown polls again')
+      if (!running) {
+        // A finished session gets its one follow-up poll, and the hidden ticks
+        // neither consumed it nor piled up into a burst.
+        clock.advance(1000)
+        await flush()
+        assert.equal(count.n, 2, name + ': a finished session gets its one follow-up poll')
+        clock.advance(60000)
+        await flush()
+        assert.equal(count.n, 2, name + ': and then stops')
+      }
+    }
+  }
+})
+
 test('the skill blocklist reads a comma list and pins a name the catalog no longer lists', () => {
   const client = loadClient()
   assert.equal(client.splitBlocklistNames(' bro , grill-me , BRO ').join(' '), 'bro grill-me')
