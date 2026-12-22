@@ -261,3 +261,37 @@ function toBuffer(value) {
   if (value instanceof Uint8Array) return Buffer.from(value)
   return Buffer.from(String(value), 'utf8')
 }
+
+/**
+ * One kernel call, with a failure given a stable, human-readable shape.
+ *
+ * The protocol keeps the kernel's own code (unknown_block, empty_query, ...) so a
+ * caller can branch on the kind of failure; this only adds the sentence a person
+ * needs for the failures that have a known cause and a known way out. It sits beside
+ * the protocol so every caller - the plugin, the plan request - gets the same words.
+ */
+export async function callKernel(kernel, method, fields, payload, signal) {
+  try {
+    return await kernel.call(method, fields, payload, signal)
+  } catch (error) {
+    if (error instanceof KernelError) {
+      const friendly = {
+        SPAWN_FAILED: 'the adgc binary could not be started - build it with cargo build --release, or set an absolute path in the plugin settings',
+        EXITED: 'the adgc process exited',
+        TIMEOUT: 'the adgc process stopped answering',
+        BAD_FRAME: 'the adgc process sent a frame this client could not read',
+        ABORTED: 'cancelled',
+      }[error.code]
+      const denied = error.code === 'EXITED' && /denied|拒绝访问|EACCES|EPERM/i.test(error.message)
+      const hint = denied
+        ? ' - the archive directory is outside what this session may write, so set "archive" in the plugin settings to a writable directory'
+        : ''
+      const wrapped = new Error((friendly ? error.code + ': ' + friendly + ' (' + error.message + ')' : error.message) + hint)
+      // Callers branch on the kernel's own code (unknown_block, empty_query, ...).
+      wrapped.code = error.code
+      throw wrapped
+    }
+    throw error
+  }
+}
+

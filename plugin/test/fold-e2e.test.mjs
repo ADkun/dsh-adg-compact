@@ -1008,3 +1008,74 @@ test('recall of a page too big for the header still reaches the model through th
   const budget = await mount_.tools.get('budget').execute({}, exec)
   assert.equal(typeof budget.tokens, 'number')
 })
+
+// A session that already carries a note on its surface: one settled turn, a checkpoint
+// note, the work after it, and a new open turn. This is the layout where the note-zone
+// merge decides the span - a plain plan takes only the work after the note, the merge
+// takes the note with it - so budget and fold have to be asking the same question.
+const NOTED_TOKENS = [0, 0, 20, 100, 100, 0, 0, 0, 0, 6000, 9000, 0, 0, 0, 0, 20]
+function notedSession() {
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'step/start', data: { turn: 1, step: 1 } },
+    { type: 'system/message', data: { turn: 1, step: 1, message: msg('system', 'you are a tool') } },
+    { type: 'user/message', data: msg('user', 'first ask') },
+    { type: 'assistant/message', data: { turn: 1, step: 1, message: { ...msg('assistant', 'first answer'), id: 'assistant-1' } } },
+    { type: 'step/end', data: { turn: 1, step: 1 } },
+    { type: 'turn/end', data: { turn: 1 } },
+    { type: 'turn/start', data: { turn: 2 } },
+    { type: 'step/start', data: { turn: 2, step: 1 } },
+    { type: 'user/message', data: { id: 'note-1', role: 'user', content: [{ type: 'text', text: 'what happened so far' }], source: { kind: 'compact-checkpoint' } } },
+    { type: 'assistant/message', data: { turn: 2, step: 1, message: { ...msg('assistant', 'work after the note'), id: 'assistant-2' } } },
+    { type: 'step/end', data: { turn: 2, step: 1 } },
+    { type: 'turn/end', data: { turn: 2 } },
+    { type: 'turn/start', data: { turn: 3 } },
+    { type: 'step/start', data: { turn: 3, step: 1 } },
+    { type: 'user/message', data: { ...msg('user', 'the next ask'), id: 'user-2' } },
+  ]
+  const appends = []
+  let nextSeq = events.length
+  const session = {
+    id: 'session-noted',
+    get seq() { return nextSeq },
+    surface: { nodes: [2, 3, 4, 9, 10, 15] },
+    eventAt(seq) { return events[seq] },
+    deriveEventMessage(event) { return event.data.message || event.data },
+    requestHeader() { return { config: { provider: 'deepseek', model: 'deepseek-chat' } } },
+    toolHistory() { return undefined },
+    append(type, data, options) {
+      const event = { seq: nextSeq, type, data, options }
+      appends.push(event)
+      events.push({ type, data })
+      nextSeq += 1
+      return { seq: event.seq }
+    },
+  }
+  return { session, appends, noteSeq: 9 }
+}
+
+function notedMeter() {
+  return {
+    measure() { return { totalTokens: 15240, nodes: NOTED_TOKENS.map((tokens, seq) => ({ seq, tokens })) } },
+    estimateMessage() { return 60 },
+    contextPressure() { return { contextWindow: 100000 } },
+  }
+}
+
+test('budget reports the span the fold would really take, the note zone included', async (t) => {
+  const { session, appends, noteSeq } = notedSession()
+  const mount_ = mount({ meter: notedMeter(), llm: fakeLlm([]) })
+  t.after(mount_.close)
+  const exec = { agent: { session }, signal: new AbortController().signal }
+
+  // The fold merges the note zone in: the note (6000) plus the work after it (9000).
+  // Before the request was shared, budget asked without merge_notes and said 9000/1.
+  const view = await mount_.tools.get('budget').execute({}, exec)
+  assert.equal(view.foldable_tokens, 15000)
+  assert.equal(view.foldable_messages, 2)
+
+  const value = await mount_.tools.get('fold').execute({}, exec)
+  assert.equal(value.status, 'folded')
+  assert.equal(appends[1].data.shadowedSeqs.includes(noteSeq), true)
+})
+

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { foldVerdict } from '../lib/plan.mjs'
+import { askPlan, foldVerdict } from '../lib/plan.mjs'
 
 // foldVerdict is a deep module's whole surface: it turns one kernel `plan` answer
 // into either "fold these indices" or "refused, and here is the one sentence why".
@@ -69,3 +69,48 @@ test('an unknown reason falls back to spaced words, and still refuses', () => {
   assert.equal(v.reason, 'weird_reason')
   assert.equal(v.detail, 'weird reason')
 })
+
+// askPlan is the other half: the question both callers ask. It used to be assembled
+// twice and drifted (budget left out relax and merge_notes), so these pin the request
+// itself - and that merge_notes follows the surface, never the caller.
+function fakeKernel(answer = { lower: 0, upper: 2, tokens: 900 }) {
+  const calls = []
+  return {
+    calls,
+    async call(method, fields, payload, signal) {
+      calls.push({ method, fields, payload, signal })
+      return { body: answer }
+    },
+  }
+}
+const idleSession = { seq: 0, eventAt: () => undefined }
+const node = (over) => ({ id: 'n', role: 'user', kind: 'user/message', bytes: 10, tokens: 900, turn: 1, step: 1, toolCalls: [], ...over })
+
+test('askPlan: a note on the surface turns merge_notes on, and the plan body comes back', async () => {
+  const kernel = fakeKernel()
+  const nodes = [node({ id: 'a' }), node({ id: 'b', tokens: 600, checkpoint: true })]
+  const plan = await askPlan({ kernel, cfg, session: idleSession, nodes })
+  assert.deepEqual(plan, { lower: 0, upper: 2, tokens: 900 })
+  const sent = kernel.calls[0]
+  assert.equal(sent.method, 'plan')
+  assert.equal(sent.fields.protect_messages, 2)
+  assert.equal(sent.fields.min_fold_tokens, 8000)
+  assert.equal(sent.fields.merge_notes, true)
+  assert.equal(sent.fields.relax, false)
+  assert.match(sent.payload.toString('utf8'), /"checkpoint":true/)
+})
+
+test('askPlan: without a note there is nothing to merge, and relax stays the caller\'s', async () => {
+  const kernel = fakeKernel()
+  await askPlan({ kernel, cfg, session: idleSession, nodes: [node({ id: 'a' })], relax: true, signal: 'the-signal' })
+  const sent = kernel.calls[0]
+  assert.equal(sent.fields.merge_notes, false)
+  assert.equal(sent.fields.relax, true)
+  assert.equal(sent.signal, 'the-signal')
+})
+
+test('askPlan: a plan answer with no body is an empty plan, not a crash', async () => {
+  const kernel = { async call() { return {} } }
+  assert.deepEqual(await askPlan({ kernel, cfg, session: idleSession, nodes: [] }), {})
+})
+

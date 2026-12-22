@@ -28,9 +28,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-import { Kernel, KernelError } from './lib/kernel.mjs'
-import { applyImageRefs, detectLanguage, describeReason, formatImageList, formatStamp, idleMinutes, imagePlaceholder, newCompactionId, planNodes, planPayload, planTail, readSurface, renderIdlePreheat, renderNote, spanDocument, turnState } from './lib/fold.mjs'
-import { foldVerdict } from './lib/plan.mjs'
+import { Kernel, callKernel as call } from './lib/kernel.mjs'
+import { applyImageRefs, detectLanguage, describeReason, formatImageList, formatStamp, idleMinutes, imagePlaceholder, newCompactionId, readSurface, renderIdlePreheat, renderNote, spanDocument, turnState } from './lib/fold.mjs'
+import { askPlan, foldVerdict } from './lib/plan.mjs'
 import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
 import { createInstructionDiff } from './lib/instruction-diff.mjs'
@@ -834,32 +834,6 @@ export async function apply(ctx, config) {
 
 // ------------------------------------------------------------- shared plumbing
 
-/** One kernel call, with the archive given a stable, human-readable failure. */
-async function call(kernel, method, fields, payload, signal) {
-  try {
-    return await kernel.call(method, fields, payload, signal)
-  } catch (error) {
-    if (error instanceof KernelError) {
-      const friendly = {
-        SPAWN_FAILED: 'the adgc binary could not be started - build it with cargo build --release, or set an absolute path in the plugin settings',
-        EXITED: 'the adgc process exited',
-        TIMEOUT: 'the adgc process stopped answering',
-        BAD_FRAME: 'the adgc process sent a frame this client could not read',
-        ABORTED: 'cancelled',
-      }[error.code]
-      const denied = error.code === 'EXITED' && /denied|拒绝访问|EACCES|EPERM/i.test(error.message)
-      const hint = denied
-        ? ' - the archive directory is outside what this session may write, so set "archive" in the plugin settings to a writable directory'
-        : ''
-      const wrapped = new Error((friendly ? error.code + ': ' + friendly + ' (' + error.message + ')' : error.message) + hint)
-      // Callers branch on the kernel's own code (unknown_block, empty_query, ...).
-      wrapped.code = error.code
-      throw wrapped
-    }
-    throw error
-  }
-}
-
 function sessionOf(exec) {
   const session = exec && exec.agent ? exec.agent.session : undefined
   if (!session) throw new Error('this tool needs a live session')
@@ -1089,15 +1063,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     // the live goal (a note on the far side of it), falling back to a plain fold.
     const noteZone = nodes.reduce((total, node) => total + (node.checkpoint ? node.tokens : 0), 0)
     const mergeNotes = nodes.some((node) => node.checkpoint)
-    const planned = await call(kernel, 'plan', {
-      protect_messages: cfg.protectMessages,
-      min_fold_tokens: cfg.minFoldTokens,
-      relax,
-      merge_notes: mergeNotes,
-      ...planTail(session),
-    }, planPayload(planNodes(nodes)), signal)
-
-    const plan = planned.body
+    const plan = await askPlan({ kernel, cfg, session, nodes, relax, signal })
     // When a fold refuses on a session that looks huge, the question is always the
     // same: what did the planner actually see? One line answers it.
     log(
@@ -2283,12 +2249,7 @@ function budgetTool({ cfg, kernel, meter }) {
       // What the next fold would actually do, so the tool answers the question it
       // is asked instead of naming the knobs that decide it.
       const nodes = readSurface(session, service)
-      const planned = await call(kernel, 'plan', {
-        protect_messages: cfg.protectMessages,
-        min_fold_tokens: cfg.minFoldTokens,
-        ...planTail(session),
-      }, planPayload(planNodes(nodes)), exec.signal)
-      const plan = planned.body || {}
+      const plan = await askPlan({ kernel, cfg, session, nodes, signal: exec.signal })
       const verdict = foldVerdict(plan, cfg)
       return {
         tokens,

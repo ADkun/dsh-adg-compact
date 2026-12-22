@@ -13,7 +13,7 @@ last_reviewed: 2026-12-18
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 579 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 583 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 
@@ -157,7 +157,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C03 | 配置 | 会话中途改值下一次调用即生效 | — | `plugin.test`「a setting saved mid-session is already in force on the next call」 |
 | T-C04 | 配置 | schema 已删的键被报出来，不当默认值吞掉 | — | `plugin.test`「a config key the schema dropped is reported, not silently defaulted」 |
 | T-C20 | 配置 | 28 键单一描述源：client 的 GROUPS/FIELDS 由 `lib/config.mjs` 生成、无手抄漂移；DEFAULTS、schema 的 min/max、resolveConfig 强转都由同一份派生 | — | `config.test`（9 例：client 块漂移 + DEFAULTS/强转/schema 界/字段覆盖） |
-| T-C21 | 折叠裁决 | `fold` 与只读 `budget` 共用 `plugin/lib/plan.mjs` 的 `foldVerdict`：内核 `plan` 的 reason / tokens / 区间 / too_small 差额翻成同一套数字与该说的话；budget 走 `advice:false`、fold 走 `advice:true`，数字一致、只差收尾句 | — | `plan.test`（8 例：ok 映射、差额、nothing_foldable、tool_pairing、未知理由兜底、advice 开合） |
+| T-C21 | 折叠请求与裁决 | `fold` 与只读 `budget` 共用 `plugin/lib/plan.mjs` 的 `askPlan` 与 `foldVerdict`：问内核的请求只有一份（`merge_notes` 由表面上的笔记推出、`relax` 归调用方），内核 `plan` 的 reason / tokens / 区间 / too_small 差额翻成同一套数字与该说的话；budget 走 `advice:false`、fold 走 `advice:true`，数字一致、只差收尾句；表面有笔记时 budget 报的就是合并后的区间（曾漏 `merge_notes`：报 9000/1 而 fold 真取 15000/2） | — | `plan.test`（11 例：ok 映射、差额、nothing_foldable、tool_pairing、未知理由兜底、advice 开合、askPlan 的请求与默认值、空 body）；`fold-e2e`「budget reports the span the fold would really take, the note zone included」 |
 | T-C05 | 界面 | 六个槽位、九个座位都注册（输入框上方四条：内核提示 `adgc-kernel` order 5、健康检查 `adgc-health` order 6、闲置预热警告 `adgc-idle-warning` order 7、折叠状态条 `adgc-fold` order 10；输入框下方统计条 `adgc-stats` order 2，落在用量 pill 与上下文占用环之间）；客户端与宿主同名 | — | `client.test`「it lands in every place the UI can show it」/「the client names the same plugin the server does」 |
 | T-C06 | 工具 | 六个工具（fold / unfold / recall / budget / delay / stash）的 schema 与输出契约完整；stash 存 `content`、空串清空、折后一次性带回；参数与输出 schema 只用 PTC 类型生成器支持的 JSON-Schema 关键字（越界 `minimum`/`maximum` 会让整节点在 PTC 下塌成 `unknown`） | — | `plugin.test`「registers six tools with complete output contracts」/「the fold tool says why it needs a session」/「the six tools keep their schemas inside the PTC type-generator subset」 |
 | T-C07 | 工具 | `budget` 报窗口、归档与可折区间 | — | `fold-e2e`「budget reports the window and the archive」 |
