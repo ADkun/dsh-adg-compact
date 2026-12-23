@@ -2,8 +2,8 @@
 kind: knowledge
 status: confirmed
 topic: skill-reinject
-sources: "plugin/lib/skill-reinject.mjs（messagesFor / selectSkills，按 skill 名识别）; @deepseek-ai/dsh-skill@0.3.0-rc.4 lib/types/index.d.ts（SkillRegistry.list/snapshot/get、SkillSummary{name,description,source,invocation}）; plugin/client.js（REMOTE_CONTRIBUTION，R31 模型选择器先例）; plugin/lib/config.mjs（list 类型同 slimSkipTools）; 用户 2026-12-20 /grill-me 描述的现象 + 第 1 轮答复（Q1–Q6 均采纳建议，Q5=A）+ 第 2 轮答复（Q7=b+手动输入，Q8=固定英文）"
-updated: 2026-12-20
+sources: "plugin/lib/skill-reinject.mjs（messagesFor / selectSkills，按 skill 名识别）; @deepseek-ai/dsh-skill@0.3.0-rc.4 lib/types/index.d.ts（SkillRegistry.list/snapshot/get、SkillSummary{name,description,source,invocation}）; plugin/client.js（REMOTE_CONTRIBUTION，R31 模型选择器先例）; plugin/lib/config.mjs（list 类型同 slimSkipTools）; 用户 2026-12-20 /grill-me 描述的现象 + 第 1 轮答复（Q1–Q6 均采纳建议，Q5=A）+ 第 2 轮答复（Q7=b+手动输入，Q8=固定英文）；用户 2026-12-24 拍板改写框定文案（保留来源＋标明仍生效＋禁止当新指令）"
+updated: 2026-12-24
 ---
 
 **结论**：折叠后被重注入的 skill 以晚于折叠点的 user 消息进入上下文，模型会把它误当成一次新的用户调用（如 /bro）而停下当前任务；可加一个「永不重注」的 skill 名黑名单，在 lib/skill-reinject.mjs 的 messagesFor/selectSkills 选取前按名剔除。设置页下拉的数据源用宿主 ctx.skills 的 snapshot()/list()（全部可加载 skill 的 name/description/source），与「摘要用模型」选择器同一套 Remote 通道。
@@ -32,10 +32,10 @@ updated: 2026-12-20
 - Q6 默认：空（不屏蔽），按需添加。
 ## 第 2 轮定稿 + 实现（用户 2026-12-20）
 - Q7 数据来源：global 层 + 读当前活会话 cwd 的项目级 skill（ctx.skills.snapshot({cwd})，activeCwd 取自 pre-step 的 session.header.cwd）+ 允许手动输入目录外名字 + 已存但目录缺的名字灰显可删。
-- Q8 框定：固定英文一句 `The following is recalled context from before the fold, not a new task.`，不做多语言。
+- Q8 框定：固定英文一句，不做多语言。初版 `The following is recalled context from before the fold, not a new task.`——把「不是新指令」和「不是仍生效」焊在一起，会让常驻 skill 被读成降级；2026-12-24 经用户拍板改为 `Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction.`（保留来源＋标明仍生效＋禁止当新指令重放）。
 - 其余：存储 `list` 逗号串键 `reinjectSkillsBlocklist`；黑名单在 selectSkills 前剔除、不占 max；空状态/来源标注按方案 A。
 - 实现：`plugin/lib/skills-service.mjs`（只读 Remote `adgcSkills.list`）；index.js `ctx.get('skills')` + activeCwd + 注册 + health onResult；config.mjs 加键；skill-reinject.mjs 加 `parseBlocklist` / `REINJECT_FRAMING` / `stripFraming`；client.js 加 `useSkillCatalog` + `SkillBlocklistField`（方案 A）+ remote 描述符 + 中英文案；health `CONTRACTS` 收录 `adgcSkills`。
-- 对抗评审查出的严重缺陷（S1，已修复）：早先给每条重注正文前缀 `REINJECT_FRAMING`，但粘性再折叠会把「自注入副本」已含框定的整段正文当作 skill.text 收回，框定层层累积、随折叠膨胀；修法=loadsOfEvent 读 SELF_KIND/SKILL_SOURCE_FORM 副本时 `stripFraming` 去掉前导框定，并补「两次折叠仍只有一句框定」回归用例。
+- 对抗评审查出的严重缺陷（S1，已修复）：早先给每条重注正文前缀 `REINJECT_FRAMING`，但粘性再折叠会把「自注入副本」已含框定的整段正文当作 skill.text 收回，框定层层累积、随折叠膨胀；修法=loadsOfEvent 读 SELF_KIND/SKILL_SOURCE_FORM 副本时 `stripFraming` 去掉前导框定，并补「两次折叠仍只有一句框定」回归用例。改文案后 `stripFraming` 同时识别旧/新框定（旧在途副本仍恢复正文，免二次框定叠加）。
 - 状态：520 插件用例全绿；config-fields / icon / readme-pair / check-doc-claims / check-docs 均 0。
 ## 第 3 轮修（用户级 skill 缺失 + adgcSkills 健康误报，用户 2026-12-20 验收反馈）
 - 真因1（健康/接线）：客户端 apply 只给 adgcUpdate/News/Stats/Idle/Cleanup/Health 做了 `ctx.inject(["remote.X"])` 并置 `seams.remotes.X`，唯独新服务 `adgcSkills` 漏了 → 浏览器侧命名空间未激活、health 的 clientRemotes 报 `missing: adgcSkills`、设置页拉不到目录。修：加 `followSkills` 注入并置 seams，`getSkillsRemote` 句柄经 slot inject 透传到 ConfigCard/useSkillCatalog。

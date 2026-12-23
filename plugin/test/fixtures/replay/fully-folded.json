@@ -1,0 +1,43 @@
+{
+ "name": "fully-folded",
+ "about": "A short session folded whole: only the system prompt and the note survive, so nothing is foldable.",
+ "cfg": {
+  "protectMessages": 0,
+  "minFoldTokens": 8000,
+  "slimThresholdTokens": 8192
+ },
+ "plan": {
+  "openTurn": null,
+  "nodes": [
+   {
+    "seq": 7,
+    "id": "n0",
+    "role": "system",
+    "kind": "system/message",
+    "turn": 1,
+    "step": 1,
+    "bytes": 3133,
+    "tokens": 866,
+    "heuristic": 866,
+    "toolCalls": [],
+    "checkpoint": false,
+    "source": "system-prompt"
+   },
+   {
+    "seq": 43,
+    "id": "n1",
+    "role": "user",
+    "kind": "user/message",
+    "turn": 3,
+    "step": 0,
+    "bytes": 795,
+    "tokens": 88,
+    "heuristic": 88,
+    "toolCalls": [],
+    "checkpoint": true,
+    "source": "compact-checkpoint"
+   }
+  ]
+ },
+ "slim": []
+}

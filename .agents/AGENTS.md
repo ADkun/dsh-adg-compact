@@ -12,13 +12,14 @@
 | `dsh-client-ui` | 2 | 2026-12-23 | `knowledge/dsh-client-ui/` |
 | `dsh-market` | 1 | 2026-12-16 | `knowledge/dsh-market-version-source.md` |
 | `idle-fold` | 1 | 2026-12-16 | `knowledge/idle-preheat-fold.md` |
+| `penro-loop` | 1 | 2026-12-24 | `knowledge/penro-loop-context-economics.md` |
 | `plugin-cli` | 1 | 2026-12-16 | `knowledge/dsh-plugin-cli-order.md` |
 | `prompt-cost` | 1 | 2026-12-16 | `knowledge/instruction-diff-cost-threshold.md` |
 | `prompt-wording` | 1 | 2026-12-17 | `knowledge/fold-prompt-wording.md` |
 | `release` | 3 | 2026-12-16 | `knowledge/release/` |
 | `reminders` | 2 | 2026-12-22 | `knowledge/reminders/` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |
-| `skill-reinject` | 6 | 2026-12-22 | `knowledge/skill-reinject/` |
+| `skill-reinject` | 6 | 2026-12-24 | `knowledge/skill-reinject/` |
 | `stash-reinject` | 1 | 2026-12-20 | `knowledge/stash-reinject.md` |
 | `tool-limit` | 1 | 2026-12-16 | `knowledge/dead-links-and-hidden-greps.md` |
 | `verification` | 3 | 2026-12-22 | `knowledge/verification/` |

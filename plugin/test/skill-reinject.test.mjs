@@ -254,7 +254,7 @@ test('two folds in a row keep a single framing line, not two', () => {
   const out = createSkillReinject({ cfg: cfg(), measure: () => null }).messagesFor(mkSession(events, [3]), { messages: [] })
   assert.equal(out.length, 1)
   assert.equal(out[0].content[0].text, REINJECT_FRAMING + '\n\n' + block('a', 'BODY'), 'the body is the verbatim original, framed once')
-  assert.equal((out[0].content[0].text.match(/not a new task/g) || []).length, 1, 'exactly one framing line')
+  assert.equal((out[0].content[0].text.split(REINJECT_FRAMING).length - 1), 1, 'exactly one framing line')
 })
 
 // --------------------------------------------------- the pool the panel lists

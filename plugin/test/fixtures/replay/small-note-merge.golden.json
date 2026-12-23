@@ -1,0 +1,38 @@
+{
+ "plan": {
+  "ok": true,
+  "lower": 2,
+  "upper": 34,
+  "tokens": 35975,
+  "messages": 32
+ },
+ "slim": [
+  {
+   "id": "u0",
+   "mode": "lossy",
+   "before": 19585,
+   "after": 8180,
+   "charCut": false,
+   "blockId": "b8a92c72316",
+   "textSha256": "0af8fe3f5015d9758a9bd81d57d8b7a00da8d0c58196ad11e4b7b638127eab3b"
+  },
+  {
+   "id": "u1",
+   "mode": "lossy",
+   "before": 16090,
+   "after": 7879,
+   "charCut": false,
+   "blockId": "bd0c9ca3510",
+   "textSha256": "ef6ad5660a7a05d3471e23fe78863fbf1f6aa05f3ec70481b2c4ae7a9c2b4b4f"
+  },
+  {
+   "id": "u2",
+   "mode": "lossy",
+   "before": 11390,
+   "after": 8057,
+   "charCut": true,
+   "blockId": "ba1200e9974",
+   "textSha256": "f84e7555895ff63dcbba9d18a18d3b65ab01fee03c3414d6a27abdbe40ba9f97"
+  }
+ ]
+}

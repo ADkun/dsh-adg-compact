@@ -1,0 +1,47 @@
+{
+ "plan": {
+  "ok": true,
+  "lower": 1,
+  "upper": 69,
+  "tokens": 102949,
+  "messages": 68
+ },
+ "slim": [
+  {
+   "id": "u0",
+   "mode": "lossy",
+   "before": 24689,
+   "after": 8192,
+   "charCut": true,
+   "blockId": "ba2c6067d61",
+   "textSha256": "82df31111663054b7c3b161450e2f9ab6cc20a05f51c83f6d3df9c226a1857b1"
+  },
+  {
+   "id": "u1",
+   "mode": "lossy",
+   "before": 13629,
+   "after": 8142,
+   "charCut": true,
+   "blockId": "bdb5fc40d5e",
+   "textSha256": "568daa342272d697405f05bc646ad372294c06809a357dd935961b10fbbdc1ae"
+  },
+  {
+   "id": "u2",
+   "mode": "lossy",
+   "before": 13594,
+   "after": 7967,
+   "charCut": false,
+   "blockId": "b4707631307",
+   "textSha256": "93dd52181e5ddaf8d7cf627bb7f05777290ce27f61bf99a91c7aefd449ffb586"
+  },
+  {
+   "id": "u3",
+   "mode": "lossy",
+   "before": 13587,
+   "after": 7997,
+   "charCut": false,
+   "blockId": "b4df675ff1e",
+   "textSha256": "03f79aa635d761f4e32150642a83a81cbf0dcf6f0907c30ee263728e8fce4c8b"
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "plan": {
+  "ok": false,
+  "reason": "nothing_foldable",
+  "foldable": 0,
+  "messages": 0,
+  "need": 0
+ },
+ "slim": []
+}

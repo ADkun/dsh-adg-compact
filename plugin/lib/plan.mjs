@@ -28,20 +28,33 @@ import { planNodes, planPayload, planTail, describeReason } from './fold.mjs'
 import { callKernel } from './kernel.mjs'
 
 /**
- * Ask the kernel what a fold would take, and get the plan body back.
- *
- * One request for both callers: foldSpan and budget now ask the same question, and a
- * field added to the planner's question is added in one place.
+ * The plan request, assembled in one place so the fold, the read-only budget view
+ * and the replay harness all hand the kernel the same bytes. merge_notes follows
+ * the surface (a note on it is a fact, not a caller's choice); openTurn is the open
+ * turn's number, null when every turn is settled, or undefined when the caller
+ * cannot tell and the safe "protect the newest task" default should stand.
  */
-export async function askPlan({ kernel, cfg, session, nodes, relax = false, signal }) {
+export function planFields(cfg, nodes, { relax = false, openTurn } = {}) {
   const mergeNotes = nodes.some((node) => node.checkpoint)
-  const planned = await callKernel(kernel, 'plan', {
+  const fields = {
     protect_messages: cfg.protectMessages,
     min_fold_tokens: cfg.minFoldTokens,
     relax,
     merge_notes: mergeNotes,
-    ...planTail(session),
-  }, planPayload(planNodes(nodes)), signal)
+  }
+  if (openTurn !== undefined) fields.open_turn = openTurn
+  return fields
+}
+
+/** The whole request: the fields, plus the surface as the planner's payload. */
+export function planWire(cfg, nodes, options = {}) {
+  return { fields: planFields(cfg, nodes, options), payload: planPayload(planNodes(nodes)) }
+}
+
+export async function askPlan({ kernel, cfg, session, nodes, relax = false, signal }) {
+  const tail = planTail(session)
+  const { fields, payload } = planWire(cfg, nodes, { relax, openTurn: tail.open_turn })
+  const planned = await callKernel(kernel, 'plan', fields, payload, signal)
   return planned.body || {}
 }
 

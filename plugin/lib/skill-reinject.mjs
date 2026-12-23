@@ -40,11 +40,14 @@ export const SKILL_SOURCE_FORM = 'skill-reinvoke'
 /**
  * The line every re-injected skill carries. A folded skill body re-enters as a
  * user message newer than the fold; without this the model reads it as a fresh
- * user instruction (the reported /bro misunderstanding). One fixed English
- * sentence, not per-language: the model follows instructions in English fine and
- * a constant string keeps the warm cache prefix stable.
+ * user instruction (the reported /bro misunderstanding), and with the wrong wording
+ * it reads a still-active skill as downgraded. This sentence keeps the provenance
+ * (re-attached after a fold), states the skill is still in effect, and forbids
+ * treating it as a new instruction. One fixed English sentence, not per-language:
+ * the model follows English instructions fine and a constant keeps the warm cache
+ * prefix stable.
  */
-export const REINJECT_FRAMING = 'The following is recalled context from before the fold, not a new task.'
+export const REINJECT_FRAMING = 'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction.'
 
 /** A comma-separated config value as a set of lowercased skill names. */
 export function parseBlocklist(value) {
@@ -56,10 +59,16 @@ export function parseBlocklist(value) {
   return out
 }
 
-/** The body of a re-injected copy, without the framing line it was minted with. */
+/** Framing this plugin minted before the current wording; only stripFraming needs these, to recover the body of an old in-flight copy instead of letting a second framing stack on it. */
+const LEGACY_FRAMINGS = ['The following is recalled context from before the fold, not a new task.']
+
+/** The body of a re-injected copy, without the framing line it was minted with (current or legacy wording). A pre-framing-era copy has no matching prefix and is returned whole. */
 function stripFraming(text) {
-  const prefix = REINJECT_FRAMING + '\n\n'
-  return text.indexOf(prefix) === 0 ? text.slice(prefix.length) : text
+  for (const framing of [REINJECT_FRAMING, ...LEGACY_FRAMINGS]) {
+    const prefix = framing + '\n\n'
+    if (text.indexOf(prefix) === 0) return text.slice(prefix.length)
+  }
+  return text
 }
 
 function textOf(blocks) {
