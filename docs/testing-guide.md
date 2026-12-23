@@ -2,7 +2,7 @@
 title: dsh-adg-compact 测试与验证
 owner: adg
 status: current
-last_reviewed: 2026-12-18
+last_reviewed: 2026-12-23
 ---
 
 # 测试与验证
@@ -13,7 +13,7 @@ last_reviewed: 2026-12-18
 
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 589 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 595 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 

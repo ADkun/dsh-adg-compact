@@ -29,6 +29,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { Kernel, callKernel as call } from './lib/kernel.mjs'
+import { createSlotStore } from './lib/slot-store.mjs'
 import { applyImageRefs, detectLanguage, describeReason, formatImageList, formatStamp, idleMinutes, imagePlaceholder, newCompactionId, readSurface, renderIdlePreheat, renderNote, spanDocument, turnState } from './lib/fold.mjs'
 import { askPlan, foldVerdict } from './lib/plan.mjs'
 import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
@@ -380,7 +381,17 @@ export async function apply(ctx, config) {
   // folds and trims have taken out. Persistent (the archive holds it), unlike the
   // news above. loadAll runs on the first read only, so an idle Composer pays
   // nothing and a Session with no turn yet still shows its old counters.
-  const stats = createSessionStats({ loadAll: () => loadAllStats({ kernel, log }) })
+  const statsStore = createSlotStore(kernel, 'stats')
+  const stats = createSessionStats({
+    loadAll: async () => {
+      try {
+        return await statsStore.loadAll()
+      } catch (error) {
+        log('stats read skipped: ' + message(error))
+        return []
+      }
+    },
+  })
   ctx.effect(() => registerStatsService(ctx, {
     stats,
     log,
@@ -389,9 +400,24 @@ export async function apply(ctx, config) {
 
   // The idle-preheat cache warning: persistent per Session, absent until a warm
   // preheat fold reads a cache rate far below its own expectation.
+  const idleStore = createSlotStore(kernel, 'idle')
   const idleWarnings = createIdleWarnings({
-    loadAll: () => loadAllIdleWarnings({ kernel, log }),
-    save: (id, record) => writeIdleWarning(kernel, id, record, log),
+    loadAll: async () => {
+      try {
+        return await idleStore.loadAll()
+      } catch (error) {
+        log('idle warning read skipped: ' + message(error))
+        return []
+      }
+    },
+    save: async (id, record) => {
+      try {
+        return await idleStore.save(id, record)
+      } catch (error) {
+        log('idle warning write skipped: ' + message(error))
+        return false
+      }
+    },
   })
   ctx.effect(() => registerIdleService(ctx, {
     warnings: idleWarnings,
@@ -514,24 +540,12 @@ export async function apply(ctx, config) {
   // The panel's mute set: which skills THIS session re-injects nothing for. It lives
   // in its own state slot ('skills'), so a write here can never touch the stash, the
   // growth baseline or the ledger.
+  const muteSlot = createSlotStore(kernel, 'skills', { clearable: true })
   const muteStore = {
-    async load(id) {
-      const reply = await call(kernel, 'state.get', { session: id, slot: 'skills' })
-      const body = reply && reply.body ? reply.body : {}
-      let raw
-      if (body.value_in_payload && reply.payload) raw = reply.payload.toString('utf8')
-      else if (body.found === true && typeof body.value === 'string') raw = body.value
-      else return null
-      try { return JSON.parse(raw) } catch { return null }
-    },
-    async save(id, names) {
+    load: muteSlot.load,
+    save: async (id, names) => {
       const kept = (Array.isArray(names) ? names : []).filter((name) => typeof name === 'string' && name)
-      if (kept.length === 0) {
-        await call(kernel, 'state.delete', { session: id, slot: 'skills' })
-        return true
-      }
-      await call(kernel, 'state.put', { session: id, slot: 'skills' }, Buffer.from(JSON.stringify({ muted: kept }), 'utf8'))
-      return true
+      return kept.length === 0 ? muteSlot.clear(id) : muteSlot.save(id, { muted: kept })
     },
   }
   const sessionMutes = createSessionMutes({ load: muteStore.load, save: muteStore.save, log })
@@ -548,46 +562,17 @@ export async function apply(ctx, config) {
   // The stash: the model's own saved text, carried back verbatim after the fold that
   // took it. It lives in its own durable state slot ('stash') so it survives a restart
   // and a warm fold; the tool and the per-step splice share one store.
-  const stashStore = {
-    async load(session) {
-      const id = sessionIdOf(session)
-      if (!id) return null
-      const reply = await call(kernel, 'state.get', { session: id, slot: 'stash' })
-      const body = reply && reply.body ? reply.body : {}
-      let raw
-      if (body.value_in_payload && reply.payload) raw = reply.payload.toString('utf8')
-      else if (body.found === true && typeof body.value === 'string') raw = body.value
-      else return null
-      try { return JSON.parse(raw) } catch { return null }
-    },
-    async save(session, record) {
-      const id = sessionIdOf(session)
-      if (!id) return false
-      await call(kernel, 'state.put', { session: id, slot: 'stash' }, Buffer.from(JSON.stringify(record), 'utf8'))
-      return true
-    },
-    async clear(session) {
-      const id = sessionIdOf(session)
-      if (!id) return false
-      await call(kernel, 'state.delete', { session: id, slot: 'stash' })
-      return true
-    },
-  }
+  const stashStore = createSlotStore(kernel, 'stash', { clearable: true })
   const stashReinject = createStashReinject({ store: stashStore, log })
+  const growthSlot = createSlotStore(kernel, 'growth', { text: true })
   const reminder = createReminder({
     cfg,
     measure,
     store: {
-      load: async (id) => {
-        const reply = await call(kernel, 'state.get', { session: id })
-        const body = reply && reply.body ? reply.body : {}
-        if (body.value_in_payload && reply.payload) return reply.payload.toString('utf8')
-        return body.found === true && typeof body.value === 'string' ? body.value : undefined
-      },
+      load: growthSlot.load,
       save: async (id, text) => {
         try {
-          await call(kernel, 'state.put', { session: id }, Buffer.from(text, 'utf8'))
-          return true
+          return await growthSlot.save(id, text)
         } catch (error) {
           log('growth state write skipped: ' + message(error))
           return false
@@ -637,7 +622,7 @@ export async function apply(ctx, config) {
   // Every fold goes through the door: the tool, both commands, the forced and cold
   // guards, the direct preheat and the compaction engine. It holds the one lock per
   // session, assembles the fold call, and runs what follows a landed fold.
-  door = createFoldDoor({ foldSpan, cfg, kernel, meter, llm, news, stats, imagePath, filePath, reminder, idleFold, log })
+  door = createFoldDoor({ foldSpan, cfg, kernel, meter, llm, news, stats, store: statsStore, imagePath, filePath, reminder, idleFold, log })
   // Each registration is recorded for the health check before its error (if any)
   // goes on to the platform: a host that stops accepting a tool must not be silent.
   const registerTracked = (tool) => {
@@ -676,7 +661,7 @@ export async function apply(ctx, config) {
     }
   })
 
-  const slimmer = createSlimmer({ cfg, kernel, log, stats, meter })
+  const slimmer = createSlimmer({ cfg, kernel, log, stats, store: statsStore, meter })
   ctx.on('tools/post-execute', (exec, result, next) => {
     health.touch('tools/post-execute')
     return slimmer(exec, result, next)
@@ -1033,7 +1018,7 @@ function foldCommands({ door }) {
  * only irreversible act - the append - comes last, after the note is known to be
  * smaller than what it replaces.
  */
-async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, range = null, sourceCommandId, signal, log, news = null, stats = null, imagePath, filePath }) {
+async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false, cold = false, range = null, sourceCommandId, signal, log, news = null, stats = null, store = null, imagePath, filePath }) {
   const nodes = readSurface(session, meter)
   // An empty surface is not a kernel error: it is the ordinary answer for a
   // session that has barely started, and saying so beats a failed round trip.
@@ -1323,7 +1308,7 @@ async function foldSpan({ session, kernel, meter, llm, cfg, focus, relax = false
     // milliseconds) so a reload right after cannot lose it; the helper swallows
     // its own failures, so this can never refuse the fold.
     const priced = !!(meter && typeof meter.estimateMessage === 'function')
-    await recordFoldStat({ kernel, stats, log }, session, priced ? before - after : 0)
+    await recordFoldStat({ kernel, store, stats, log }, session, priced ? before - after : 0)
 
     log('folded ' + span.length + ' messages into ' + block + ' (' + before + ' -> ' + after + ' tokens, ' +
       (summary.warm ? 'warm prompt: the session prefix was reused' : 'cold prompt: rules, span and ask only') + ')')
@@ -2403,85 +2388,6 @@ function sessionIdOf(session) {
   return session && session.id !== undefined && session.id !== null ? String(session.id) : undefined
 }
 
-// --------------------------------------------------- session stats (persisted)
-//
-// The composer's ledger behind the dock: per Session, folds / trims / tokens
-// saved. It lives in its own table (`session_stats`), never in the growth
-// baseline's row: growth is re-anchored and rewritten during a session, counters
-// only go up, and one shared blob would let either write clobber the other (the
-// failure SessionStats·I39 forbids outright).
-//
-// Reads are one bulk call on the first client poll, so a Session opened right
-// after a reload shows its old counters before it has seen a turn; writes are one
-// best-effort call per counted act and never touch the conversation.
-
-/** Every persisted record, parsed; a row that will not decode is skipped. */
-async function loadAllStats({ kernel, log }) {
-  try {
-    const reply = await call(kernel, 'state.list', { slot: 'stats' })
-    const items = reply && reply.body && Array.isArray(reply.body.items) ? reply.body.items : []
-    const out = []
-    for (const item of items) {
-      if (!item || typeof item.session !== 'string' || typeof item.value !== 'string') continue
-      let record
-      try {
-        record = JSON.parse(item.value)
-      } catch {
-        continue
-      }
-      out.push({ session: item.session, record })
-    }
-    return out
-  } catch (error) {
-    log('stats read skipped: ' + message(error))
-    return []
-  }
-}
-
-async function writeStats(kernel, session, record, log) {
-  const id = sessionIdOf(session)
-  if (!id) return false
-  try {
-    await call(kernel, 'state.put', { session: id, slot: 'stats' }, Buffer.from(JSON.stringify(record), 'utf8'))
-    return true
-  } catch (error) {
-    log('stats write skipped: ' + message(error))
-    return false
-  }
-}
-
-// ------------------------------------------------- idle-fold warning state
-// The warning is session-persistent through its own `idle` state slot: unlike the
-// fold news (memory only), only the reader's × may make it go away and it must
-// come back after a reload. The slot is separate from growth and stats so a
-// write of one can never clobber the others.
-
-async function loadAllIdleWarnings({ kernel, log }) {
-  try {
-    const reply = await call(kernel, 'state.list', { slot: 'idle' })
-    const items = reply && reply.body && Array.isArray(reply.body.items) ? reply.body.items : []
-    const out = []
-    for (const item of items) {
-      if (!item || typeof item.session !== 'string' || typeof item.value !== 'string') continue
-      try { out.push({ session: item.session, record: JSON.parse(item.value) }) } catch { /* a bad row is skipped */ }
-    }
-    return out
-  } catch (error) {
-    log('idle warning read skipped: ' + message(error))
-    return []
-  }
-}
-
-async function writeIdleWarning(kernel, id, record, log) {
-  try {
-    await call(kernel, 'state.put', { session: id, slot: 'idle' }, Buffer.from(JSON.stringify(record), 'utf8'))
-    return true
-  } catch (error) {
-    log('idle warning write skipped: ' + message(error))
-    return false
-  }
-}
-
 /**
  * Whether this kernel knows the ledger's slot - asked once per kernel process.
  *
@@ -2506,24 +2412,24 @@ async function statsSlotsReady(kernel, log) {
 }
 
 /** A landed fold, counted where it landed. Never throws, so it cannot refuse a fold. */
-async function recordFoldStat({ kernel, stats, log }, session, saved) {
+async function recordFoldStat({ kernel, store, stats, log }, session, saved) {
   if (!stats) return
   try {
     if (!(await statsSlotsReady(kernel, log))) return
     const record = await stats.addFold(session, saved)
-    if (record) await writeStats(kernel, session, record, log)
+    if (record) await store.save(session, record)
   } catch (error) {
     log('fold stat skipped: ' + message(error))
   }
 }
 
 /** A trim that really shortened a result. Never throws, so it cannot block a tool. */
-async function recordSlimStat({ kernel, stats, log }, session, delta) {
+async function recordSlimStat({ kernel, store, stats, log }, session, delta) {
   if (!stats) return
   try {
     if (!(await statsSlotsReady(kernel, log))) return
     const record = await stats.addSlim(session, delta)
-    if (record) await writeStats(kernel, session, record, log)
+    if (record) await store.save(session, record)
   } catch (error) {
     log('trim stat skipped: ' + message(error))
   }
@@ -2630,7 +2536,7 @@ function createColdFolder({ cfg, door, log }) {
 /** Tools whose results the model asked to read: never shortened. */
 const RECALL_LIKE = /search|recall|find|grep/i
 
-function createSlimmer({ cfg, kernel, log, stats, meter }) {
+function createSlimmer({ cfg, kernel, log, stats, store, meter }) {
   return async function slim(exec, result, next) {
     const decision = await next()
     if (!cfg.enabled || !result || result.isError) return decision
@@ -2651,7 +2557,7 @@ function createSlimmer({ cfg, kernel, log, stats, meter }) {
     if (rcLogs) {
       const out = await slimRunCode({ cfg, kernel, log, meter, exec, result, contentText: content[0].text, logs: rcLogs })
       if (!out) return decision
-      await recordSlimRun({ kernel, stats, log }, exec, out.res)
+      await recordSlimRun({ kernel, store, stats, log }, exec, out.res)
       return { kind: 'accept', content: [{ type: 'text', text: out.text }] }
     }
 
@@ -2669,16 +2575,16 @@ function createSlimmer({ cfg, kernel, log, stats, meter }) {
       alwaysSpill: false,
     })
     if (!res) return decision
-    await recordSlimRun({ kernel, stats, log }, exec, res)
+    await recordSlimRun({ kernel, store, stats, log }, exec, res)
     return { kind: 'accept', content: res.rebuilt.map((text) => ({ type: 'text', text })) }
   }
 }
 
 /** Record a slim pass's saving for the composer ledger, quietly. Never throws. */
-async function recordSlimRun({ kernel, stats, log }, exec, res) {
+async function recordSlimRun({ kernel, store, stats, log }, exec, res) {
   if (res.cutSegments <= 0) return
   const sess = quietSessionOf(exec)
-  if (sess) await recordSlimStat({ kernel, stats, log }, sess, { saved: res.savedTokens, segments: res.cutSegments, lossy: res.lossySegments })
+  if (sess) await recordSlimStat({ kernel, store, stats, log }, sess, { saved: res.savedTokens, segments: res.cutSegments, lossy: res.lossySegments })
 }
 
 /**

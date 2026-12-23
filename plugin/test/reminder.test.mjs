@@ -22,7 +22,7 @@ function mount(overrides = {}) {
   const metrics = { tokens: 0, surfaceTokens: 0, window: 300000, kind: 'estimated' }
   const rows = new Map()
   const store = {
-    load: async (id) => (rows.has(id) ? rows.get(id) : undefined),
+    load: async (id) => (rows.has(id) ? rows.get(id) : null),
     save: async (id, text) => { rows.set(id, text); return true },
   }
   const reminder = createReminder({

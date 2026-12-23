@@ -96,7 +96,7 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
 
   async function readState(id) {
     const text = await store.load(id)
-    return text === undefined ? undefined : decodeGrowth(text)
+    return text === undefined || text === null ? undefined : decodeGrowth(text)
   }
 
   async function writeState(id, state) {

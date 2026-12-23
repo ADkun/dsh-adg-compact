@@ -22,7 +22,7 @@ const message = (error) => (error && error.message ? String(error.message) : Str
  * Build the door. Every dependency is handed in, so the module creates nothing and
  * a test can hand it fakes.
  */
-export function createFoldDoor({ foldSpan, cfg, kernel, meter, llm, news, stats, imagePath, filePath, reminder, idleFold, log }) {
+export function createFoldDoor({ foldSpan, cfg, kernel, meter, llm, news, stats, store, imagePath, filePath, reminder, idleFold, log }) {
   // Keyed by the session object, the way the fold commands and the direct preheat
   // always keyed it: one Session instance is one conversation.
   const folding = new Set()
@@ -43,7 +43,7 @@ export function createFoldDoor({ foldSpan, cfg, kernel, meter, llm, news, stats,
       try {
         let result
         try {
-          result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, relax, cold, range, sourceCommandId, signal, log, news, stats, imagePath, filePath })
+          result = await foldSpan({ session, kernel, meter: meter(), llm: llm(), cfg, focus, relax, cold, range, sourceCommandId, signal, log, news, stats, store, imagePath, filePath })
         } catch (error) {
           if (report !== 'none') idleFold.afterFoldError(session, error, report === 'direct')
           throw error
