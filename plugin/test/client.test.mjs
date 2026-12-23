@@ -774,6 +774,83 @@ test('one mounted contribution carries every Host-service call this plugin answe
   assert.equal(idle[1].parameters[0].wire, hostFields[0])
 })
 
+test('one REMOTE_SEATS row is the only place a namespace is written', () => {
+  const client = loadClient()
+  assert.equal(Object.keys(client.REMOTE_SEATS).sort().join(','), [...CONTRACTS.clientRemotes].sort().join(','))
+  const descriptors = client.REMOTE_CONTRIBUTION.descriptors
+  assert.equal(descriptors.length, Object.values(client.REMOTE_SEATS).reduce((sum, seat) => sum + seat.methods.length, 0))
+  for (const namespace of Object.keys(client.REMOTE_SEATS)) {
+    const seat = client.REMOTE_SEATS[namespace]
+    const rows = descriptors.filter((entry) => entry.namespace === namespace)
+    assert.deepEqual([...rows.map((entry) => entry.method)], [...seat.methods.map((entry) => entry.name)], namespace)
+    assert.ok(rows.every((entry) => entry.service === namespace && entry.invocation.kind === 'direct' && entry.result.mode === 'src-json'))
+  }
+  const ids = descriptors.map((entry) => entry.id)
+  assert.equal(new Set(ids).size, ids.length, 'every descriptor id is unique')
+  for (const descriptor of descriptors) {
+    for (const parameter of descriptor.parameters) {
+      assert.equal(parameter.codec, parameter.strictCodec, descriptor.method + '.' + parameter.name + ' has ONE strict codec object, not a duplicate')
+      assert.equal(parameter.codec.mode, 'strict')
+    }
+  }
+})
+
+test('a seat handle: get, subscribe, call; a failed answer is null, never a throw', async () => {
+  const client = loadClient()
+  const seat = client.createRemoteSeat('adgcNews')
+  let calls = 0
+  const stop = seat.subscribe(() => { calls += 1 })
+  assert.equal(seat.get(), undefined)
+  assert.equal(await seat.latest(), null)
+  const table = { sessions: { s: { id: 'n1' } } }
+  const service = { latest: async () => ({ ok: true, value: table }) }
+  seat.attach(service)
+  assert.equal(seat.get(), service)
+  assert.equal(calls, 1)
+  assert.equal(await seat.latest(), table)
+  seat.attach({ latest: async () => ({ ok: false, error: { message: 'no' } }) })
+  assert.equal(await seat.latest(), null)
+  seat.attach({ latest: async () => { throw new Error('boom') } })
+  assert.equal(await seat.latest(), null)
+  stop()
+  seat.attach(undefined)
+  assert.equal(calls, 3, 'unsubscribe stops notifications')
+  assert.equal(seat.get(), undefined)
+  assert.equal(await seat.latest(), null)
+})
+
+test('the skill catalog reads through the adgcSkills seat once it attaches', async () => {
+  const { client, render } = loadWithHooks()
+  const seat = client.createRemoteSeat('adgcSkills')
+  const mount = render((props) => client.useSkillCatalog(props.seat), { seat })
+  await flush()
+  assert.equal(mount.tree.status, 'loading')
+  seat.attach({ list: async () => ({ ok: true, value: { available: true, skills: [{ name: 'bro' }] } }) })
+  await flush()
+  assert.equal(mount.tree.status, 'ready')
+  assert.deepEqual([...mount.tree.skills.map((skill) => skill.name)], ['bro'])
+  seat.attach({ list: async () => ({ ok: true, value: { available: false, skills: [] } }) })
+  await flush()
+  assert.equal(mount.tree.status, 'failed')
+})
+
+test('a remote namespace has no second hand-written call path in client.js', () => {
+  assert.doesNotMatch(source, /ctx\.(?:get|inject)\(["']remote\.adgcSkills["']/)
+})
+
+test('every ConfigCard door gets the same adgcSkills seat', () => {
+  const client = loadClient()
+  const { ctx, registered } = fakeContext()
+  client.apply(ctx)
+  const seats = ['plugins.row.config', 'plugins.bundle.config', 'settings.section']
+    .map((name) => registered.find((entry) => entry.meta.name === name).meta.inject().skillsRemote)
+  assert.equal(seats[0], seats[1])
+  assert.equal(seats[1], seats[2])
+  assert.equal(typeof seats[0].get, 'function')
+  assert.equal(typeof seats[0].subscribe, 'function')
+  assert.equal(typeof seats[0].list, 'function')
+})
+
 
 /** Render a stubbed element tree the way React would, to surface render crashes. */
 function renderToText(node, out = []) {
@@ -1700,15 +1777,18 @@ test('it mounts exactly one Remote contribution, never a second for the same pac
 })
 test('every client-remote contract is actually injected by apply (the adgcSkills-seam regression)', async () => {
   const client = loadClient()
-  const { ctx } = fakeContext()
+  const { ctx, registered } = fakeContext()
   ctx.remote = { $mount: async () => () => {} }
   const injected = []
+  const disposers = []
   ctx.inject = (deps, cb) => {
     injected.push(...deps)
     const scope = { remote: {} }
     for (const dep of deps) { const ns = String(dep).split('.')[1]; scope.remote[ns] = { list: async () => ({ ok: true, value: { skills: [] } }) } }
     const cleanup = typeof cb === 'function' ? cb(scope) : undefined
-    return { dispose: () => { if (typeof cleanup === 'function') cleanup() } }
+    const disposer = { dispose: () => { if (typeof cleanup === 'function') cleanup() } }
+    disposers.push(disposer)
+    return disposer
   }
   client.apply(ctx)
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -1716,8 +1796,14 @@ test('every client-remote contract is actually injected by apply (the adgcSkills
   const missing = expected.filter((dep) => !injected.includes(dep))
   assert.deepEqual(missing, [], 'apply must inject every namespace the health contract expects')
   assert.ok(injected.includes('remote.adgcSkills'), 'the adgcSkills seam exists - the exact bug this guards')
+  assert.equal(injected.length, expected.length, 'one inject per namespace, all from the seat table')
+  assert.equal(new Set(injected).size, expected.length)
+  const findings = registered.find((entry) => entry.meta.name === 'settings.section').meta.inject().findings
+  assert.deepEqual(Object.keys(findings().remotes).sort(), [...CONTRACTS.clientRemotes].sort(), 'the seat loop records every namespace it resolved')
+  assert.ok(Object.values(findings().remotes).every((value) => value === true))
+  for (const disposer of disposers) disposer.dispose()
+  assert.ok(Object.values(findings().remotes).every((value) => value === false), 'dispose clears the same table')
 })
-
 
 
 /** A synchronous clock: timers fire only when the test advances time. */

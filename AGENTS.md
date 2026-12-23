@@ -64,7 +64,7 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 595 通过、0 失败 |
+| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 600 通过、0 失败 |
 | 内核用例 | [机检] `cargo test --release` | 102 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |

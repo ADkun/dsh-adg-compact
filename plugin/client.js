@@ -13,194 +13,107 @@ window.__ModuleLoader__.load({
     const NS = "dsh-adg-compact";
     const inject = ["slots", "locale", "configForms", "remote", "remote.session"];
 
-    // The Host services are plain JavaScript, so their client projection is
-    // declared here instead of arriving in a generated package: zero-argument
-    // calls with src-json results, so there is no schema to drift. One package,
-    // one mount: the registry keys a Remote contribution by its package name and
-    // refuses a second registration of the same package, so both namespaces ship
-    // in this single descriptor list.
+    // One row per Remote namespace: its methods, their parameters and how an
+    // answer is unwrapped. The contribution descriptor, the injected handle and
+    // the callable a dock receives are all derived from this table - write a
+    // namespace once and none of its four descriptions can drift from the rest.
+    // Every result is src-json; a parameterised method still needs a strict codec
+    // (the Gateway rejects the whole namespace without one), and its wire is the
+    // Host method's own parameter name. The zod factory stays lazy: tests have none.
+    const remoteParam = (name, symbol, create, jsonSchema) => {
+      const codec = { mode: "strict", typeSymbol: NS + "#" + symbol, create, jsonSchema };
+      return { name, wire: name, source: "json", codec, strictCodec: codec };
+    };
+    const REMOTE_SEATS = {
+      adgcUpdate: { methods: [
+        { name: "status" },
+        { name: "checkUpdate" },
+        { name: "downloadCore" },
+        { name: "installUpdate" },
+      ] },
+      adgcNews: { methods: [
+        { name: "latest", unwrap: newsTableOf },
+      ] },
+      adgcStats: { methods: [
+        { id: "stats", name: "latest", unwrap: statsTableOf },
+      ] },
+      adgcCleanup: { methods: [
+        { id: "cleanupRun", name: "run", parameters: [
+          remoteParam("days", "cleanupDays", () => require("zod").number().int().min(0), { type: "integer", minimum: 0 }),
+        ] },
+      ] },
+      adgcHealth: { methods: [
+        { id: "healthSnapshot", name: "snapshot" },
+        { id: "healthRefresh", name: "refresh", parameters: [
+          remoteParam("findings", "healthFindings", () => require("zod").string(), { type: "string" }),
+        ] },
+      ] },
+      adgcIdle: { methods: [
+        { id: "idleLatest", name: "latest", unwrap: idleTableOf },
+        { id: "idleDismiss", name: "dismiss", parameters: [
+          remoteParam("sessionId", "idleSession", () => require("zod").string(), { type: "string" }),
+        ], unwrap: (answer) => answer.value === true },
+      ] },
+      adgcSkills: { methods: [
+        { id: "skills", name: "list" },
+      ] },
+      adgcSkillMute: { methods: [
+        { id: "mutePlan", name: "plan", parameters: [
+          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
+        ], unwrap: mutePlanOf },
+        { id: "muteSet", name: "mute", parameters: [
+          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
+          remoteParam("name", "muteName", () => require("zod").string(), { type: "string" }),
+          remoteParam("muted", "mutedFlag", () => require("zod").boolean(), { type: "boolean" }),
+        ], unwrap: mutePlanOf },
+        { id: "muteClear", name: "clear", parameters: [
+          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
+        ], unwrap: mutePlanOf },
+      ] },
+    };
     const REMOTE_CONTRIBUTION = {
       package: NS,
-      descriptors: ["status", "checkUpdate", "downloadCore", "installUpdate"].map((method) => ({
-        id: NS + "#" + method,
-        service: "adgcUpdate",
-        namespace: "adgcUpdate",
-        method,
+      descriptors: Object.keys(REMOTE_SEATS).flatMap((namespace) => REMOTE_SEATS[namespace].methods.map((method) => ({
+        id: NS + "#" + (method.id || method.name),
+        service: namespace,
+        namespace,
+        method: method.name,
         invocation: { kind: "direct" },
-        parameters: [],
-        // src-json is the codec the Gateway's source service uses itself: a
-        // zero-argument call with a JSON result needs no schema to decode.
+        parameters: method.parameters || [],
         result: { mode: "src-json" },
-      })).concat([{
-        // The fold banner's channel: one call that serves every Session at once.
-        // The Gateway derives a method's arguments from its own signature, so a
-        // call with no parameters is the one shape that cannot drift; the banner
-        // picks its own Session out of the returned table.
-        id: NS + "#latest",
-        service: "adgcNews",
-        namespace: "adgcNews",
-        method: "latest",
-        invocation: { kind: "direct" },
-        parameters: [],
-        result: { mode: "src-json" },
-      }, {
-        // The composer's ledger, same zero-argument shape for the same reason: one
-        // call serves every Session, and the dock picks its own out of the table.
-        id: NS + "#stats",
-        service: "adgcStats",
-        namespace: "adgcStats",
-        method: "latest",
-        invocation: { kind: "direct" },
-        parameters: [],
-        result: { mode: "src-json" },
-      }, {
-        // The cleanup panel: one call that drops old tool-output spill and also
-        // purges the archive of sessions already deleted from this machine. One
-        // number in (days), one report out.
-        id: NS + "#cleanupRun",
-        service: "adgcCleanup",
-        namespace: "adgcCleanup",
-        method: "run",
-        invocation: { kind: "direct" },
-        // A parameterised Remote must carry a strict codec even though the result
-        // is src-json: the client gateway validates every parameter's codec at
-        // mount and rejects the whole namespace otherwise (src-json is fine for the
-        // result only). require("zod") is lazy so the unit-test loader never needs it.
-        parameters: [{
-          name: "days",
-          wire: "days",
-          source: "json",
-          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#cleanupDays", create: () => require("zod").number().int().min(0), jsonSchema: { type: "integer", minimum: 0 } },
-          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#cleanupDays", create: () => require("zod").number().int().min(0), jsonSchema: { type: "integer", minimum: 0 } },
-        }],
-        result: { mode: "src-json" },
-      }, {
-        // The health check's cached verdict: one object read in Host memory, no child
-        // process, no IO. The dock above the composer polls exactly this.
-        id: NS + "#healthSnapshot",
-        service: "adgcHealth",
-        namespace: "adgcHealth",
-        method: "snapshot",
-        invocation: { kind: "direct" },
-        parameters: [],
-        result: { mode: "src-json" },
-      }, {
-        // The full check, and the one call that writes the Markdown report. The
-        // browser's own half (slots, remote namespaces, configForms, locale) only
-        // exists here, so it travels as one JSON string - a parameterised Remote
-        // needs a strict codec, and a string is the whole of what crosses.
-        id: NS + "#healthRefresh",
-        service: "adgcHealth",
-        namespace: "adgcHealth",
-        method: "refresh",
-        invocation: { kind: "direct" },
-        parameters: [{
-          name: "findings",
-          wire: "findings",
-          source: "json",
-          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#healthFindings", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#healthFindings", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-        }],
-        result: { mode: "src-json" },
-      }, {
-        // The idle-preheat warning table: zero-argument like the news table;
-        // the browser picks its own Session out of the table and no one is broadcast to.
-        id: NS + "#idleLatest",
-        service: "adgcIdle",
-        namespace: "adgcIdle",
-        method: "latest",
-        invocation: { kind: "direct" },
-        parameters: [],
-        result: { mode: "src-json" },
-      }, {
-        // The ×: a parameterised Remote needs a strict codec. One session id in,
-        // one durable dismissed bit written. The wire field is `sessionId`, the
-        // name the Host's Remote descriptor expects; sending `session` made every
-        // click fail validation and left the row on screen.
-        id: NS + "#idleDismiss",
-        service: "adgcIdle",
-        namespace: "adgcIdle",
-        method: "dismiss",
-        invocation: { kind: "direct" },
-        parameters: [{
-          name: "sessionId",
-          wire: "sessionId",
-          source: "json",
-          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#idleSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#idleSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-        }],
-        result: { mode: "src-json" },
-      }, {
-        // The skill directory for the "never re-inject" picker: one zero-argument call
-        // returns every skill this Host can load (name / description / source).
-        id: NS + "#skills",
-        service: "adgcSkills",
-        namespace: "adgcSkills",
-        method: "list",
-        invocation: { kind: "direct" },
-        parameters: [],
-        result: { mode: "src-json" },
-      }, {
-        // This Session's skill ledger: every skill a fold has taken away, with what the
-        // next step does with it. One session id in, the whole plan out.
-        id: NS + "#mutePlan",
-        service: "adgcSkillMute",
-        namespace: "adgcSkillMute",
-        method: "plan",
-        invocation: { kind: "direct" },
-        parameters: [{
-          name: "sessionId",
-          wire: "sessionId",
-          source: "json",
-          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-        }],
-        result: { mode: "src-json" },
-      }, {
-        // One checkbox: the name, and whether this Session re-injects it. It answers
-        // with the whole plan, so the panel repaints from one write's own answer.
-        id: NS + "#muteSet",
-        service: "adgcSkillMute",
-        namespace: "adgcSkillMute",
-        method: "mute",
-        invocation: { kind: "direct" },
-        parameters: [{
-          name: "sessionId",
-          wire: "sessionId",
-          source: "json",
-          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-        }, {
-          name: "name",
-          wire: "name",
-          source: "json",
-          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteName", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteName", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-        }, {
-          name: "muted",
-          wire: "muted",
-          source: "json",
-          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#mutedFlag", create: () => require("zod").boolean(), jsonSchema: { type: "boolean" } },
-          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#mutedFlag", create: () => require("zod").boolean(), jsonSchema: { type: "boolean" } },
-        }],
-        result: { mode: "src-json" },
-      }, {
-        // The footer's one reset: drop every mute this Session holds.
-        id: NS + "#muteClear",
-        service: "adgcSkillMute",
-        namespace: "adgcSkillMute",
-        method: "clear",
-        invocation: { kind: "direct" },
-        parameters: [{
-          name: "sessionId",
-          wire: "sessionId",
-          source: "json",
-          codec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-          strictCodec: { mode: "strict", typeSymbol: "dsh-adg-compact#muteSession", create: () => require("zod").string(), jsonSchema: { type: "string" } },
-        }],
-        result: { mode: "src-json" },
-      }]),
+      }))),
     };
+
+    /**
+     * One namespace handle: get() is the live service, subscribe() follows its
+     * attach/detach, and the generated methods call through the answer envelope
+     * (value or null). Callers write neither existence guards nor try/catch.
+     */
+    function createRemoteSeat(namespace) {
+      const definition = REMOTE_SEATS[namespace];
+      let remote;
+      const listeners = new Set();
+      const seat = {
+        get: () => remote,
+        subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+      };
+      seat.call = async (method, ...args) => {
+        const entry = definition.methods.find((item) => item.name === method);
+        if (!entry || !remote || typeof remote[method] !== "function") return null;
+        try {
+          const answer = await remote[method](...args);
+          if (!answer || answer.ok !== true) return null;
+          if (typeof entry.unwrap === "function") return entry.unwrap(answer);
+          return answer.value === undefined ? null : answer.value;
+        } catch (error) { return null; }
+      };
+      seat.attach = (next) => {
+        remote = next;
+        for (const listener of listeners) listener();
+      };
+      for (const entry of definition.methods) seat[entry.name] = (...args) => seat.call(entry.name, ...args);
+      return seat;
+    }
 
     const zh = {
       nav: "上下文折叠",
@@ -1034,28 +947,26 @@ window.__ModuleLoader__.load({
     /**
      * The Host skill directory for the "never re-inject" picker: every skill the
      * current Host can load (global + the live workspace's project skills), read
-     * once through the plugin's own adgcSkills Remote. One call, no arguments.
+     * once through the plugin's own adgcSkills seat. One call, no arguments.
      */
-    function useSkillCatalog(ctx, getRemote) {
+    function useSkillCatalog(skillsRemote) {
       const [state, setState] = React.useState({ status: "loading", skills: [] });
       React.useEffect(() => {
         let live = true;
         const read = () => {
-          const handle = typeof getRemote === "function" ? getRemote() : undefined;
-          const service = handle && typeof handle.list === "function" ? handle : (ctx && typeof ctx.get === "function" ? ctx.get("remote.adgcSkills") : undefined);
-          if (!service || typeof service.list !== "function") return false;
-          Promise.resolve(service.list()).then((result) => {
+          if (!skillsRemote || typeof skillsRemote.list !== "function") return false;
+          if (typeof skillsRemote.get === "function" && !skillsRemote.get()) return false;
+          Promise.resolve(skillsRemote.list()).then((value) => {
             if (!live) return;
-            const value = result && result.ok ? result.value : undefined;
             if (!value) { setState((prev) => (prev.status === "ready" ? prev : { status: "failed", skills: [] })); return; }
             setState({ status: value.available === false ? "failed" : "ready", skills: Array.isArray(value.skills) ? value.skills : [] });
           }, () => { if (live) setState((prev) => (prev.status === "ready" ? prev : { status: "failed", skills: [] })); });
           return true;
         };
-        let follow;
-        if (!read() && ctx && typeof ctx.inject === "function") follow = ctx.inject(["remote.adgcSkills"], () => { read(); });
-        return () => { live = false; if (follow && typeof follow.dispose === "function") follow.dispose(); };
-      }, [ctx, getRemote]);
+        read();
+        const stop = skillsRemote && typeof skillsRemote.subscribe === "function" ? skillsRemote.subscribe(read) : undefined;
+        return () => { live = false; if (typeof stop === "function") stop(); };
+      }, [skillsRemote]);
       return state;
     }
 
@@ -1545,7 +1456,7 @@ window.__ModuleLoader__.load({
       if (props.view === "summary") return t("desc");
       const cfg = props.cfg;
       const catalog = useCatalog(props.ctx);
-      const skillCatalog = useSkillCatalog(props.ctx, props.getSkillsRemote);
+      const skillCatalog = useSkillCatalog(props.skillsRemote);
       const [snap, setSnap] = React.useState(() => cfg.getSnapshot());
       React.useEffect(() => cfg.subscribe(() => setSnap(cfg.getSnapshot())), [cfg]);
       const [edits, setEdits] = React.useState({});
@@ -2272,7 +2183,7 @@ window.__ModuleLoader__.load({
             h("div", { style: s.headText },
               h("div", { style: s.title }, t("title")),
               h("div", { style: s.desc }, t("desc"))))),
-        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx, updateRemote: props.updateRemote, getSkillsRemote: props.getSkillsRemote }) : h("div", { style: s.note }, t("unavailable")),
+        props.cfg ? h(ConfigCard, { t, cfg: props.cfg, ctx: props.ctx, updateRemote: props.updateRemote, skillsRemote: props.skillsRemote }) : h("div", { style: s.note }, t("unavailable")),
         props.cleanupRemote ? h(CleanupCard, { t, cleanupRemote: props.cleanupRemote }) : null,
         props.healthRemote ? h(HealthCard, { t, healthRemote: props.healthRemote, findings: props.findings }) : null);
     }
@@ -3637,89 +3548,11 @@ window.__ModuleLoader__.load({
           throw error;
         }
       }, "dsh-adg-compact: dictionaries");
-      // The update namespace is a self-mount: reading it off the guarded remote
-      // proxy before it is mounted throws ("without inject") and would blank the
-      // whole settings section. So mount it, then re-enter through ctx.inject to
-      // resolve the namespace, and publish the handle the settings card follows.
-      // A Host without the client gateway keeps the handle empty; the page is
-      // unaffected.
-      let updateRemote;
-      const updateListeners = new Set();
-      const publishUpdateRemote = (next) => {
-        updateRemote = next;
-        for (const listener of updateListeners) listener();
-      };
-      const updateHandle = {
-        get: () => updateRemote,
-        subscribe: (listener) => { updateListeners.add(listener); return () => updateListeners.delete(listener); },
-      };
-      // The cleanup panel follows a handle of the same shape; the namespace may be
-      // absent on a Host without the gateway, in which case the panel renders nothing.
-      let cleanupRemote;
-      const cleanupListeners = new Set();
-      const publishCleanupRemote = (next) => {
-        cleanupRemote = next;
-        for (const listener of cleanupListeners) listener();
-      };
-      const cleanupHandle = {
-        get: () => cleanupRemote,
-        subscribe: (listener) => { cleanupListeners.add(listener); return () => cleanupListeners.delete(listener); },
-      };
-      // The health check follows the same handle shape: the settings panel runs the
-      // full check, the dock reads the cached snapshot. A Host without the gateway
-      // publishes nothing and both surfaces stay empty.
-      let healthRemote;
-      const healthListeners = new Set();
-      const publishHealthRemote = (next) => {
-        healthRemote = next;
-        for (const listener of healthListeners) listener();
-      };
-      const healthHandle = {
-        get: () => healthRemote,
-        subscribe: (listener) => { healthListeners.add(listener); return () => healthListeners.delete(listener); },
-      };
-      // The banner's channel, read off the same handle the card follows. A read
-      // before the namespace exists throws "without inject" and would blank the
-      // composer row, so it stays empty until the mount resolves.
-      let newsRemote;
-      let statsRemote;
-      let idleRemote;
-      let skillsRemote;
-      let skillMuteRemote;
-      // A Remote call answers with an envelope: {ok:true, value} or {ok:false, error}.
-      // The table lives in .value - reading it one level too high is how the banner
-      // first shipped invisible.
-      const latest = async () => {
-        if (!newsRemote || typeof newsRemote.latest !== "function") return null;
-        try { return newsTableOf(await newsRemote.latest()); } catch (error) { return null; }
-      };
-      const latestStats = async () => {
-        if (!statsRemote || typeof statsRemote.latest !== "function") return null;
-        try { return statsTableOf(await statsRemote.latest()); } catch (error) { return null; }
-      };
-      const latestIdle = async () => {
-        if (!idleRemote || typeof idleRemote.latest !== "function") return null;
-        try { return idleTableOf(await idleRemote.latest()); } catch (error) { return null; }
-      };
-      const dismissIdle = async (sessionId) => {
-        if (!idleRemote || typeof idleRemote.dismiss !== "function") return false;
-        try { const answer = await idleRemote.dismiss(sessionId); return !!(answer && answer.ok === true && answer.value === true); } catch (error) { return false; }
-      };
-      // The ledger's three calls. A failure is null, never an empty plan: the panel
-      // keeps whatever it had rather than painting "nothing loaded" over a
-      // working list.
-      const readSkillMute = async (sessionId) => {
-        if (!skillMuteRemote || typeof skillMuteRemote.plan !== "function") return null;
-        try { return mutePlanOf(await skillMuteRemote.plan(sessionId)); } catch (error) { return null; }
-      };
-      const writeSkillMute = async (sessionId, name, muted) => {
-        if (!skillMuteRemote || typeof skillMuteRemote.mute !== "function") return null;
-        try { return mutePlanOf(await skillMuteRemote.mute(sessionId, name, muted === true)); } catch (error) { return null; }
-      };
-      const clearSkillMutes = async (sessionId) => {
-        if (!skillMuteRemote || typeof skillMuteRemote.clear !== "function") return null;
-        try { return mutePlanOf(await skillMuteRemote.clear(sessionId)); } catch (error) { return null; }
-      };
+      // A Remote namespace is mounted by this plugin's own apply; the guarded
+      // proxy cannot be read before it is injected. One seat per row of the
+      // REMOTE_SEATS table: every surface follows the same handle shape, and a
+      // namespace the Host cannot serve never holds its peers back.
+      const seats = Object.fromEntries(Object.keys(REMOTE_SEATS).map((name) => [name, createRemoteSeat(name)]));
       ctx.effect(() => {
         let disposed = false;
         let teardown;
@@ -3736,51 +3569,16 @@ window.__ModuleLoader__.load({
             seams.mountError = "ctx.inject: absent";
             return;
           }
-          // One inject per namespace, not one for all: a namespace the Host cannot
-          // serve must not hold the others back. Each also records whether it resolved,
-          // which is the browser's own answer to "can this page call that service".
-          const followUpdate = ctx.inject(["remote.adgcUpdate"], (scope) => {
-            publishUpdateRemote(scope.remote.adgcUpdate);
-            seams.remotes.adgcUpdate = true;
-            return () => { publishUpdateRemote(undefined); seams.remotes.adgcUpdate = false; };
-          });
-          const followNews = ctx.inject(["remote.adgcNews"], (scope) => {
-            newsRemote = scope.remote.adgcNews;
-            seams.remotes.adgcNews = true;
-            return () => { newsRemote = undefined; seams.remotes.adgcNews = false; };
-          });
-          const followStats = ctx.inject(["remote.adgcStats"], (scope) => {
-            statsRemote = scope.remote.adgcStats;
-            seams.remotes.adgcStats = true;
-            return () => { statsRemote = undefined; seams.remotes.adgcStats = false; };
-          });
-          const followIdle = ctx.inject(["remote.adgcIdle"], (scope) => {
-            idleRemote = scope.remote.adgcIdle;
-            seams.remotes.adgcIdle = true;
-            return () => { idleRemote = undefined; seams.remotes.adgcIdle = false; };
-          });
-          const followCleanup = ctx.inject(["remote.adgcCleanup"], (scope) => {
-            publishCleanupRemote(scope.remote.adgcCleanup);
-            seams.remotes.adgcCleanup = true;
-            return () => { publishCleanupRemote(undefined); seams.remotes.adgcCleanup = false; };
-          });
-          const followHealth = ctx.inject(["remote.adgcHealth"], (scope) => {
-            publishHealthRemote(scope.remote.adgcHealth);
-            seams.remotes.adgcHealth = true;
-            return () => { publishHealthRemote(undefined); seams.remotes.adgcHealth = false; };
-          });
-          const followSkills = ctx.inject(["remote.adgcSkills"], (scope) => {
-            skillsRemote = scope.remote.adgcSkills;
-            seams.remotes.adgcSkills = true;
-            return () => { skillsRemote = undefined; seams.remotes.adgcSkills = false; };
-          });
-          const followSkillMute = ctx.inject(["remote.adgcSkillMute"], (scope) => {
-            skillMuteRemote = scope.remote.adgcSkillMute;
-            seams.remotes.adgcSkillMute = true;
-            return () => { skillMuteRemote = undefined; seams.remotes.adgcSkillMute = false; };
-          });
+          // One inject per namespace: the seat table also drives the inject list,
+          // so no namespace can be forgotten and the health report records exactly
+          // what resolved.
+          const follows = Object.keys(REMOTE_SEATS).map((name) => ctx.inject(["remote." + name], (scope) => {
+            seats[name].attach(scope.remote[name]);
+            seams.remotes[name] = true;
+            return () => { seats[name].attach(undefined); seams.remotes[name] = false; };
+          }));
           teardown = () => {
-            for (const follow of [followUpdate, followNews, followStats, followCleanup, followHealth, followIdle, followSkills, followSkillMute]) {
+            for (const follow of follows) {
               try { if (follow && typeof follow.dispose === "function") follow.dispose(); } catch (error) { void error; }
             }
             unmount();
@@ -3801,15 +3599,15 @@ window.__ModuleLoader__.load({
       seams.configForms = Boolean(cfg) && typeof cfg === "object";
       // The plugin row in 内置插件: its title opens this form as a page.
       ctx.effect(
-        () => ctx.slots.inject("plugins.row.config", track("plugins.row.config#" + NS + "#" + NS, () => ctx.slots.register({ name: "plugins.row.config", key: NS + "#" + NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, ConfigCard))),
+        () => ctx.slots.inject("plugins.row.config", track("plugins.row.config#" + NS + "#" + NS, () => ctx.slots.register({ name: "plugins.row.config", key: NS + "#" + NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: seats.adgcUpdate, skillsRemote: seats.adgcSkills }) }, ConfigCard))),
         "dsh-adg-compact: row config");
       ctx.effect(
-        () => ctx.configForms.whileServed([NS], () => ctx.slots.inject("plugins.bundle.config", track("plugins.bundle.config#" + NS, () => ctx.slots.register({ name: "plugins.bundle.config", key: NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: updateHandle }) }, ConfigCard)))),
+        () => ctx.configForms.whileServed([NS], () => ctx.slots.inject("plugins.bundle.config", track("plugins.bundle.config#" + NS, () => ctx.slots.register({ name: "plugins.bundle.config", key: NS, locale: NS, inject: () => ({ cfg, ctx, updateRemote: seats.adgcUpdate, skillsRemote: seats.adgcSkills }) }, ConfigCard)))),
         "dsh-adg-compact: bundle config");
       // And its own entry in the settings sidebar, so it can be found without
       // knowing which bundle it arrived in.
       ctx.effect(
-        () => ctx.slots.inject("settings.section", track("settings.section#" + NS, () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: updateHandle, cleanupRemote: cleanupHandle, healthRemote: healthHandle, findings, getSkillsRemote: () => skillsRemote }) }, (props) => h(SettingsPage, Object.assign({ t }, props))))),
+        () => ctx.slots.inject("settings.section", track("settings.section#" + NS, () => ctx.slots.register({ name: "settings.section", id: NS, order: 130, locale: NS, label: () => t("nav"), inject: () => ({ cfg, ctx, updateRemote: seats.adgcUpdate, cleanupRemote: seats.adgcCleanup, healthRemote: seats.adgcHealth, findings, skillsRemote: seats.adgcSkills }) }, (props) => h(SettingsPage, Object.assign({ t }, props))))),
         "dsh-adg-compact: settings section");
       ctx.effect(
         () => ctx.slots.inject("settings.section.icon", track("settings.section.icon#" + NS, () => ctx.slots.register({ name: "settings.section.icon", id: NS }, CompactIcon))),
@@ -3817,33 +3615,33 @@ window.__ModuleLoader__.load({
       // The fold banner: full width, directly above the composer card. It renders
       // nothing until this Session has a fold to talk about.
       ctx.effect(
-        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-fold", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-fold", order: 10, locale: NS, inject: () => ({ latest }) }, FoldNewsDock))),
+        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-fold", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-fold", order: 10, locale: NS, inject: () => ({ latest: seats.adgcNews.latest }) }, FoldNewsDock))),
         "dsh-adg-compact: fold news dock");
       // And, in the same slot, the one line that says nothing here can work yet. It
       // sits above the fold banner (order 5): "no kernel" outranks "a fold is
       // running" - the second cannot happen while the first is true.
       ctx.effect(
-        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-kernel", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-kernel", order: 5, locale: NS, inject: () => ({ updateRemote: updateHandle }) }, KernelDock))),
+        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-kernel", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-kernel", order: 5, locale: NS, inject: () => ({ updateRemote: seats.adgcUpdate }) }, KernelDock))),
         "dsh-adg-compact: kernel dock");
       // The health row: between the kernel row and the fold banner, because it is a
       // narrower statement than "no kernel" (that one has its own row) and a louder
       // one than "a fold is running". It renders only when a core check is failed.
       ctx.effect(
-        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-health", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-health", order: 6, locale: NS, inject: () => ({ healthRemote: healthHandle }) }, HealthDock))),
+        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-health", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-health", order: 6, locale: NS, inject: () => ({ healthRemote: seats.adgcHealth }) }, HealthDock))),
         "dsh-adg-compact: health dock");
       // The idle-preheat cache warning: only this Session sees it, and a click on the
       // row or on its × hides it.
       ctx.effect(
-        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-idle-warning", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-idle-warning", order: 7, locale: NS, inject: () => ({ latest: latestIdle, dismiss: dismissIdle }) }, IdleWarningDock))),
+        () => ctx.slots.inject("conversation.input.dock", track("conversation.input.dock#adgc-idle-warning", () => ctx.slots.register({ name: "conversation.input.dock", id: "adgc-idle-warning", order: 7, locale: NS, inject: () => ({ latest: seats.adgcIdle.latest, dismiss: seats.adgcIdle.dismiss }) }, IdleWarningDock))),
         "dsh-adg-compact: idle warning dock");
       // The session ledger in the composer's statistics row: after the usage pill
       // (order 1), before the context ring the bar appends after this list.
       ctx.effect(
-        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: latestStats, plan: readSkillMute, mute: writeSkillMute, clear: clearSkillMutes }) }, SessionStatsDock))),
+        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: seats.adgcStats.latest, plan: seats.adgcSkillMute.plan, mute: seats.adgcSkillMute.mute, clear: seats.adgcSkillMute.clear }) }, SessionStatsDock))),
         "dsh-adg-compact: session stats dock");
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, mutePlanOf, skillMuteRows, skillMuteStateLabel, skillMuteSpot, SKILL_MUTE_WIDTH, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, useSkillCatalog };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, REMOTE_SEATS, createRemoteSeat, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, mutePlanOf, skillMuteRows, skillMuteStateLabel, skillMuteSpot, SKILL_MUTE_WIDTH, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, useSkillCatalog };
   },
 });
