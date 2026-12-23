@@ -1,6 +1,6 @@
 ---
 kind: knowledge
-status: tentative
+status: confirmed
 topic: architecture
 sources: "2026-12-22 架构评审（/improve-codebase-architecture）：三个只读子代理勘察 plugin/index.js、plugin/client.js、plugin/lib 服务模块，主线程复核关键断言；报告落在 OS 临时目录 architecture-review-20261222-1832.html；历史对照 git 7dcfca4 与 79edee0"
 updated: 2026-12-23
