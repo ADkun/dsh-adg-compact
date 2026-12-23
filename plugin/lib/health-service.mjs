@@ -18,6 +18,7 @@
 import { existsSync } from 'node:fs'
 
 import { HEALTH_SERVICE_KEY, mergedSnapshot, parseFindings, renderReport, summarize, writeReport } from './health.mjs'
+import { defineRemoteService } from './remote-service.mjs'
 import { bundleSource } from './update-service.mjs'
 import { isMaintainerInstall } from './update.mjs'
 
@@ -55,7 +56,6 @@ class HealthService {
     this.hostSnapshot = initial && typeof initial === 'object' ? initial : null
     this.findings = undefined
     this.merged = null
-    this.typertRemote = Object.freeze({ service: this, serviceKey: HEALTH_SERVICE_KEY, namespace: HEALTH_SERVICE_KEY })
   }
 
   /** The last conclusion held in memory; the dock's 30s poll reads exactly this. */
@@ -123,37 +123,9 @@ class HealthService {
   }
 }
 
-// The Gateway reads this descriptor off the prototype's own property; writing it
-// by hand keeps the service usable from plain JavaScript (see update-service.mjs).
-Object.defineProperty(HealthService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
-  configurable: true,
-  value: Object.freeze({
-    version: 1,
-    methods: Object.freeze([
-      Object.freeze({ method: 'snapshot', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'refresh', invocation: Object.freeze({ kind: 'direct' }) }),
-    ]),
-  }),
+export const registerHealthService = defineRemoteService({
+  key: HEALTH_SERVICE_KEY,
+  Service: HealthService,
+  methods: ['snapshot', 'refresh'],
+  build: (options, ctx) => new HealthService(Object.assign({}, options, { ctx })),
 })
-
-/**
- * Register the service on this plugin's context.
- *
- * @returns a disposer; the service leaves with the plugin fiber. A Host without a
- * Gateway keeps the fold and the checks simply have nobody to answer to.
- */
-export function registerHealthService(ctx, { health, packageDir, reportPath, log, onResult, initial }) {
-  const report = typeof onResult === 'function' ? onResult : () => {}
-  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
-  const service = new HealthService({ health, packageDir, reportPath, ctx, log, initial })
-  try {
-    const dispose = ctx.provide(HEALTH_SERVICE_KEY, service)
-    report(true)
-    return dispose
-  } catch (error) {
-    const text = message(error)
-    if (typeof log === 'function') log('health service not registered: ' + text)
-    report(false, text)
-    return () => {}
-  }
-}

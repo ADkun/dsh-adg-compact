@@ -13,6 +13,8 @@
  * never empties the panel.
  */
 
+import { defineRemoteService } from './remote-service.mjs'
+
 export const SKILL_MUTE_SERVICE_KEY = 'adgcSkillMute'
 
 const message = (error) => (error && error.message ? error.message : String(error))
@@ -160,7 +162,6 @@ class SkillMuteService {
     this.mutes = mutes
     this.planOf = plan
     this.log = log
-    this.typertRemote = Object.freeze({ service: this, serviceKey: SKILL_MUTE_SERVICE_KEY, namespace: SKILL_MUTE_SERVICE_KEY })
   }
 
   /** The live Session object: the plan scans its log, and the browser only sends an id. */
@@ -210,32 +211,9 @@ class SkillMuteService {
   }
 }
 
-// The Gateway derives a method's arguments from its own declaration, so the names
-// here are the wire: the browser sends sessionId / name / muted.
-Object.defineProperty(SkillMuteService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
-  configurable: true,
-  value: Object.freeze({
-    version: 1,
-    methods: Object.freeze([
-      Object.freeze({ method: 'plan', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'mute', invocation: Object.freeze({ kind: 'direct' }) }),
-      Object.freeze({ method: 'clear', invocation: Object.freeze({ kind: 'direct' }) }),
-    ]),
-  }),
+export const registerSkillMuteService = defineRemoteService({
+  key: SKILL_MUTE_SERVICE_KEY,
+  Service: SkillMuteService,
+  methods: ['plan', 'mute', 'clear'],
+  build: ({ sessions, mutes, plan, log }) => new SkillMuteService({ sessions, mutes, plan, log }),
 })
-
-export function registerSkillMuteService(ctx, { sessions, mutes, plan, log, onResult }) {
-  const report = typeof onResult === 'function' ? onResult : () => {}
-  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
-  const service = new SkillMuteService({ sessions, mutes, plan, log })
-  try {
-    const dispose = ctx.provide(SKILL_MUTE_SERVICE_KEY, service)
-    report(true)
-    return dispose
-  } catch (error) {
-    const text = error instanceof Error ? error.message : String(error)
-    log('skill mute service not registered: ' + text)
-    report(false, text)
-    return () => {}
-  }
-}

@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  SELF_KIND, SKILL_SOURCE_FORM, nameFromContent, loadsOfEvent, extractSkillLoads,
-  activeSkills, selectSkills, presentSkillNames, skillMessage, latestSummary, eventsInRange,
+  SKILL_SOURCE_FORM, nameFromContent, extractSkillLoads,
+  activeSkills, selectSkills, presentSkillNames, skillMessage,
   createSkillReinject, REINJECT_FRAMING, parseBlocklist,
 } from '../lib/skill-reinject.mjs'
+import { SELF_KIND, latestSummary, eventsInRange } from '../lib/session-log.mjs'
 
 const block = (name, body) => '<skill_content name="' + name + '">\n<skill_instructions>\n' + body + '\n</skill_instructions>\n</skill_content>'
 const userSkill = (name, body, seq = 0) => ({ type: 'user/message', seq, data: { role: 'user', id: 'u' + seq, content: [{ type: 'text', text: block(name, body) }], source: { kind: 'skill-invocation', name, form: 'instructions' } } })

@@ -363,7 +363,7 @@ export async function apply(ctx, config) {
       log,
       binary: chosenKernel,
       restartKernel: () => kernel.restart(),
-      onResult: (ok, error) => health.remote(UPDATE_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+      onResult: health.onProvide(UPDATE_SERVICE_KEY),
     }),
     NS + ': update service',
   )
@@ -374,7 +374,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerNewsService(ctx, {
     news,
     log,
-    onResult: (ok, error) => health.remote(NEWS_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+    onResult: health.onProvide(NEWS_SERVICE_KEY),
   }), NS + ': news service')
 
   // The composer's ledger: per Session, how many folds landed and how much the
@@ -395,7 +395,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerStatsService(ctx, {
     stats,
     log,
-    onResult: (ok, error) => health.remote(STATS_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+    onResult: health.onProvide(STATS_SERVICE_KEY),
   }), NS + ': stats service')
 
   // The idle-preheat cache warning: persistent per Session, absent until a warm
@@ -422,7 +422,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerIdleService(ctx, {
     warnings: idleWarnings,
     log,
-    onResult: (ok, error) => health.remote(IDLE_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+    onResult: health.onProvide(IDLE_SERVICE_KEY),
   }), NS + ': idle warning service')
 
   // The cleanup panel. One action does two jobs: it drops tool-output spill older
@@ -441,7 +441,7 @@ export async function apply(ctx, config) {
   ctx.effect(() => registerCleanupService(ctx, {
     cleanup,
     log,
-    onResult: (ok, error) => health.remote(CLEANUP_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+    onResult: health.onProvide(CLEANUP_SERVICE_KEY),
   }), NS + ': cleanup service')
 
   const meter = () => ctx.get('tokenMeter')
@@ -536,7 +536,7 @@ export async function apply(ctx, config) {
     try { scanned = await scanFilesystemSkills(skillRoots()) } catch (error) { log('skill catalog (filesystem) read skipped: ' + message(error)) }
     return mergeSkillCatalog(base, scanned)
   }
-  ctx.effect(() => registerSkillsService(ctx, { read: readSkills, log, onResult: (ok, error) => health.remote(SKILLS_SERVICE_KEY, ok ? '' : (error || 'provide failed')) }), NS + ': skills service')
+  ctx.effect(() => registerSkillsService(ctx, { read: readSkills, log, onResult: health.onProvide(SKILLS_SERVICE_KEY) }), NS + ': skills service')
   // The panel's mute set: which skills THIS session re-injects nothing for. It lives
   // in its own state slot ('skills'), so a write here can never touch the stash, the
   // growth baseline or the ledger.
@@ -557,7 +557,7 @@ export async function apply(ctx, config) {
     mutes: sessionMutes,
     plan: (session, options) => skillReinject.plan(session, options),
     log,
-    onResult: (ok, error) => health.remote(SKILL_MUTE_SERVICE_KEY, ok ? '' : (error || 'provide failed')),
+    onResult: health.onProvide(SKILL_MUTE_SERVICE_KEY),
   }), NS + ': skill mute service')
   // The stash: the model's own saved text, carried back verbatim after the fold that
   // took it. It lives in its own durable state slot ('stash') so it survives a restart

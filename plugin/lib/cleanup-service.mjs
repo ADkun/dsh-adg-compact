@@ -16,6 +16,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { defineRemoteService } from './remote-service.mjs'
+
 export const CLEANUP_SERVICE_KEY = 'adgcCleanup'
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
@@ -123,7 +125,6 @@ export function createCleanupService({ run }) {
 class CleanupService {
   constructor(cleanup) {
     this.cleanup = cleanup
-    this.typertRemote = Object.freeze({ service: this, serviceKey: CLEANUP_SERVICE_KEY, namespace: CLEANUP_SERVICE_KEY })
   }
 
   /** One parameter (days) on the wire; the method signature names it for the Gateway. */
@@ -132,34 +133,9 @@ class CleanupService {
   }
 }
 
-// Same hand-written marker the news service uses: the Gateway reads it off the
-// prototype to build the src-json receiver without a decorator compiler.
-Object.defineProperty(CleanupService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
-  configurable: true,
-  value: Object.freeze({
-    version: 1,
-    methods: Object.freeze([Object.freeze({ method: 'run', invocation: Object.freeze({ kind: 'direct' }) })]),
-  }),
+export const registerCleanupService = defineRemoteService({
+  key: CLEANUP_SERVICE_KEY,
+  Service: CleanupService,
+  methods: ['run'],
+  build: ({ cleanup }) => new CleanupService(cleanup),
 })
-
-/**
- * Register the service on this plugin's context.
- *
- * @returns a disposer; the service leaves with the plugin fiber. A Host without a
- * Gateway keeps the kernel and simply never shows the cleanup panel.
- */
-export function registerCleanupService(ctx, { cleanup, log, onResult }) {
-  const report = typeof onResult === 'function' ? onResult : () => {}
-  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
-  const service = new CleanupService(cleanup)
-  try {
-    const dispose = ctx.provide(CLEANUP_SERVICE_KEY, service)
-    report(true)
-    return dispose
-  } catch (error) {
-    const text = error instanceof Error ? error.message : String(error)
-    log('cleanup service not registered: ' + text)
-    report(false, text)
-    return () => {}
-  }
-}

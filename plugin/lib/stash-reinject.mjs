@@ -20,44 +20,20 @@
  */
 import { randomUUID } from 'node:crypto'
 
+import { SELF_KIND, kindOf, latestSummarySeq, surfaceMessages } from './session-log.mjs'
+
 /** The source.form that marks a re-injected stash (its own kind, not skill-reinvoke). */
 export const STASH_SOURCE_FORM = 'stash-reinvoke'
 /** The one line that leads a carried-back stash, so the model knows why it reappeared. */
 export const STASH_LEAD = 'Important info you stashed before the fold:'
-/** Mirrors NS in index.js: the plugin namespace the injected source carries. */
-const SELF_KIND = 'dsh-adg-compact'
-
-function kindOf(source) {
-  return source ? String(source.kind || '').split('/')[0] : ''
-}
 
 function messageOf(error) {
   return error && error.message ? String(error.message) : String(error)
 }
 
-/** The seq of the nearest compaction/summary event, or undefined when none exists. */
-export function latestSummarySeq(session) {
-  if (!session || typeof session.eventAt !== 'function') return undefined
-  const end = Number(session.seq)
-  if (!Number.isFinite(end) || end <= 0) return undefined
-  for (let seq = end - 1; seq >= 0; seq -= 1) {
-    let event
-    try { event = session.eventAt(seq) } catch { event = undefined }
-    if (event && event.type === 'compaction/summary') return seq
-  }
-  return undefined
-}
-
 /** Whether a surface node already carries this stash's re-injected copy. */
 export function stashOnSurface(session, id) {
-  const nodes = session && session.surface && Array.isArray(session.surface.nodes) ? session.surface.nodes : []
-  for (const seq of nodes) {
-    let message
-    try {
-      const event = typeof session.eventAt === 'function' ? session.eventAt(seq) : undefined
-      message = event ? (typeof session.deriveEventMessage === 'function' ? session.deriveEventMessage(event) : event.data && event.data.message) : undefined
-    } catch { message = undefined }
-    if (!message) continue
+  for (const { message } of surfaceMessages(session)) {
     const src = message.source || {}
     if (kindOf(src) === SELF_KIND && src.form === STASH_SOURCE_FORM && src.id === id) return true
   }

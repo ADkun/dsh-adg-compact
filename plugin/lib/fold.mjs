@@ -7,10 +7,13 @@
  * code that decides which bytes the note replaces - so a second client of the
  * same kernel gets the same notes for free.
  *
- * Pure and dependency-free, so it can be read, tested and reused.
+ * Pure apart from one import of the session-log seam, so it can be read, tested
+ * and reused.
  */
 
 import { randomUUID } from 'node:crypto'
+
+import { eventAt } from './session-log.mjs'
 
 const CJK = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g
 const LATIN = /[A-Za-z]/g
@@ -41,12 +44,7 @@ export function readSurface(session, meter) {
   }
   const nodes = []
   for (const seq of seqs) {
-    let event
-    try {
-      event = session.eventAt(seq)
-    } catch {
-      continue
-    }
+    const event = eventAt(session, seq)
     if (!event) continue
     const message = session.deriveEventMessage(event)
     if (!message) continue
@@ -89,12 +87,7 @@ export function turnState(session) {
   const state = { openTurn: undefined, lastTurn: 0 }
   const end = typeof session.seq === 'number' ? session.seq : 0
   for (let seq = 0; seq < end; seq += 1) {
-    let event
-    try {
-      event = session.eventAt(seq)
-    } catch {
-      continue
-    }
+    const event = eventAt(session, seq)
     if (!event || !event.data) continue
     if (event.type === 'turn/start' && Number(event.data.turn) > 0) {
       state.openTurn = Number(event.data.turn)
@@ -242,13 +235,7 @@ export function idleMinutes(session) {
   if (!session || typeof session.eventAt !== 'function') return undefined
   const end = Number(session.seq)
   if (!Number.isFinite(end) || end <= 0) return undefined
-  const at = (seq) => {
-    try {
-      return session.eventAt(seq)
-    } catch {
-      return undefined
-    }
-  }
+  const at = (seq) => eventAt(session, seq)
   for (let seq = end - 1; seq >= 0 && seq >= end - IDLE_SCAN; seq -= 1) {
     const event = at(seq)
     if (!event || event.type !== 'turn/start') continue
@@ -324,12 +311,7 @@ function turnMap(session, seqs) {
   }
   let current = 0
   for (let seq = 0; seq <= last; seq += 1) {
-    let event
-    try {
-      event = session.eventAt(seq)
-    } catch {
-      continue
-    }
+    const event = eventAt(session, seq)
     if (event && event.type === 'turn/start' && event.data && Number(event.data.turn) > 0) {
       current = Number(event.data.turn)
     }

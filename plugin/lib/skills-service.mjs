@@ -1,6 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { defineRemoteService } from './remote-service.mjs'
+
 /**
  * The settings page's skill directory: every skill this Host can load, for the
  * "never re-inject" picker. Read-only, zero-argument like the news/stats tables.
@@ -54,7 +56,6 @@ export async function collectSkillCatalog(registry, cwd, log = () => {}) {
 class SkillsService {
   constructor(read) {
     this.read = read
-    this.typertRemote = Object.freeze({ service: this, serviceKey: SKILLS_SERVICE_KEY, namespace: SKILLS_SERVICE_KEY })
   }
   // One zero-argument call: the whole catalog, or an empty one. Never throws across
   // the seam - a broken directory is an empty list, not a blanked settings card.
@@ -67,28 +68,12 @@ class SkillsService {
   }
 }
 
-Object.defineProperty(SkillsService.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods', {
-  configurable: true,
-  value: Object.freeze({
-    version: 1,
-    methods: Object.freeze([Object.freeze({ method: 'list', invocation: Object.freeze({ kind: 'direct' }) })]),
-  }),
+export const registerSkillsService = defineRemoteService({
+  key: SKILLS_SERVICE_KEY,
+  Service: SkillsService,
+  methods: ['list'],
+  build: ({ read }) => new SkillsService(read),
 })
-
-export function registerSkillsService(ctx, { read, log = () => {}, onResult }) {
-  const report = typeof onResult === 'function' ? onResult : () => {}
-  if (typeof ctx.provide !== 'function') { report(false, 'ctx.provide: absent'); return () => {} }
-  try {
-    const dispose = ctx.provide(SKILLS_SERVICE_KEY, new SkillsService(read))
-    report(true)
-    return dispose
-  } catch (error) {
-    const text = error instanceof Error ? error.message : String(error)
-    log('skills service not registered: ' + text)
-    report(false, text)
-    return () => {}
-  }
-}
 /**
  * Read local SKILL.md frontmatter from the skill roots directly. This is the
  * belt-and-braces path: the SkillRegistry may register the filesystem provider

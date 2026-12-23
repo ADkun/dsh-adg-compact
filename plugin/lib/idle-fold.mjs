@@ -11,6 +11,8 @@
  * with no focus.
  */
 
+import { eventAt } from './session-log.mjs'
+
 export const CACHE_DROP_POINTS = 20
 export const CACHE_RATE_LOOKBACK = 5
 export const MAX_TIMER_MS = 2_147_483_647
@@ -54,8 +56,7 @@ export function recentCacheShares(session, { limit = CACHE_RATE_LOOKBACK, before
   let end = Number(beforeSeq)
   if (!Number.isFinite(end)) end = Number(session.seq) || 0
   for (let seq = end - 1; seq >= 0 && out.length < limit; seq -= 1) {
-    let event
-    try { event = session.eventAt(seq) } catch { continue }
+    const event = eventAt(session, seq)
     const usage = event && event.data && event.data.usage
     if (!usage) continue
     const share = cacheShare(usage)
@@ -96,8 +97,7 @@ export function lastTurnEndAt(session) {
   if (!session || typeof session.eventAt !== 'function') return null
   const end = Number(session.seq) || 0
   for (let seq = end - 1; seq >= 0; seq -= 1) {
-    let event
-    try { event = session.eventAt(seq) } catch { continue }
+    const event = eventAt(session, seq)
     if (!event) continue
     if (event.type === 'turn/start') return null
     if (event.type === 'turn/end') return Number.isFinite(Number(event.time)) ? Number(event.time) : null

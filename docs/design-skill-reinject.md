@@ -22,6 +22,7 @@ last_reviewed: 2026-12-19
 - 没有 `compaction/summary`（还没折过）就不补——原文还在。
 - 一个 fold 落在同一 pre-step 内（强制/冷折叠）也认得出：新 summary 的 `summarySeq` 比缓存新就重建（`entryFor`）。
 - 会话恢复：从日志重算（`latestSummary`），无需持久台账；粘性靠「补回的副本本身也是 surface 节点、下次折叠再被扫到再补」。
+- 日志读取原语（`eventAt` 容错、最近 summary、`shadowedSeqs` 数值 hull、`kindOf`）统一由 `plugin/lib/session-log.mjs` 提供；本模块只保留 skill 识别与选择。
 
 ## 上限与排序
 去重后的「不同 skill 个数」计数，`reinjectSkillsMax` 为 0 表示不限。超限时：**用户调用的优先、其中取最早；余下名额给模型加载的、取最新**（`selectSkills`）。类别认定：窗口内只要出现过用户 `/调用`，该 skill 就归用户类（用户的显式动作不该因模型也加载而被丢）。

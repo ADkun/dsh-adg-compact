@@ -20,6 +20,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { eventAt } from './session-log.mjs'
+
 /**
  * Where to look for the seam package, after the bare specifier fails.
  *
@@ -265,8 +267,7 @@ function findDanglingStart(session) {
   if (!session || typeof session.eventAt !== 'function' || typeof session.seq !== 'number') return undefined
   const open = new Map()
   for (let seq = 0; seq < session.seq; seq += 1) {
-    let event
-    try { event = session.eventAt(seq) } catch { continue }
+    const event = eventAt(session, seq)
     if (!event) continue
     if (event.type === 'compaction/start') open.set(event.data && event.data.compactionId, seq)
     else if (event.type === 'compaction/end') open.delete(event.data && event.data.compactionId)

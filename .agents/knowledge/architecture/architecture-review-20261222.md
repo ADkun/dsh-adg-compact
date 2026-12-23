@@ -18,5 +18,5 @@ updated: 2026-12-23
 - 仓库没有 glossary.md，也没有 docs/adr/；命名概念若要沉淀需新建 glossary.md（用户选定候选后再做）。
 
 ## 实施状态（2026-12-23）
-- 已落地 6/8：c1 一道折叠门（c553e32）、c2 一个 state 槽存储（2c7f3c8）、c4 客户端一个命名空间只写一次（b64de33）、c5 一条提示条（fcd1d0e + a5ec368）、c6 plan 请求归 plan.mjs（ae592e4）、c8 健康清单期望与探针合成一份（753f6ef）。
-- 未开工 2/8：c3 Remote 服务接缝、c7 会话日志读取成一道缝。证据：plugin/lib 无 remote-service.mjs；plugin/index.js 仍有 7 处 onResult 包装；skill-reinject.mjs 与 stash-reinject.mjs 各有一份 kindOf / SELF_KIND，fold.mjs、idle-fold.mjs、compaction-engine.mjs、skill-reinject.mjs 各扫一份 eventAt。
+- 已落地 8/8：c1 一道折叠门（c553e32）、c2 一个 state 槽存储（2c7f3c8）、c4 客户端一个命名空间只写一次（b64de33）、c5 一条提示条（fcd1d0e + a5ec368）、c6 plan 请求归 plan.mjs（ae592e4）、c8 健康清单期望与探针合成一份（753f6ef）、c3 Remote 服务接缝（remote-service.mjs + 八个服务模块）、c7 会话日志读取成一道缝（session-log.mjs + 五个读取方）。
+- 未开工：无。

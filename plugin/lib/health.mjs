@@ -524,6 +524,11 @@ export function createHealth(options = {}) {
     state.remotes.set(String(key), error ? String(error) : '')
   }
 
+  /** The one report callback a Remote registration needs: errors are evidence, not a second shape. */
+  function onProvide(key) {
+    return (ok, error) => remote(key, ok ? '' : (error || 'provide failed'))
+  }
+
   function compaction(value) {
     const next = value && typeof value === 'object' ? value : {}
     state.compaction = {
@@ -812,6 +817,7 @@ export function createHealth(options = {}) {
     commandsInjected,
     command,
     remote,
+    onProvide,
     compaction,
     touch,
     light,

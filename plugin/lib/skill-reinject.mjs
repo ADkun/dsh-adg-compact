@@ -30,8 +30,10 @@
  */
 import { randomUUID } from 'node:crypto'
 
-/** The plugin namespace; mirrors NS in index.js (the injected source kind). */
-export const SELF_KIND = 'dsh-adg-compact'
+import {
+  SELF_KIND, eventAt, kindOf, latestSummary, messageOfEvent, readEvent, shadowedEvents, shadowedSeqsOf,
+} from './session-log.mjs'
+
 /** The source.form that marks a re-injected skill message (distinct from reminders). */
 export const SKILL_SOURCE_FORM = 'skill-reinvoke'
 
@@ -58,10 +60,6 @@ export function parseBlocklist(value) {
 function stripFraming(text) {
   const prefix = REINJECT_FRAMING + '\n\n'
   return text.indexOf(prefix) === 0 ? text.slice(prefix.length) : text
-}
-
-function kindOf(source) {
-  return source ? String(source.kind || '').split('/')[0] : ''
 }
 
 function textOf(blocks) {
@@ -202,13 +200,7 @@ export function presentSkillNames(session, decision, want) {
   const nodes = session && session.surface && Array.isArray(session.surface.nodes) ? session.surface.nodes : []
   for (const seq of nodes) {
     if (complete()) break
-    let message
-    try {
-      const event = session.eventAt(seq)
-      message = event ? session.deriveEventMessage(event) : undefined
-    } catch {
-      message = undefined
-    }
+    const message = messageOfEvent(session, eventAt(session, seq))
     if (!message) continue
     const src = message.source || {}
     const kind = kindOf(src)
@@ -239,79 +231,6 @@ export function skillMessage(skill, framing) {
     content: [{ type: 'text', text }],
     source: { kind: SELF_KIND, form: SKILL_SOURCE_FORM, name: skill.name, category: skill.category },
   }
-}
-
-/**
- * The shadowed seqs a summary lists, or null when the log does not carry them.
- *
- * shadowedRange is ordered by surface POSITION, not numeric seq: a landed
- * replacement leaves a fresh high-seq note at an older position, so start can
- * exceed end and the two endpoints do not bound every shadowed seq. shadowedSeqs
- * is the explicit list of what the fold removed; it is the faithful record.
- */
-function shadowedSeqsOf(data) {
-  const seqs = data && data.shadowedSeqs
-  if (!Array.isArray(seqs)) return null
-  const out = []
-  for (const s of seqs) {
-    const n = Number(s)
-    if (Number.isFinite(n)) out.push(n)
-  }
-  return out.length ? out : null
-}
-
-/** The nearest compaction/summary event and the seq range it shadowed, or undefined. */
-export function latestSummary(session) {
-  if (!session || typeof session.eventAt !== 'function') return undefined
-  const end = Number(session.seq)
-  if (!Number.isFinite(end) || end <= 0) return undefined
-  for (let seq = end - 1; seq >= 0; seq -= 1) {
-    let event
-    try {
-      event = session.eventAt(seq)
-    } catch {
-      event = undefined
-    }
-    if (!event || event.type !== 'compaction/summary') continue
-    const range = event.data && event.data.shadowedRange
-    if (!range || !Number.isFinite(Number(range.start)) || !Number.isFinite(Number(range.end))) return undefined
-    return { event, seq, start: Number(range.start), end: Number(range.end), seqs: shadowedSeqsOf(event.data), compactionId: event.data.compactionId }
-  }
-  return undefined
-}
-
-/** Gather the events in [start, end] by seq (each tagged with its seq for ordering). */
-export function eventsInRange(session, start, end) {
-  const out = []
-  for (let seq = start; seq <= end; seq += 1) {
-    let event
-    try {
-      event = session.eventAt(seq)
-    } catch {
-      event = undefined
-    }
-    if (event) out.push(event.seq === undefined ? { ...event, seq } : event)
-  }
-  return out
-}
-
-/**
- * The raw events a summary shadowed, by NUMERIC seq hull.
- *
- * shadowedSeqs lists the surface nodes the fold removed, but their seqs are not a
- * numeric interval: a landed replacement leaves a high-seq note at an older
- * position, so shadowedRange's start/end are position-ordered (start may exceed
- * end) and do not bound every removed seq. Take the hull of the listed seqs and
- * scan every event in it, so nested, non-surface events (tool/ptc-dispatch, a
- * classic skill tool/result) are caught too. Fall back to the range hull when the
- * log carries no shadowedSeqs.
- */
-function shadowedEvents(session, entry) {
-  const seqs = Array.isArray(entry.seqs) && entry.seqs.length ? entry.seqs : null
-  const lo = seqs ? Math.min(...seqs) : Math.min(Number(entry.start), Number(entry.end))
-  const hi = seqs ? Math.max(...seqs) : Math.max(Number(entry.start), Number(entry.end))
-  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return []
-  return eventsInRange(session, lo, hi)
 }
 
 /**
@@ -360,12 +279,7 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
       // Only events appended since the last check can hold a new summary - probe just those.
       const from = Math.min(entry.scannedTo, end)
       for (let seq = end - 1; seq >= from; seq -= 1) {
-        let event
-        try {
-          event = session.eventAt(seq)
-        } catch {
-          event = undefined
-        }
+        const { event } = readEvent(session, seq)
         if (event && event.type === 'compaction/summary') {
           entry = undefined
           break
@@ -433,10 +347,8 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
     if (!Number.isFinite(end) || end <= 0) return [...pool.byName.values()]
     const from = Math.min(pool.scannedTo, end)
     for (let seq = from; seq < end; seq += 1) {
-      let event
-      try {
-        event = session.eventAt(seq)
-      } catch (error) {
+      const { event, error } = readEvent(session, seq)
+      if (error) {
         // A throw is not the empty gap eventAt answers with undefined. Stop before the
         // seq we could not read and leave scannedTo there, so the next call rescans it.
         // If we stepped over it and pushed scannedTo past, a load that threw once would
