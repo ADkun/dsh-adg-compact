@@ -180,23 +180,26 @@ test('one host-service table feeds the probe and its prose, and the probe roster
 // ------------------------------------------------------------- version math
 
 test('a host inside engines.dsh but past the tested release is unverified, not a failure', () => {
-  const range = '>=0.2.2-rc.1 <0.4.0-0'
+  const range = '>=0.2.2-rc.1 <0.5.0-0'
   assert.equal(satisfiesRange('0.2.2-rc.5', range), true)
   assert.equal(satisfiesRange('0.2.3', range), true)
   assert.equal(satisfiesRange('0.3.0-rc.1', range), true)
-  assert.equal(satisfiesRange('0.4.0', range), false)
+  assert.equal(satisfiesRange('0.4.0-alpha.1', range), true)
+  assert.equal(satisfiesRange('0.4.0', range), true)
+  assert.equal(satisfiesRange('0.5.0-alpha.1', range), false)
   assert.equal(satisfiesRange('0.2.2-rc.0', range), false)
   assert.equal(satisfiesRange('0.2.2-rc.5', 'not a range'), undefined)
 
+  const escaped = TESTED_DSH.replace(/\./g, '\\.')
   const same = judgeHostVersion({ host: TESTED_DSH, range })
   assert.equal(same.status, 'ok')
-  assert.match(same.detail, /tested 0\.3\.0-rc\.2/)
+  assert.match(same.detail, new RegExp('tested ' + escaped))
 
-  const newer = judgeHostVersion({ host: '0.3.2-rc.2', range })
+  const newer = judgeHostVersion({ host: '0.4.0-beta.1', range })
   assert.equal(newer.status, 'unverified')
-  assert.match(newer.detail, /host 0\.3\.2-rc\.2 · tested 0\.3\.0-rc\.2/)
+  assert.match(newer.detail, new RegExp('host 0\\.4\\.0-beta\\.1 · tested ' + escaped))
 
-  const outside = judgeHostVersion({ host: '0.4.0', range })
+  const outside = judgeHostVersion({ host: '0.5.0', range })
   assert.equal(outside.status, 'degraded')
 
   const unreadable = judgeHostVersion({ host: '', range })
