@@ -2574,6 +2574,13 @@ test('every dock polls through the one poller, so the hidden-page guard has one 
   assert.equal((source.match(/useRemotePoll\(\{/g) || []).length, 5, 'all five docks poll through it')
 })
 
+test('one NoticeRow is the only notice row, so the role, the live region and the I61 rule have one home', () => {
+  // Four views hand-wrote the same row: role=status, aria-live, the tinted icon, the
+  // cross, and each its own version of the I61 rule. They all call NoticeRow now.
+  assert.equal((source.match(/"aria-live": "polite"/g) || []).length, 1, 'one live region, in the one NoticeRow')
+  assert.equal((source.match(/NoticeRow\(/g) || []).length, 5, 'one definition and four callers')
+})
+
 test('the skill blocklist reads a comma list and pins a name the catalog no longer lists', () => {
   const client = loadClient()
   assert.equal(client.splitBlocklistNames(' bro , grill-me , BRO ').join(' '), 'bro grill-me')
@@ -3169,7 +3176,6 @@ test('with no DOM the panel is still a sibling of the strip, never its child', a
   assert.equal(mount.tree.children[0], openStrip)
   assert.equal(mount.tree.children[1], dialog)
 })
-
 
 
 

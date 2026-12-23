@@ -2127,16 +2127,17 @@ window.__ModuleLoader__.load({
       // The cross and the body are one dismissal (I61): same guarded closer when the
       // row brought one, the caller's own otherwise (a bare render in a test).
       const cross = row.close || props.onClose;
-      return h("div", Object.assign({
-        role: "status",
-        "aria-live": "polite",
-        "data-adgc-health": "failed",
+      return NoticeRow({
+        tint,
+        iconStyle: n.alertIcon,
+        text: view.text,
         title: view.text,
-        style: Object.assign({}, n.root, n.alert, { borderColor: tint }, row.style),
-      }, rowHandlers(row)),
-        h("span", { style: Object.assign({}, n.alertIcon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
-        h("span", { style: n.text }, view.text),
-        h("button", { type: "button", "aria-label": props.dismissLabel, title: props.dismissLabel, onClick: cross, style: n.close }, "×"));
+        style: Object.assign({}, n.root, n.alert, { borderColor: tint }),
+        attrs: { "data-adgc-health": "failed" },
+        row,
+        closeLabel: props.dismissLabel,
+        onClose: cross,
+      });
     }
 
     /**
@@ -2526,6 +2527,32 @@ window.__ModuleLoader__.load({
       return out;
     }
 
+    /**
+     * One notice row: role=status, a live region, the tinted icon, the sentence and
+     * the cross are written once here. I61 rides along: a row without an action
+     * button is the whole target (its `row` handlers); a row with one keeps only its
+     * two exits, because its body sits beside a button that means something else.
+     * `attrs` is the row's own data-* hook, `extra` the bits between the sentence and
+     * the cross (chip, elapsed), and `action` the optional button.
+     */
+    function NoticeRow(props) {
+      const row = props.action ? {} : props.row || {};
+      const kids = [
+        h("span", { style: Object.assign({}, props.iconStyle, { color: props.tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
+        h("span", Object.assign({ style: props.textStyle || n.text }, props.textTitle === undefined ? null : { title: props.textTitle }), props.text),
+      ];
+      if (props.extra) kids.push(...props.extra);
+      if (props.action) kids.push(props.action);
+      kids.push(h("button", { type: "button", "aria-label": props.closeLabel, title: props.closeLabel, onClick: props.onClose, style: n.close }, "×"));
+      return h("div", Object.assign({
+        role: "status",
+        "aria-live": "polite",
+      }, props.attrs, {
+        title: props.title,
+        style: Object.assign({}, props.style, row.style),
+      }, rowHandlers(row)), ...kids);
+    }
+
     /** 34k / 1.2M: a token count read in one glance. */
     function fmtTokens(value) {
       const total = Number(value) || 0;
@@ -2769,18 +2796,21 @@ window.__ModuleLoader__.load({
       const chipTint = view.chip && view.chip.tone === "hit"
         ? "var(--dsw-alias-state-success-primary)"
         : "var(--dsw-alias-label-tertiary)";
-      return h("div", Object.assign({
-        role: "status",
-        "aria-live": "polite",
-        "data-adgc-news": view.tone,
+      return NoticeRow({
+        tint,
+        iconStyle: n.icon,
+        text: view.text,
         title: view.title || undefined,
-        style: Object.assign({}, n.root, { borderLeftColor: tint, opacity: props.opacity, transition: props.transition }, row.style),
-      }, rowHandlers(row)),
-        h("span", { style: Object.assign({}, n.icon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
-        h("span", { style: n.text }, view.text),
-        view.chip ? h("span", { style: Object.assign({}, n.chip, { color: chipTint }) }, view.chip.text) : null,
-        view.elapsed === null ? null : h("span", { style: n.tick, "aria-hidden": true }, t("newsElapsed").replace("{sec}", String(view.elapsed))),
-        h("button", { type: "button", "aria-label": t("newsDismiss"), title: t("newsDismiss"), onClick: cross, style: n.close }, "×"));
+        style: Object.assign({}, n.root, { borderLeftColor: tint, opacity: props.opacity, transition: props.transition }),
+        attrs: { "data-adgc-news": view.tone },
+        row,
+        extra: [
+          view.chip ? h("span", { style: Object.assign({}, n.chip, { color: chipTint }) }, view.chip.text) : null,
+          view.elapsed === null ? null : h("span", { style: n.tick, "aria-hidden": true }, t("newsElapsed").replace("{sec}", String(view.elapsed))),
+        ],
+        closeLabel: t("newsDismiss"),
+        onClose: cross,
+      });
     }
 
     /**
@@ -3008,22 +3038,25 @@ window.__ModuleLoader__.load({
       // three in the input dock (I61) and its body puts it away. A line with a button
       // keeps its two exits (R26): a body that closed it would sit right beside the
       // button that means something else.
-      const row = view.label === null ? props.row || {} : {};
-      return h("div", Object.assign({
-        role: "status",
-        "aria-live": "polite",
-        "data-adgc-kernel": view.phase,
-        style: Object.assign({}, n.root, n.alert, { borderColor: tint }, view.wrap ? n.alertTall : null, row.style),
-      }, rowHandlers(row)),
-        h("span", { style: Object.assign({}, n.alertIcon, { color: tint }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
-        h("span", { style: Object.assign({}, n.text, view.wrap ? n.textTall : null), title: view.text }, view.text),
-        view.label === null ? null : h("button", {
-          type: "button",
-          disabled: view.busy === true,
-          onClick: props.onAction,
-          style: Object.assign({}, n.action, view.busy ? n.actionBusy : null),
-        }, view.label),
-        h("button", { type: "button", "aria-label": props.dismissLabel, title: props.dismissLabel, onClick: props.onClose, style: n.close }, "×"));
+      const action = view.label === null ? null : h("button", {
+        type: "button",
+        disabled: view.busy === true,
+        onClick: props.onAction,
+        style: Object.assign({}, n.action, view.busy ? n.actionBusy : null),
+      }, view.label);
+      return NoticeRow({
+        tint,
+        iconStyle: n.alertIcon,
+        text: view.text,
+        textStyle: Object.assign({}, n.text, view.wrap ? n.textTall : null),
+        textTitle: view.text,
+        style: Object.assign({}, n.root, n.alert, { borderColor: tint }, view.wrap ? n.alertTall : null),
+        attrs: { "data-adgc-kernel": view.phase },
+        row: props.row,
+        action,
+        closeLabel: props.dismissLabel,
+        onClose: props.onClose,
+      });
     }
 
     /**
@@ -3552,16 +3585,17 @@ window.__ModuleLoader__.load({
       const row = useRowDismiss(dismissClick);
       const view = idleWarningView(record, t);
       if (!view) return null;
-      return h("div", Object.assign({
-        role: "status",
-        "aria-live": "polite",
-        "data-adgc-idle-warning": "",
+      return NoticeRow({
+        tint: "var(--dsw-alias-state-warn-primary)",
+        iconStyle: n.icon,
+        text: view.text,
         title: view.title,
-        style: Object.assign({}, n.root, { borderLeftColor: "var(--dsw-alias-state-warn-primary)" }, row.style),
-      }, rowHandlers(row)),
-        h("span", { style: Object.assign({}, n.icon, { color: "var(--dsw-alias-state-warn-primary)" }), "aria-hidden": true }, h(CompactIcon, { size: 13 })),
-        h("span", { style: n.text }, view.text),
-        h("button", { type: "button", "aria-label": t("idleWarningDismiss"), title: t("idleWarningDismiss"), onClick: row.close || dismissClick, style: n.close }, "×"));
+        style: Object.assign({}, n.root, { borderLeftColor: "var(--dsw-alias-state-warn-primary)" }),
+        attrs: { "data-adgc-idle-warning": "" },
+        row,
+        closeLabel: t("idleWarningDismiss"),
+        onClose: row.close || dismissClick,
+      });
     }
 
     function apply(ctx) {
