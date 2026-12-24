@@ -22,5 +22,15 @@ updated: 2026-12-24
 - **上游（codearts）**：同一会话前缀只在其集群的部分分区可用；fold 请求约 2/3 落到冷分区（未命中即 256-1024 的固定小前缀 = 通用开场，而非该会话前缀）。本地日志看不到 codearts 内部节点/一致性键，无法再定位到具体机制；但「同账号同 conv 同内容、上一发刚命中、fold 仍 896」只能由 codearts 侧解释。
 - **未做**：未解码 ~/.config/magpie/redact-sent（格式未知，仅作旁证源）；未在 magpie 与 codearts 之间再架抓包层（需重启网关、影响在用会话，收益低——内容复用已由真实网关直测证明）。
 
+## 2026-12-24 独立复核（用户追问「是不是统计逻辑坏了」与「升级前 99% 升级后未命中」）
+- **显示/统计逻辑正确且近期未变，不是 bug**：`cacheRate = cacheReadTokens/(inputTokens+cacheReadTokens+cacheWriteTokens)`（`plugin/client.js` 的 `cacheRate`，最早可追溯到 `b1a269b`，早于 `package/`→`plugin/` 改名），「未命中缓存」是 `client.js` 的 `newsCacheMiss` 常量；条上显示的是折叠这次摘要请求自身的 `summary.usage`（`plugin/index.js` 把 `chunk.type==='usage'` 的 usage 交给 `news-service.prepared`）。0.4.0 兼容提交 `677e8bb fix(host): 兼容 DSH 0.4.0-alpha.1` 只放宽 `engines.dsh` 上界（`<0.4.0-0`→`<0.5.0-0`）并改 health/TESTED_DSH，**未触碰 usage/缓存采集**。网关 `routing` 里 10:51:16 折叠 `cache_read=896` 与 codearts 实返一致 ⇒ 显示的是真值。
+- **「升级前 99% / 升级后未命中」的真正原因＝折叠的 provider 构成翻转**（`_tmp/fold-cache-040/allfolds.csv` 283 次，按 UP=2026-12-23T20:13:39Z 切分；miss＝该次 rate<60% 或 cR<2k）：
+  - 升级前 n=271：workbuddy 118（miss 14%，中位 cR 133632）、scnet 59（miss 7%，中位 150784）、officeace 4（0%）、monkeycode 4（0%）——折叠大多命中 86–100%；其中夹着 codearts 79（miss 63%，中位 cR 1024）。
+  - 升级后 n=12：codearts 11（miss 82%，中位 cR 20864）、workbuddy 1（miss 100%，cR=0，疑 cR=0 误配，n=1 忽略）。
+  - ⇒ 用户的折叠从 workbuddy/scnet（高命中）整体挪到 codearts（低命中），于是缓存条从「缓存 86%+」变成「未命中缓存」。**codearts 的折叠缓存升级前就已坏（miss 63%）**，只是此前折叠多半不跑在它上面。
+- **codearts 为何折叠低命中**：仍沿用本文件主结论的「分区/节点亲和」——fold 是 `purpose='compaction'` 的旁路请求（`sentBy:plugin`、独立 `llm.stream`），被发到没有该会话前缀的冷分区；同账号同 conv 下命中折叠可达 cR=338432，说明内容/形状无过（真实网关复测 96–99%），落冷分区才掉到 256–1024 或仅 system(20864)。
+- **澄清（暖折叠与「provider 构成翻转」不是一回事，别混）**：模型主动调的 fold 走暖折叠；`makeWarmOptions`（plugin/index.js:1685-1706）把会话的 `...route`（provider/model/effort/temperature）整段展开、带上 `header.tools` 与 `sessionId`、消息用与宿主同源的 `deriveEventMessage`，故暖折叠**恒用会话同一 provider/model**（本会话 10:50:46 与 10:51:16 同为 codearts/deepseek-v4.1-flash-1017、同账号）。上文「provider 构成翻转」指会话整体的 provider 随时间从 workbuddy/scnet 迁到 codearts，暖折叠忠实跟随，并非折叠与同会话请求用了不同模型。⇒「同模型、同字节前缀、同 conv 却 miss」进一步坐实是 codearts 侧未把该前缀缓存供给这次请求（节点/分区），而非模型不一致。字节层面：`warmPrefix` 逐条 `deriveEventMessage`、尾接一条 ask 让头部与缓存请求保持 byte-identical（注释 1552-1557、1612-1616）。
+- **可操作修法**：①最省事——把会话/模型切回 workbuddy / scnet / officeace / monkeycode，折叠命中回到 86–100%；②向 codearts 报告其旁路摘要请求不共享会话前缀缓存（分区/节点亲和/请求类别路由）；③插件/DSH/magpie 三层均无过，不改代码（改任何字节也救不了冷分区）。
+
 ## 建议
 向 codearts 报告：同一会话、同一账号下，紧邻一发普通请求已命中 80k+ 前缀，紧随其后的摘要请求（仅尾部多一条用户消息）却只命中 256-1024 的通用前缀；复现内容与形状均可复用。请 codearts 检查 fold/辅助请求的缓存分区（节点亲和 / 会话键 / 请求类别路由）。插件侧不改（改任何内容都救不了冷分区）；若要省钱，唯一杠杆是减少 fold 频率，或由 codearts 修复后自然恢复。
