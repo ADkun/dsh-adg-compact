@@ -1,19 +1,26 @@
 ---
 kind: finding
-status: tentative
+status: confirmed
 topic: fold-cache
-sources: "真实会话 ~/.dsh/sessions/--D-dsh-plugins-compaction-dsh-adg-compact--/session-5c19d88e-6.../session.v4.jsonl.zstd（解压副本 _tmp/fold-verify/session-5c19.jsonl）；6 次 compaction/summary(seq 701/965/983/1451/1963/2190) 的 usage；assistant/message usage 236 条；magpie 日志 ~/AppData/Local/magpie/logs/app.log（masking 行）；magpie affinity 账本 ~/.config/magpie/affinity.json；plugin/index.js warmShape/summarise/makeWarmOptions；实测于 2026-12-19"
-updated: 2026-12-19
+sources: "真机路由与用量：~/.config/magpie/routing/2026-12-24.jsonl（id 1798048445140/141/142）、~/.config/magpie/usage.jsonl（providerAccount/up_parts/host/client_ip）、~/.config/magpie/masking/2026-12-24.jsonl；会话日志 C:/Users/adkun/.dsh/sessions/--C-Users-adkun-Documents-deepseek-harness-default-workspace--/session-909e177e-a3fe-4455-b6b0-5c1ae5582cfb/session.v4.jsonl.zstd（seq 11/12-17/22-93/100/104/107-110）；283 次折叠聚合 _tmp/fold-cache-040/allfolds.csv（correlate.cjs 把会话日志 compaction/summary 与路由按 in/cR/时刻匹配）；上游复现 _tmp/fold-cache-040/_gate.mjs/_realmessages.mjs/_fullflat.mjs/_hdr.mjs/_timing.mjs/_det.mjs（经 127.0.0.1:3425 即 magpie→codearts）；dsh 0.4.0-alpha.1 源码 dsh-llm-deepseek/src/adapter.ts:173（x-deepseek-harness-compact）、dsh-llm/src/content.ts:366 projectToolUpdates、dsh-session-store/src/index.ts:583 deriveMessages；2026-12-24 实测"
+updated: 2026-12-24
 ---
 
-**结论**：折叠（warm）缓存 0% 不是插件消息构造 bug。同一会话 6 次折叠中 3 次命中(99.6%)、3 次 0%（cR=1024）；用真实 deriveEventMessage 重建后，warmPrefix 对命中与未命中**都是上一发请求 messages 的逐字节严格前缀（首异 index=-1，含 system）**，tools=header.tools、config 一致，6 次全 WARM=true 无冷退。更关键：fold1451 前一发普通请求命中 91%(cR=173056)、35s 后折叠 0%；fold1963 前一发命中 96%(cR=238080)、15s 后折叠 0%——字节相同却前一发命中、后一发 0%，TTL/淘汰/换会话均解释不了。故 miss 来自 **dsh→上游之间对请求字节的改写层**（首要：magpie 的渐进式 PII 脱敏，本地模型+规则+超时、非确定；其次：affinity 粘性路由换到没有该前缀的上游节点；另有 billion-context promptPack 压缩层），或上游缓存对该发未保留。普通请求也约 4%（10/236）miss，只是没人看；折叠被 R32 缓存失效警告显性化。此判定「非插件消息 bug」已坐实；「具体改写者」尚待一次抓包终审。
+**结论**：codearts 的前缀缓存没有把「会话已缓存的前缀」供给 fold（摘要）请求——不是插件的消息构造 bug，也不是 0.4.0-alpha.1 的回归（12-13 起每天 50-80%，0.4.0 前 64% 后 70%，无台阶）。同一会话、同账号、同 conv、同 host/client_ip，紧邻一发普通请求 cR≈80k 命中，4 秒后 fold 只命中 256-1024 token 的固定小前缀（59 次未命中里 52 次 <1.5k），且 54/83 次未命中的前一发刚命中过。warm fold 的核心假设（warmPrefix = 会话实时请求的缓存前缀）在 wire 上成立：真实 909e 头部（seq11 系统 + seq12-17 注入 + seq100）经真实网关复测，[head, ASK] 复用 98%；整段 76k 真实内容 [pre, ASK] 复用 99%。故问题在 codearts 上游（该会话前缀只落在其集群的部分分区，fold 请求约 2/3 落到冷分区），magpie 侧已做对（同 conv affinity、同账号、同 ep/host/client_ip）。
 
 ## 证据
-- 6 次折叠 cacheRead：701=191104(99.6%)、965=218368(99.6%)、983=1024(2.7%，紧随965后=折叠后全新surface首请求天然冷)、1451=1024(0.5%)、1963=1024(1.0%)、2190=287872(99.7%)。命中折叠 inputTokens~800（仅 trailingAsk 上缓存），未命中 inputTokens=37k/190k/102k（整段当新输入=零复用）。
-- warmPrefix（plugin/index.js 的 warmPrefix，从 session.surface.nodes 经 eventAt+deriveEventMessage 复放）对 fold1451/fold1962/fold965 都是上次请求(seq<header)完整 derive 的严格前缀，first diff index=-1；span/prompt 比 1.26–1.65 同形。system/message(data.message ~81.5KB) 7 份前 81518 字符逐字相同，仅消息壳 id(每代随机 uuid)与 reset:true(仅 seq7)尾差、同代内一致；header 无 system 字段，tools=run_code(4719B) 全一致。
-- makeWarmOptions（plugin/index.js） 在 messages 外另塞 purpose:'compaction'、toolHistory:session.toolHistory()、maxTokens(≠会话)、sessionId；注释自称「header 任何东西都进缓存键」。因命中/未命中折叠同代码同字段，恒定字段无法解释间歇性。
-- magpie 日志 masking 行：每请求「本地模型读了 Y 文本中的 X 个，超时后规则兜底」，并有「未读的先裸发、事后补读」（what is left was sent before without the model's reading, and is read after）——同一文本跨请求可能一次规则削、一次模型削，字节漂移，且随负载/延迟间歇。
-- affinity.json：每请求一个 magpie-<hash> 亲和桶记各自 cacheRead；今日 codearts 条目 13:36:54=218368 / 14:01:22=1024 / 14:31:49=1024 / 15:02:25=1024 / 15:03:42=121600，命中/未命中交错。
+- **个案 909e（canonical）**：1798048445141（live, 05:09:50）in=119 cR=80256 命中；1798048445142（fold, 05:09:54，+4s）in=80252 cR=896 未命中。providerAccount 同为 iam::01a14b04…hid_emfnm4h6m6gh8mw、host/client_ip/ep（/v1/chat/completions）/request_type(stream) 全同、affinity 同桶（bucket 记 cacheRead=80256, kept:true, why:cache）。fold 的 shadowedRange={12,93}，warmPrefix=[seq11..93]+ASK；141=[seq11..93]+seq100，共享前缀 [11..93]。
+- **形状即复用**（真实网关 codearts）：同前缀换尾（复刻 fold 形状 [prefix]+ASK 替换 [prefix]+短 user）→ 96-99% 复用（_gate B=96%、_realmessages R3=98%、_fullflat F3=99%）。⇒ fold 尾部/形状不破坏前缀缓存。
+- **聚合**（283 次折叠，allfolds.csv）：codearts n=90 miss=59（66%）；workbuddy 14%、scnet 7%、officeace 0%、monkeycode 0%。codearts MISS 的 cR：52/59 <1.5k（256/640/896/1024 固定小值），20-60k 仅 6 次、5-20k 1 次；HIT 的 cR 全部 ≥54784。prevHIT→foldMISS=54 次、prevHIT→foldHIT=30 次（上一发命中也救不了 fold）。间隔分桶（1-3s/3-8s/8-20s/20-60s）miss 均占多数 ⇒ 与间隔无关。
+- **时间线**（codearts fold 按天 miss）：12-13 73%、12-14 80%、12-15 100%、12-16 67%、12-17 56%、12-18 67%、12-19 56%、12-20 50%、12-21 0%(n=1)、12-22 50%、12-23 70%、12-24 n=20。BEFORE(<12-23)=45/70(64%)，AFTER=14/20(70%) ⇒ **无 0.4.0 台阶**。
+- **上游复现（经 127.0.0.1:3425 = magpie→codearts 真实缓存）**：同内容重发=100%（_gate A2、_fullflat F2）；1 字节 tools 差=0%（toolcache.mjs）；立即跟发（0ms）fold-like=96%、300ms=96%、4s=96%（_timing）⇒ 无缓存写传播滞后；带上 dsh 的 x-deepseek-harness-compact: 1 头（adapter.ts:173，purpose==='compaction' 才加）的 fold-like=96%（_hdr B/C）⇒ 该头不改变 codearts 缓存；PII/路径内容重发=99%（_det D2）⇒ 脱敏确定性、非字节漂移；生成参数 max_tokens/temperature/reasoning_effort/stream（envelope.mjs）均不影响命中。
+- **排除**：projectToolUpdates 保底分支（全部折叠会话零 developer/message，scan_dev.cjs）；magpie 脱敏非确定（上）；账号切换（141/142 同账号；账号2 全量仅 39/2425 次，且属 failover 路径）；旧推测的 -21B/-1B「序列化字节差」为 **up_parts 测量噪声**：同一静态 system 消息在连续命中的普通请求上 up_parts.system 在 96979-97327 摆动（±350B）、tools 在 4843-4861（±18B）⇒ 该指标不足以支撑字节级结论（且 1798048445140 的 400 记录 up_bytes=2×plain_bytes，进一步证伪其精确性）；prompt.parts 的 -24/-45/-6/-10 等 token 差亦为分段归属噪声（与 up==plain、内容复用矛盾）。
 
-## 待办（终审）
-临时把 web profile 的 magpie baseURL 指向本地记录型反向代理（转发 127.0.0.1:3425），抓「命中折叠 vs 未命中折叠」两发原始请求体逐字节 diff：①两发 messages 之外字段(purpose/toolHistory/maxTokens/温度/脱敏占位)不同→定位具体改写者；②两发字节全同仍 0%→上游缓存未保留/换节点（纯基础设施）。旁证：关/固定 magpie 脱敏、把 codearts 钉单账号单节点关 affinity，看折叠命中率是否→100%。
+## 归因与边界
+- **插件侧：无 bug，无需改**。warmPrefix（plugin/index.js:1563）与 deriveMessages（dsh-session-store/src/index.ts:583）用同一 deriveEventMessage、同一 projectedMessages，逐 seq 一致；fold 的 wire 头与 live 的 wire 头在消息/系统/工具上同源。复现已证该内容可复用。
+- **magpie 侧：已做对**。affinity 按 conv 同桶、同账号、同 ep/host；脱敏确定。
+- **上游（codearts）**：同一会话前缀只在其集群的部分分区可用；fold 请求约 2/3 落到冷分区（未命中即 256-1024 的固定小前缀 = 通用开场，而非该会话前缀）。本地日志看不到 codearts 内部节点/一致性键，无法再定位到具体机制；但「同账号同 conv 同内容、上一发刚命中、fold 仍 896」只能由 codearts 侧解释。
+- **未做**：未解码 ~/.config/magpie/redact-sent（格式未知，仅作旁证源）；未在 magpie 与 codearts 之间再架抓包层（需重启网关、影响在用会话，收益低——内容复用已由真实网关直测证明）。
+
+## 建议
+向 codearts 报告：同一会话、同一账号下，紧邻一发普通请求已命中 80k+ 前缀，紧随其后的摘要请求（仅尾部多一条用户消息）却只命中 256-1024 的通用前缀；复现内容与形状均可复用。请 codearts 检查 fold/辅助请求的缓存分区（节点亲和 / 会话键 / 请求类别路由）。插件侧不改（改任何内容都救不了冷分区）；若要省钱，唯一杠杆是减少 fold 频率，或由 codearts 修复后自然恢复。
