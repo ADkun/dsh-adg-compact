@@ -46,6 +46,17 @@ last_reviewed: 2026-12-19
 - 入口是输入框上方的统计条本身：文字不动、尾部常驻 `▾`、整条可点。浮层经 `ReactDOM.createPortal` 画到 `document.body`，再按触发器的 rect 做 `fixed` 定位：composer 的座位带 `will-change: transform`（见 `ConversationRoot.module.css` 的 `.composerSeat`），它会让 `fixed` 后代以座位为定位基准，浮层于是落进座位坐标系、还把整页撑高；宿主的注释也写明 composer 里的 fixed 浮层必须 portal 到 body。没有 DOM 的用例环境里退回 `display:contents` 包裹的同级节点。打开读一次 `plan`，勾选后用写回来的整份 Plan 重画，不轮询；写没落地时页脚直说「这次没写进去」，读不到时整块说「取不到」，都不留一个只有标题的空壳；Esc 或点外面关闭并把焦点还给统计条；名单超过 12 行才出筛框；窄到统计条不显示的页面没有这个入口。
 - 屏蔽只影响「自动补回」：模型自己再调 `skill`、用户再敲 `/名称` 照旧生效；全局名单仍在设置页。注入消息的形状、顺序与框定都不变，折叠四件套（R1/I15）、暖前缀（R33 的缓存不变式）与 stash 都不碰。
 
+## 设置页的名单编辑器（不重注入的 skill）
+
+字段 `reinjectSkillsBlocklist` 是一排 chip 加一个就地搜索框（`SkillBlocklistField`）。chip 那一排是一张可多选的列表：
+
+- **鼠标**：点 chip 任意位置删掉它（老规矩）；Ctrl+点 加减一个；在框的空白处按住拖动抽屉一个框，扫过哪片 chip 选中哪片（累积，往回拖不取消），松手定案。空白处按下没移动＝老规矩：清空选中并打开面板。拖选过程与松手之后都不开面板。
+- **键盘**：只有搜索框空着时这些键才归列表 —— Ctrl+A 全选、Backspace / Delete 删掉选中的、Ctrl+C 复制、Ctrl+V 粘贴、Ctrl+Z 撤销（Ctrl+Shift+Z / Ctrl+Y 重做）、Esc 清空选中。搜索框里有字时全部交回浏览器原生（选字、删字、粘贴进搜索框、撤销打字、中文输入法组字都不受影响）。没有选中时，空框开头的退格仍是「最后一个 chip 退回搜索框文字」。
+- **剪贴板**：复制成 `a, b`（与 config.yaml 里存的一字不差），按名单顺序、逗号加空格；一个都没选中就什么都不复制。粘贴在搜索框空着时落地：有选中就替换掉选中的那些，没选中就追加到末尾。导入放宽到逗号 / 空格 / 换行 / 制表符 / 分号，名字前导的 `/` 剥掉，忽略大小写去重；目录里没有的名字照收。
+- **撤销**：名单每变一次算一步（删一个 chip、面板里勾一行、手输添加、删除选中、粘贴），栈深 50，没变化的动作不压栈；撤销 / 重做只恢复名单并清空选中。栈活在字段里，按过「保存」仍可继续撤销，刷新或离开设置页就没了。表单仍是值的唯一主人：任何改动都走 `onEdit(key, names.join(", "))`，只在按「保存」时写盘。
+- **状态与焦点**：选中集随名单走（名字从名单里消失就自动去掉）；Esc、点空白、焦点离开整个框都清空选中；每次操作后焦点留在框里（搜索框有字给搜索框，否则给框元素），否则焦点掉回页面、下一个快捷键就接不到。有选中时框下面出一行状态与键位，键位另写进那个 ? 气泡。选中的 chip 用宿主 token 画主色边框。
+- **形状**：编辑器的全部状态迁移是一个纯 reducer `blocklistApply({ names, sel, undo, redo }, action)`（动作：add / remove / deleteSelection / paste / select / selectAll / toggleSelect / clearSelect / undo / redo）；导入导出（`blocklistImport` / `blocklistExport`）、键位判定（`blocklistShortcut`）与框选命中（`blocklistBandHits`）各是独立纯函数，组件只把 DOM 事件译成动作，规则不在第二个 handler 里再写一遍。
+
 ## 红线与边界
 - **R33**（见 `AGENTS.md`）：被折叠拿走的 skill 正文每次 fold 后补回；注入是普通 surface 节点、暖折叠原样带上护缓存、冷折叠丢弃；不改折叠四件套（R1/I15）、skill 原文不削（R4/R11）。
 - 开关：`reinjectSkills`（总）/ `reinjectUserSkills` / `reinjectModelSkills` 默认全开，`reinjectSkillsMax` 默认 0；单一描述源在 `plugin/lib/config.mjs`，设置页「技能重注入」组。
