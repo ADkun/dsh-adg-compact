@@ -878,8 +878,9 @@ window.__ModuleLoader__.load({
       // The border is written as three longhands, never the `border` shorthand:
       // React writes inline styles through CSSOM, which expands a shorthand into
       // its longhands, so when the chipSel borderColor override is removed the
-      // colour part is emptied and falls back to currentColor (white). As
-      // longhands the grey token here is put back when the override goes.
+      // colour part is emptied and the border falls back to the UA button border
+      // colour (white in the dark theme). As longhands the grey token here is
+      // put back when the override goes.
       chip: { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", fontSize: "11px", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", borderWidth: "1px", borderStyle: "solid", borderColor: "var(--dsw-alias-border-l4)", borderRadius: "4px" },
       // A chip in the live selection: the Host primary token on the border and one
       // layer up for the fill (the row-hover idiom, fallback written into the value).
@@ -1434,8 +1435,8 @@ window.__ModuleLoader__.load({
         // An empty search box is blank as well: a press there starts a band like a
         // press on the box itself, as long as it holds no text (text keeps native
         // selection). Chips keep their own rule.
-        const live = snapshot();
-        const emptyQuery = String(live.query == null ? "" : live.query) === "";
+        const cur = snapshot();
+        const emptyQuery = String(cur.query == null ? "" : cur.query) === "";
         const onSearch = emptyQuery && isInputTarget(event.target);
         if (!isSelfTarget(event) && !onSearch) return;
         if (typeof event.button === "number" && event.button !== 0) return;
