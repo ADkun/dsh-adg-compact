@@ -54,7 +54,7 @@ last_reviewed: 2026-12-19
 - **键盘**：只有搜索框空着时这些键才归列表 —— Ctrl+A 全选、Backspace / Delete 删掉选中的、Ctrl+C 复制、Ctrl+V 粘贴、Ctrl+Z 撤销（Ctrl+Shift+Z / Ctrl+Y 重做）、Esc 清空选中。搜索框里有字时全部交回浏览器原生（选字、删字、粘贴进搜索框、撤销打字、中文输入法组字都不受影响）。没有选中时，空框开头的退格仍是「最后一个 chip 退回搜索框文字」。
 - **剪贴板**：复制成 `a, b`（与 config.yaml 里存的一字不差），按名单顺序、逗号加空格；一个都没选中就什么都不复制。粘贴在搜索框空着时落地：有选中就替换掉选中的那些，没选中就追加到末尾。导入放宽到逗号 / 空格 / 换行 / 制表符 / 分号，名字前导的 `/` 剥掉，忽略大小写去重；目录里没有的名字照收。
 - **撤销**：名单每变一次算一步（删一个 chip、面板里勾一行、手输添加、删除选中、粘贴），栈深 50，没变化的动作不压栈；撤销 / 重做只恢复名单并清空选中。栈活在字段里，按过「保存」仍可继续撤销，刷新或离开设置页就没了。表单仍是值的唯一主人：任何改动都走 `onEdit(key, names.join(", "))`，只在按「保存」时写盘。
-- **状态与焦点**：选中集随名单走（名字从名单里消失就自动去掉）；Esc、点空白、焦点离开整个框都清空选中；每次操作后焦点留在框里（搜索框有字给搜索框，否则给框元素），否则焦点掉回页面、下一个快捷键就接不到。有选中时框下面出一行状态与键位，键位另写进那个 ? 气泡。选中的 chip 用宿主 token 画主色边框，边框写成三根长写（borderWidth / borderStyle / borderColor）：React 的内联样式经 CSSOM 落地，`border` 简写写下去就被拆成四边，之后再单独撤掉 `borderColor` 会把颜色留空、回退到浏览器给 button 的默认边框色（暗色主题下是白的；实测改了 `color` 它也不跟，所以不是 currentColor）。
+- **状态与焦点**：选中集随名单走（名字从名单里消失就自动去掉）；Esc、点空白、焦点离开整个框都清空选中；每次操作后焦点留在框里（搜索框有字给搜索框，否则给框元素），否则焦点掉回页面、下一个快捷键就接不到。有选中时框下面出一行状态与键位，键位另写进那个 ? 气泡。选中的 chip 用宿主 token 画主色边框，边框写成三根长写（borderWidth / borderStyle / borderColor）：React 的内联样式经 CSSOM 落地，`border` 简写写下去就被拆成四边，之后再单独撤掉 `borderColor` 会把颜色留空、回退到浏览器给 button 的默认边框色（暗色主题下是白的；实测改了 `color` 它也不跟，所以不是 currentColor）。全部样式合并点（`Object.assign({}, 基样式, …)`）由 `client.test` 的「no merged style clears a part of a border shorthand」扫着：基样式用简写、覆盖只设一根长写的地方会被点名。
 - **形状**：编辑器的全部状态迁移是一个纯 reducer `blocklistApply({ names, sel, undo, redo }, action)`（动作：add / remove / deleteSelection / paste / select / selectAll / toggleSelect / clearSelect / undo / redo）；导入导出（`blocklistImport` / `blocklistExport`）、键位判定（`blocklistShortcut`）与框选命中（`blocklistBandHits`）各是独立纯函数，组件只把 DOM 事件译成动作，规则不在第二个 handler 里再写一遍。
 
 ## 红线与边界

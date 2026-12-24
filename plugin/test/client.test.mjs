@@ -838,6 +838,93 @@ test('a remote namespace has no second hand-written call path in client.js', () 
   assert.doesNotMatch(source, /ctx\.(?:get|inject)\(["']remote\.adgcSkills["']/)
 })
 
+test('no merged style clears a part of a border shorthand', () => {
+  // React writes inline styles through CSSOM and clears every key that drops out
+  // of the merged object. A base entry that sets a shorthand has already fixed the
+  // whole family; a conditional override that sets one longhand leaves that part
+  // cleared when the override goes, and the browser falls back to the initial
+  // value (border-color -> currentColor, the UA white, after Escape). So every
+  // longhand an override touches must already be a key of the base entry.
+  const families = {
+    border: /^border(Color|Width|Style|Top|Right|Bottom|Left)/,
+    background: /^background(Color|Image|Position|Size|Repeat)/,
+  }
+  const keys = styleEntryKeys(source)
+  const clashes = []
+  for (const chain of styleMerges(source)) {
+    for (let a = 0; a < chain.length; a++) {
+      for (const key of chain[a].keys) {
+        const family = families[key]
+        if (!family) continue
+        for (const later of chain.slice(a + 1)) {
+          const longhand = later.keys.find((k) => k !== key && family.test(k))
+          if (longhand) clashes.push(`${chain[a].at} uses ${key}, ${later.at} sets ${longhand}`)
+        }
+      }
+    }
+  }
+  assert.deepEqual([...new Set(clashes)], [])
+})
+
+/** Keys of every entry in the `const s = { entry: { ... } }` / `n = { ... }` style tables. */
+function styleEntryKeys(text) {
+  const entries = {}
+  const re = /const (\w+) = \{/g
+  let m
+  while ((m = re.exec(text))) {
+    const body = braceBody(text, m.index + m[0].length - 1)
+    if (body === null) continue
+    for (const e of body.matchAll(/^\s{2,}(\w+): \{([^{}]*)\}/gm)) {
+      entries[`${m[1]}.${e[1]}`] = [...e[2].matchAll(/([A-Za-z]+)\s*:/g)].map((k) => k[1])
+    }
+  }
+  return entries
+}
+
+/** The body of the brace block that opens at `start`, skipping strings and comments. */
+function braceBody(text, start) {
+  let depth = 0
+  for (let i = start; i < text.length; i++) {
+    const c = text[i]
+    if (c === '"' || c === "'" || c === '`') {
+      for (i++; i < text.length && text[i] !== c; i++) if (text[i] === '\\') i++
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++
+    } else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) return text.slice(start + 1, i)
+  }
+  return null
+}
+
+/** Every `Object.assign({}, base, override, ...)` in client.js as a list of { at, keys }. */
+function styleMerges(text) {
+  const entries = styleEntryKeys(text)
+  const merges = []
+  for (const m of text.matchAll(/Object\.assign\(\{\},/g)) {
+    const open = text.indexOf('(', m.index)
+    let depth = 0
+    let end = open
+    for (; end < text.length; end++) {
+      if (text[end] === '(') depth++
+      else if (text[end] === ')' && --depth === 0) break
+    }
+    const call = text.slice(open + 1, end)
+    const chain = []
+    for (const ref of call.matchAll(/\b([sn])\.(\w+)/g)) {
+      const at = `${ref[1]}.${ref[2]}`
+      if (entries[at] && !chain.some((c) => c.at === at)) chain.push({ at, keys: entries[at], index: ref.index })
+    }
+    for (const obj of call.matchAll(/\{([^{}]*)\}/g)) {
+      const keys = [...obj[1].matchAll(/([A-Za-z]+)\s*:/g)].map((k) => k[1])
+      if (keys.length) chain.push({ at: 'inline style', keys, index: obj.index })
+    }
+    chain.sort((a, b) => a.index - b.index)
+    if (chain.length > 1) merges.push(chain)
+  }
+  return merges
+}
+
+
 test('every ConfigCard door gets the same adgcSkills seat', () => {
   const client = loadClient()
   const { ctx, registered } = fakeContext()
