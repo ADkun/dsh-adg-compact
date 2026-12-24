@@ -524,6 +524,38 @@ test('a kernel older than the plugin: same row, amber, and the verb is update', 
   assert.equal(buttonIn(failed, 'kernelUpdate').props.disabled, false)
 })
 
+test('the kernel row is amber on every edge, the left one included', async () => {
+  const { client, render } = loadWithHooks()
+  const t = (key) => (key === 'kernelStale' ? 'v{version} is old, wants v{expected}' : key)
+  const staleKernel = { state: 'stale', fix: 'download', version: '0.11.0', expected: '0.12.0', path: 'C:/state/bin/adgc.exe' }
+  const remote = {
+    status: async () => ({ ok: true, value: { kernel: staleKernel } }),
+    downloadCore: async () => ({ ok: true, value: { ok: false, reason: 'kernel-busy' } }),
+  }
+  const mount = render(client.KernelDock, { t, updateRemote: { get: () => remote, subscribe: () => () => {} } })
+  await flush()
+  const edge = computedStyle(findKernel(mount.tree).props.style)
+  assert.equal(edge.borderTopColor, 'var(--dsw-alias-state-warn-primary)')
+  assert.equal(edge.borderLeftColor, 'var(--dsw-alias-state-warn-primary)', 'the 3px edge the eye reads as state carries the state colour')
+  assert.equal(edge.borderLeftWidth, '3px')
+  assert.equal(edge.borderRightWidth, '1px')
+  assert.equal(edge.borderRightColor, 'var(--dsw-alias-state-warn-primary)')
+})
+
+/** What the browser ends up with: React writes the keys in order, and CSSOM expands shorthands. */
+function computedStyle(style) {
+  const SIDES = ['Top', 'Right', 'Bottom', 'Left']
+  const out = {}
+  for (const key of Object.keys(style || {})) {
+    const value = style[key]
+    if (value === undefined || value === null) continue
+    if (key === 'border') for (const s of SIDES) for (const p of ['Width', 'Style', 'Color']) out[`border${s}${p}`] = value
+    else if (/^border(Color|Width|Style)$/.test(key)) for (const s of SIDES) out[`border${s}${key.slice(6)}`] = value
+    else out[key] = value
+  }
+  return out
+}
+
 test('a failure the user can act on is named, and an unnamed one still says what happened', () => {
   const client = loadClient()
   const { ctx } = fakeContext()
@@ -861,6 +893,44 @@ test('no merged style clears a part of a border shorthand', () => {
           if (longhand) clashes.push(`${chain[a].at} uses ${key}, ${later.at} sets ${longhand}`)
         }
       }
+    }
+  }
+  assert.deepEqual([...new Set(clashes)], [])
+})
+
+test('a merged style keeps every part the last entry names', () => {
+  // Object.assign leaves a key in the slot where it was first set, so an override
+  // that writes `borderColor` lands before a base entry's own `borderLeftColor`.
+  // React applies the keys in that order through CSSOM, whose shorthands fan out to
+  // longhands: the shorthand paints all four sides, then the base's left colour
+  // paints that one side back. The edge is 3px and invisible. Whatever part a later
+  // entry names is the value that must survive.
+  const SIDES = ['Top', 'Right', 'Bottom', 'Left']
+  const parts = (key) => {
+    if (key === 'border') return SIDES.flatMap((s) => ['Color', 'Width', 'Style'].map((p) => `border${s}${p}`))
+    if (/^border(Color|Width|Style)$/.test(key)) return SIDES.map((s) => `border${s}${key.slice(6)}`)
+    if (/^border(Top|Right|Bottom|Left)(Color|Width|Style)$/.test(key)) return [key]
+    if (key === 'background') return ['backgroundColor']
+    if (key === 'backgroundColor') return ['backgroundColor']
+    return []
+  }
+  const clashes = []
+  for (const chain of styleMerges(source)) {
+    const order = []
+    const owner = new Map()
+    chain.forEach((entry, i) => {
+      for (const key of entry.keys) {
+        if (!owner.has(key)) order.push(key)
+        owner.set(key, i)
+      }
+    })
+    const winner = new Map()
+    for (const key of order) for (const part of parts(key)) winner.set(part, owner.get(key))
+    const expected = new Map()
+    chain.forEach((entry, i) => { for (const key of entry.keys) for (const part of parts(key)) expected.set(part, i) })
+    for (const [part, want] of expected) {
+      const got = winner.get(part)
+      if (got !== want) clashes.push(`${chain[got].at} keeps ${part} over ${chain[want].at}`)
     }
   }
   assert.deepEqual([...new Set(clashes)], [])

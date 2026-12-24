@@ -713,6 +713,16 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        label: "skill",
+        fields: [
+          { key: "reinjectSkills", kind: "bool", default: true },
+          { key: "reinjectUserSkills", kind: "bool", default: true },
+          { key: "reinjectModelSkills", kind: "bool", default: true },
+          { key: "reinjectSkillsMax", kind: "number", default: "0", min: 0 },
+          { key: "reinjectSkillsBlocklist", kind: "text", default: "" },
+        ],
+      },
+      {
         label: "slimming",
         fields: [
           { key: "slimThresholdTokens", kind: "number", default: "8192", min: 200 },
@@ -730,16 +740,6 @@ window.__ModuleLoader__.load({
           { key: "idleFoldIncludeSubagents", kind: "bool", default: false },
           { key: "summaryModel", kind: "model", default: "" },
           { key: "summaryEffort", kind: "effort", default: "minimal" },
-        ],
-      },
-      {
-        label: "skill",
-        fields: [
-          { key: "reinjectSkills", kind: "bool", default: true },
-          { key: "reinjectUserSkills", kind: "bool", default: true },
-          { key: "reinjectModelSkills", kind: "bool", default: true },
-          { key: "reinjectSkillsMax", kind: "number", default: "0", min: 0 },
-          { key: "reinjectSkillsBlocklist", kind: "text", default: "" },
         ],
       },
       {
@@ -2759,7 +2759,7 @@ window.__ModuleLoader__.load({
       // shipped status strips use, so it lines up with the input box exactly.
       // The shipped dock entries' geometry: the composer stack is full width, so
       // the clearance and the dock inset are subtracted here and the row centred.
-      root: { boxSizing: "border-box", flex: "none", width: "calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))", maxWidth: "calc(var(--dsh-composer-card-max-width, 760px) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))", margin: "0 auto", height: "30px", display: "flex", alignItems: "center", gap: "8px", padding: "0 8px 0 7px", overflow: "hidden", borderWidth: "1px", borderStyle: "solid", borderColor: "var(--dsw-alias-border-l1)", borderLeftWidth: "2px", borderLeftStyle: "solid", borderLeftColor: "var(--dsw-alias-border-l1)", borderRadius: "8px", background: "var(--dsw-alias-bg-layer-2)", color: "var(--dsw-alias-label-primary)", fontSize: "12px", lineHeight: "1.4", fontFamily: "var(--dsw-font-family)" },
+      root: { boxSizing: "border-box", flex: "none", width: "calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))", maxWidth: "calc(var(--dsh-composer-card-max-width, 760px) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset))", margin: "0 auto", height: "30px", display: "flex", alignItems: "center", gap: "8px", padding: "0 8px 0 7px", overflow: "hidden", borderWidth: "1px", borderStyle: "solid", borderColor: "var(--dsw-alias-border-l1)", borderLeftWidth: "2px", borderRadius: "8px", background: "var(--dsw-alias-bg-layer-2)", color: "var(--dsw-alias-label-primary)", fontSize: "12px", lineHeight: "1.4", fontFamily: "var(--dsw-font-family)" },
       icon: { display: "inline-flex", flex: "none", alignItems: "center" },
       text: { flex: "1", minWidth: "0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
       tick: { flex: "none", color: "var(--dsw-alias-label-tertiary)" },

@@ -88,7 +88,7 @@ export const CONFIG_KEYS = [
 
 export const DEFAULTS = Object.fromEntries(CONFIG_KEYS.map((k) => [k.key, k.default]))
 
-const GROUP_ORDER = ['folding', 'slimming', 'idle', 'skill', 'storage', 'advanced']
+const GROUP_ORDER = ['folding', 'skill', 'slimming', 'idle', 'storage', 'advanced']
 const CLIENT_KIND = { bool: 'bool', number: 'number', percent: 'percent', choice: 'choice', text: 'text', list: 'text', model: 'model', effort: 'effort' }
 /** The form's display-unit default: a share shows x100, a bool stays boolean, the rest as text. */
 const displayDefault = (k) => (k.kind === 'percent' ? String(Math.round(k.default * 10000) / 100) : k.optional ? '' : k.kind === 'bool' ? k.default : String(k.default))

@@ -60,6 +60,12 @@ test('the knobs nobody touches by default live in the advanced group', () => {
   assert.deepEqual(groups.skill, ['reinjectSkills', 'reinjectUserSkills', 'reinjectModelSkills', 'reinjectSkillsMax', 'reinjectSkillsBlocklist'])
 })
 
+test('the settings groups read in the order the form shows them', () => {
+  // Re-injection sits right after folding - it is what happens to the request after
+  // every fold; slimming is a separate mechanism and follows it.
+  assert.deepEqual(clientGroups().map((group) => group.label), ['folding', 'skill', 'slimming', 'idle', 'storage', 'advanced'])
+})
+
 test('buildConfig returns every key at its default, with the right type', () => {
   const cfg = buildConfig({})
   for (const k of CONFIG_KEYS) assert.equal(cfg[k.key], k.default, k.key)
