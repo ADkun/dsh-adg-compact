@@ -133,7 +133,7 @@ window.__ModuleLoader__.load({
       reinjectSkillsMax: "最多重注入条数",
       reinjectSkillsMaxHint: "每个会话最多补回多少条「不同的」skill（去重后计数）。超限时按：用户调用的优先、其中取最早；余下名额给模型加载的、取最新。0 = 不限。默认 0。",
       reinjectSkillsBlocklist: "不重注入的 skill",
-      reinjectSkillsBlocklistHint: "选中的 skill 折叠后一律不再补回。像 /bro 这种只作用当轮的一次性 skill，补回来会被模型误当成一次新指令、打断正在做的事——把它加进这里即可。名字精确匹配、不区分大小写；也支持手动输入列表里没有的名字。多选：从框的空白处按住拖动可框选一片，Ctrl+点 加选或减选一个；搜索框空着时 Ctrl+A 全选、Backspace/Delete 删除选中、Ctrl+C / Ctrl+V 复制粘贴、Ctrl+Z 撤销、Ctrl+Shift+Z 重做；搜索框里有字时这些键都归输入框。",
+      reinjectSkillsBlocklistHint: "选中的 skill 折叠后一律不再补回。像 /bro 这种只作用当轮的一次性 skill，补回来会被模型误当成一次新指令、打断正在做的事——把它加进这里即可。名字精确匹配、不区分大小写；也支持手动输入列表里没有的名字。多选：从框的空白处或空着的搜索框里按住拖动可框选一片，Ctrl+点 加选或减选一个；搜索框空着时 Ctrl+A 全选、Backspace/Delete 删除选中、Ctrl+C / Ctrl+V 复制粘贴、Ctrl+Z 撤销、Ctrl+Shift+Z 重做；搜索框里有字时这些键都归输入框。",
       skillBlockSearch: "搜索 skill…",
       skillBlockEmpty: "没有匹配的 skill",
       skillBlockNone: "当前不屏蔽任何 skill",
@@ -422,7 +422,7 @@ window.__ModuleLoader__.load({
       reinjectSkillsMax: "Max skills to re-inject",
       reinjectSkillsMaxHint: "How many distinct skills (counted after de-duplication) to keep per session. Over the cap: user-invoked first, earliest of those; the rest of the slots go to model-loaded, latest first. 0 = unlimited. Default 0.",
       reinjectSkillsBlocklist: "Skills never to re-inject",
-      reinjectSkillsBlocklistHint: "Selected skills are never spliced back after a fold. A one-shot skill like /bro belongs to its turn; re-injected, the model reads it as a fresh instruction and stops what it was doing. Add such skills here. Names match exactly, case-insensitive; you can also type a name that is not in the list. Selecting several: drag across the empty space of the box to band-select a run, Ctrl+click adds or removes one; with the search box empty, Ctrl+A selects all, Backspace/Delete removes the selected, Ctrl+C / Ctrl+V copy and paste, Ctrl+Z undoes and Ctrl+Shift+Z redoes; while the search box holds text those keys belong to the input box.",
+      reinjectSkillsBlocklistHint: "Selected skills are never spliced back after a fold. A one-shot skill like /bro belongs to its turn; re-injected, the model reads it as a fresh instruction and stops what it was doing. Add such skills here. Names match exactly, case-insensitive; you can also type a name that is not in the list. Selecting several: drag across the empty space of the box or from the empty search box to band-select a run, Ctrl+click adds or removes one; with the search box empty, Ctrl+A selects all, Backspace/Delete removes the selected, Ctrl+C / Ctrl+V copy and paste, Ctrl+Z undoes and Ctrl+Shift+Z redoes; while the search box holds text those keys belong to the input box.",
       skillBlockSearch: "Search skills…",
       skillBlockEmpty: "No matching skills",
       skillBlockNone: "Nothing blocked",
@@ -875,7 +875,12 @@ window.__ModuleLoader__.load({
       // The skill blocklist multi-select: chips inside a box that also holds the inline
       // search; the row list reuses the model picker's flex column.
       multiBox: { position: "relative", boxSizing: "border-box", width: "100%", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px", padding: "4px 6px", minHeight: "30px", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)" },
-      chip: { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", fontSize: "11px", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "4px" },
+      // The border is written as three longhands, never the `border` shorthand:
+      // React writes inline styles through CSSOM, which expands a shorthand into
+      // its longhands, so when the chipSel borderColor override is removed the
+      // colour part is emptied and falls back to currentColor (white). As
+      // longhands the grey token here is put back when the override goes.
+      chip: { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", fontSize: "11px", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", borderWidth: "1px", borderStyle: "solid", borderColor: "var(--dsw-alias-border-l4)", borderRadius: "4px" },
       // A chip in the live selection: the Host primary token on the border and one
       // layer up for the fill (the row-hover idiom, fallback written into the value).
       chipSel: { borderColor: "var(--dsw-alias-state-business-primary)", background: "var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2))" },
@@ -1425,12 +1430,19 @@ window.__ModuleLoader__.load({
       }, []);
 
       const onBoxMouseDown = (event) => {
-        if (disabled || !event || !isSelfTarget(event)) return;
+        if (disabled || !event) return;
+        // An empty search box is blank as well: a press there starts a band like a
+        // press on the box itself, as long as it holds no text (text keeps native
+        // selection). Chips keep their own rule.
+        const live = snapshot();
+        const emptyQuery = String(live.query == null ? "" : live.query) === "";
+        const onSearch = emptyQuery && isInputTarget(event.target);
+        if (!isSelfTarget(event) && !onSearch) return;
         if (typeof event.button === "number" && event.button !== 0) return;
         if (event.preventDefault) event.preventDefault();
         swallow.current = false;
         const start = { x: event.clientX, y: event.clientY };
-        const state = { moved: false, box: boxRef.current, detach: () => {} };
+        const state = { moved: false, onSearch, box: boxRef.current, detach: () => {} };
         const onMove = (moveEvent) => {
           if (!moveEvent || typeof moveEvent.clientX !== "number" || typeof moveEvent.clientY !== "number") return;
           if (!state.moved) {
@@ -1460,6 +1472,14 @@ window.__ModuleLoader__.load({
           drag.current = null;
           setBand(null);
           if (moved) swallowClick();
+          // A plain press on the search box is still a click on it: preventDefault
+          // kept the browser from focusing it on mousedown, so hand the focus back
+          // here (its onFocus opens the panel) and typing keeps working.
+          if (!moved && state.onSearch) {
+            const input = search.current;
+            if (input && typeof input.focus === "function") input.focus();
+            return;
+          }
           focusBox();
         };
         const host = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window
