@@ -818,8 +818,99 @@ test('a read result is trimmed but never spilled: the source is cheap to re-read
   const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
   const shown = decision.content[0].text
   assert.match(shown, /lines elided \(~/)
-  assert.match(shown, /re-read with offset\/limit/)
-  assert.doesNotMatch(shown, /archived as block/)
+  // The text carries no "N: " line numbers, so the hint cannot name a file range.
+  assert.match(shown, /\[re-run narrower\]/)
+  assert.doesNotMatch(shown, /offset=/)
+})
+
+/** A read result as the model sees it: envelope, numbered lines, DSH's footer. */
+function readEnvelope(offset, count, total = offset + count - 1) {
+  const lines = ['<path>C:\\work\\sample.txt</path>', '<type>file</type>', '<content>']
+  for (let i = 0; i < count; i += 1) {
+    const number = offset + i
+    lines.push(number + ': payload line ' + number + ' of a read result for the hint')
+  }
+  const end = offset + count - 1
+  const footer = end < total
+    ? '(Showing lines ' + offset + '-' + end + ' of ' + total + '. Use offset=' + (end + 1) + ' to continue.)'
+    : '(End of file - total ' + total + ' lines)'
+  lines.push('', footer, '</content>')
+  return lines.join('\n')
+}
+
+test('a read hint names the file lines to re-read, not the result text lines the kernel counted', async (t) => {
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  for (const offset of [1, 501]) {
+    const wide = readEnvelope(offset, 400, 1000)
+    const exec = { name: 'read', signal: new AbortController().signal, agent: { session: { id: 'sess-read-offset-' + offset } } }
+    const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+    const shown = decision.content[0].text
+    const hint = shown.match(/\[re-read with offset=(\d+)\]/)
+    assert.ok(hint, 'offset ' + offset + ': the read hint names a file line: ' + shown)
+    const from = Number(hint[1])
+    const shownNumbers = new Set(shown.split('\n').map((line) => /^(\d+):/.exec(line)).filter(Boolean).map((m) => Number(m[1])))
+    const missing = []
+    for (let number = offset; number < offset + 400; number += 1) if (!shownNumbers.has(number)) missing.push(number)
+    assert.ok(missing.length > 0, 'offset ' + offset + ': the result was cut')
+    assert.equal(from, missing[0], 'offset ' + offset + ': the re-read starts at the first file line the cut took away')
+  }
+})
+
+test('a read cut that removed the envelope or the first numbered line falls back to re-run narrower', async (t) => {
+  // A window whose middle is dense with error lines makes the kernel drop the head
+  // anchor down past the envelope's first numbered line. The text then cannot say
+  // which file line it counts from, so it must not print an offset at all.
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const lines = []
+  for (let i = 0; i < 55; i += 1) {
+    const number = 1 + i
+    if (i < 17) lines.push('head pad ' + number + ' ' + 'x'.repeat(64))
+    else if (i >= 37) lines.push('tail pad ' + number + ' ' + 'x'.repeat(64))
+    else lines.push('error: step ' + number + ' failed hard ' + 'y'.repeat(135))
+  }
+  const wide = ['<path>C:\\work\\sample.txt</path>', '<type>file</type>', '<content>']
+    .concat(lines.map((text, i) => (1 + i) + ': ' + text))
+    .concat(['', '(End of file - total 55 lines)', '</content>']).join('\n')
+  const exec = { name: 'read', signal: new AbortController().signal, agent: { session: { id: 'sess-read-headless-1' } } }
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(~/, 'this window must actually be cut: ' + shown)
+  const shownNumbers = shown.split('\n').map((line) => /^(\d+):/.exec(line)).filter(Boolean).map((m) => Number(m[1]))
+  assert.ok(shownNumbers[0] > 1, 'the cut must drop file line 1 so the envelope no longer anchors the count: ' + shown)
+  assert.doesNotMatch(shown, /re-read with offset/)
+  assert.match(shown, /\[re-run narrower\]/)
+})
+
+test('a numbered-looking result from a tool that is not read still says re-run narrower', async (t) => {
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const wide = Array.from({ length: 400 }, (_, index) => (index + 1) + ': match line ' + index + ' payload padding padding').join('\n')
+  const exec = { name: 'glob', signal: new AbortController().signal, agent: { session: { id: 'sess-glob-1' } } }
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(~/)
+  assert.match(shown, /\[re-run narrower\]/)
+  assert.doesNotMatch(shown, /offset=/)
+})
+
+test('a read result that is spilled keeps its unfold handle verbatim', async (t) => {
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000, slimSpillSkipTools: '' })
+  const slim = handlers.get('tools/post-execute')
+  const wide = readEnvelope(501, 400)
+  const exec = { name: 'read', signal: new AbortController().signal, agent: { session: { id: 'sess-read-spill-1' } } }
+  const decision = await slim(exec, { isError: false, content: [{ type: 'text', text: wide }] }, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  const handle = shown.match(/\[unfold (b[0-9a-z]+) from_line (\d+) to_line (\d+)\]/)
+  assert.ok(handle, 'a spilled read keeps a block handle on its original lines: ' + shown)
+  assert.doesNotMatch(shown, /re-read with offset|re-run narrower/)
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-read-spill-1' } }, signal: new AbortController().signal }
+  const a = Number(handle[2])
+  const b = Number(handle[3])
+  const sliceBack = await readAll(unfold, handle[1], sess, a, b)
+  assert.equal(sliceBack, wide.split('\n').slice(a - 1, b).join('\n'), 'the handle cuts the stored read text exactly')
 })
 
 test('a read result with one huge line is archived, so the cut line reads back whole', async (t) => {
@@ -1802,5 +1893,3 @@ test('above the forced-fold ceiling the ladder stays quiet', async (t) => {
   readings.tokens = 80000 // 80% occupancy: a forced fold owns the stage
   assert.deepEqual((await settle(handlers, agent)).messages, [])
 })
-
-

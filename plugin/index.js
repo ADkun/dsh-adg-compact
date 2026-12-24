@@ -2685,7 +2685,7 @@ async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitC
         rebuilt.push(units[index])
         continue
       }
-      text = renderCutMarkers(text, { blockId, skip: Boolean(skipThis) })
+      text = renderCutMarkers(text, { blockId, skip: Boolean(skipThis), read: String(exec.name || '').toLowerCase() === 'read' })
     }
     const beforeTokens = estimateText(units[index])
     const afterTokens = estimateText(text)
@@ -2777,12 +2777,17 @@ function nameSet(raw) {
  * chars. This replaces each with a handle pointing at the block the unit was spilled
  * to. The line range lives only in the handle (never repeated in the marker's brackets):
  * spilled L -> "(~t tokens)[unfold <block> from_line A to_line B]", spilled B/C/I/S ->
- * "(~t tokens)[unfold <block> from_line 1]"; a cheap-to-re-read tool (skip) -> "(~t
- * tokens)[re-read with offset/limit, lines A–B]"; a failed spill -> "(lines A–B, ~t
- * tokens)" for L and "(~t tokens)[re-run narrower …]" for B.
+ * "(~t tokens)[unfold <block> from_line 1]". A cheap-to-re-read tool (skip) has no
+ * block, and the kernel's line range counts the result text rather than the file the
+ * tool read: a read result is renumbered from its own "N: " line prefix into the
+ * file's line numbers -> "(~t tokens)[re-read with offset=A]" (no limit: the tool's
+ * own cap decides the window); every other skip result, and a read whose envelope
+ * or first numbered line did not survive the cut, says "(~t tokens)[re-run
+ * narrower]".
  */
-function renderCutMarkers(text, { blockId, skip }) {
+function renderCutMarkers(text, { blockId, skip, read }) {
   if (text.indexOf('\uE000') < 0) return text
+  const delta = !blockId && skip && read ? fileLineDelta(text) : null
   // A structurally-shrunk JSON document carries MANY I/S descriptors (one per elided
   // string / array), all pointing at the same archived block. Rendering a handle at each
   // would litter the text with dozens of identical pointers, each paging from the start.
@@ -2797,32 +2802,48 @@ function renderCutMarkers(text, { blockId, skip }) {
       structuredShown = true
       return structuredClause(descriptor, blockId, skip)
     }
-    return cutClause(descriptor, blockId, skip)
+    return cutClause(descriptor, blockId, delta)
   })
+}
+
+/**
+ * The offset from a read result's text line numbers to the file's own. It rests on the
+ * read envelope alone: three header lines, then the first numbered line. A cut that
+ * moves or drops any of them leaves the text unable to say which file line it counts
+ * from, so return null and let the hint fall back rather than print a wrong offset.
+ */
+function fileLineDelta(text) {
+  const lines = text.split('\n')
+  if (lines.length < 4) return null
+  if (!lines[0].startsWith('<path>') || !lines[1].startsWith('<type>') || lines[2] !== '<content>') return null
+  const match = /^(\d+):/.exec(lines[3])
+  if (!match) return null
+  return Number(match[1]) - 4
 }
 
 function structuredClause(descriptor, blockId, skip) {
   if (blockId) return '[unfold ' + blockId + ' from_line 1]'
-  return skip ? '[re-read or re-run narrower]' : ''
+  return skip ? '[re-run narrower]' : ''
 }
 
-function cutClause(descriptor, blockId, skip) {
+function cutClause(descriptor, blockId, delta) {
   const parts = String(descriptor).split(':')
   const kind = parts[0]
   if (kind === 'L') {
-    const first = parts[1]
-    const last = parts[2]
+    const first = Number(parts[1])
+    const last = Number(parts[2])
     const tokens = parts[3]
-    const range = first === last ? 'line ' + first : 'lines ' + first + '–' + last
     if (blockId) return '(~' + tokens + ' tokens)[unfold ' + blockId + ' from_line ' + first + ' to_line ' + last + ']'
-    if (skip) return '(~' + tokens + ' tokens)[re-read with offset/limit, ' + range + ']'
-    return '(' + range + ', ~' + tokens + ' tokens)'
+    if (delta !== null) {
+      const from = first + delta
+      if (from >= 1) return '(~' + tokens + ' tokens)[re-read with offset=' + from + ']'
+    }
+    return '(~' + tokens + ' tokens)[re-run narrower]'
   }
   if (kind === 'B') {
     const tokens = parts[1]
     if (blockId) return '(~' + tokens + ' tokens)[unfold ' + blockId + ' from_line 1]'
-    if (skip) return '(~' + tokens + ' tokens)[re-read with offset/limit or re-run narrower]'
-    return '(~' + tokens + ' tokens)[re-run narrower or re-read a narrower range]'
+    return '(~' + tokens + ' tokens)[re-run narrower]'
   }
   if (kind === 'C') {
     const line = parts[1]

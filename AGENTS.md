@@ -64,7 +64,7 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 645 通过、0 失败 |
+| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 649 通过、0 失败 |
 | 回放基线 | [机检] `plugin/test/replay.test.mjs`（含在上面的 `node --test` 里一起跑） | 每段 fixture 的折叠规划与削瘦输出，与冻结的 `*.golden.json` 逐字段一致；红了要解释，有意改动则 `node scripts/replay-bake.mjs` 更新基线并在 PR 写明 |
 | 内核用例 | [机检] `cargo test --release` | 102 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
