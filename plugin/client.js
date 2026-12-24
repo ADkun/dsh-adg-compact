@@ -253,7 +253,6 @@ window.__ModuleLoader__.load({
       newsUnchanged: "对话未改动",
       newsElapsed: "已 {sec} 秒",
       newsCacheHit: "缓存 {rate}%",
-      newsCacheMiss: "未命中缓存",
       newsDismiss: "关闭",
       newsCost: "新输入 {input} · 命中 {cache} · 写出 {write} · 输出 {out}",
       newsRouteWarm: "热路：前缀原样重放",
@@ -542,7 +541,6 @@ window.__ModuleLoader__.load({
       newsUnchanged: "the conversation is unchanged",
       newsElapsed: "{sec}s",
       newsCacheHit: "cache {rate}%",
-      newsCacheMiss: "no cache hit",
       newsDismiss: "Dismiss",
       newsCost: "new input {input} · cache read {cache} · cache write {write} · output {out}",
       newsRouteWarm: "warm: the prefix was replayed as it was",
@@ -2572,16 +2570,16 @@ window.__ModuleLoader__.load({
 
     /**
      * The cache share as a chip: the one number that tells a warm fold from a cold
-     * one. Two branches, exactly as specified: 60% and up reads "cache N%", anything
-     * lower reads "no cache hit". The exact read/write buckets stay in the hover
-     * bill, so the dismissed middle band still has its real number one hover away.
+     * one. It always prints the real share, "cache N%", however low - a low share is
+     * still a share, and calling a 14% reuse "no cache hit" read as nothing reused.
+     * `tone` still flags a low share for the eye; the exact read/write buckets stay
+     * in the hover bill.
      * No usage reported -> no chip at all (never a fabricated 0%).
      */
     function cacheChip(record, t) {
       const rate = cacheRate(record && record.usage);
       if (rate === null) return null;
-      if (rate >= 60) return { text: t("newsCacheHit").replace("{rate}", String(rate)), tone: "hit" };
-      return { text: t("newsCacheMiss"), tone: "miss" };
+      return { text: t("newsCacheHit").replace("{rate}", String(rate)), tone: rate >= 60 ? "hit" : "miss" };
     }
 
     /** The full bill, on hover only: the banner states the outcome, not the invoice. */

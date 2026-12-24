@@ -1426,9 +1426,10 @@ test('the fold banner reads the one zero-argument call the news service answers'
   assert.equal(descriptor.result.mode, 'src-json')
 })
 
-test('the cache chip has two branches: 60% and up reads the share, below reads no hit', () => {
-  // The requirement is explicit: >=60% shows "cache N%", anything else "no cache
-  // hit". The exact buckets stay in the hover bill.
+test('the cache chip always prints the real share, however low, and never reads "no hit"', () => {
+  // A low share is still a share: 20% or 0% reuse must print as "cache N%", never
+  // a flat "no cache hit" that reads as nothing was reused. tone still flags a low
+  // share; the exact buckets stay in the hover bill.
   const client = loadClient()
   const { ctx } = fakeContext()
   client.apply(ctx)
@@ -1436,9 +1437,10 @@ test('the cache chip has two branches: 60% and up reads the share, below reads n
   const view = (usage) => client.describeNews({ phase: 'done', outcome: 'folded', messages: 1, usage }, t)
   assert.equal(view({ inputTokens: 4, cacheReadTokens: 96 }).chip.text, '缓存 96%')
   assert.equal(view({ inputTokens: 4, cacheReadTokens: 96 }).chip.tone, 'hit')
-  assert.equal(view({ inputTokens: 40, cacheReadTokens: 10 }).chip.text, '未命中缓存')
+  assert.equal(view({ inputTokens: 40, cacheReadTokens: 10 }).chip.text, '缓存 20%')
   assert.equal(view({ inputTokens: 40, cacheReadTokens: 10 }).chip.tone, 'miss')
-  assert.equal(view({ inputTokens: 50, outputTokens: 5 }).chip.text, '未命中缓存')
+  assert.equal(view({ inputTokens: 50, outputTokens: 5 }).chip.text, '缓存 0%')
+  assert.equal(view({ inputTokens: 50, outputTokens: 5 }).chip.tone, 'miss')
   // No usage reported at all -> no chip (never a fabricated 0%).
   assert.equal(view(undefined).chip, null)
 })
@@ -1559,7 +1561,7 @@ test('a fold that reported too little still renders', () => {
   assert.doesNotMatch(view.text, /undefined|null|NaN/)
   assert.doesNotMatch(view.title, /undefined|null|NaN/)
   const miss = client.describeNews({ phase: 'done', outcome: 'folded', messages: 3, usage: { inputTokens: 50, outputTokens: 5 } }, t)
-  assert.equal(miss.chip.text, 'no cache hit')
+  assert.equal(miss.chip.text, 'cache 0%')
 })
 
 test('a Remote answer is unwrapped only when it succeeded', () => {
