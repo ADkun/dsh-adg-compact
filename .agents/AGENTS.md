@@ -9,7 +9,7 @@
 |---|---|---|---|
 | `architecture` | 7 | 2026-12-23 | `knowledge/architecture/` |
 | `context-image` | 5 | 2026-12-18 | `knowledge/context-image/` |
-| `dsh-client-ui` | 2 | 2026-12-23 | `knowledge/dsh-client-ui/` |
+| `dsh-client-ui` | 3 | 2026-12-24 | `knowledge/dsh-client-ui/` |
 | `dsh-host` | 2 | 2026-12-24 | `knowledge/dsh-host/` |
 | `dsh-market` | 1 | 2026-12-16 | `knowledge/dsh-market-version-source.md` |
 | `idle-fold` | 1 | 2026-12-16 | `knowledge/idle-preheat-fold.md` |
