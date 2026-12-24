@@ -3159,6 +3159,93 @@ test('the band picks the chips it sweeps over, through the chips the DOM is show
   assert.match(blocklistText(mount.tree).join(' '), /2 picked/)
   for (const fn of listeners.get('mouseup') || []) fn({})
 })
+test('a drag that starts in the empty search box band-selects the chips it crosses', () => {
+  const { mount, listeners } = mountBlocklist('bro, tdd, grill-me', { trackRefs: true })
+  const chipRects = [
+    { name: 'bro', left: 6, right: 30, top: 8, bottom: 22 },
+    { name: 'tdd', left: 36, right: 60, top: 8, bottom: 22 },
+    { name: 'grill-me', left: 66, right: 120, top: 8, bottom: 22 },
+  ]
+  const paint = () => {
+    const box = findBlockBox(mount.tree)
+    box.getBoundingClientRect = () => ({ left: 0, top: 0, right: 300, bottom: 40 })
+    box.querySelectorAll = () => chipRects.map((rect) => ({ getAttribute: () => rect.name, getBoundingClientRect: () => rect }))
+    return box
+  }
+  const box = paint()
+  const input = findBlockInput(mount.tree)
+  let prevented = 0
+  box.props.onMouseDown({ button: 0, clientX: 130, clientY: 20, target: input, currentTarget: box, preventDefault() { prevented += 1 } })
+  assert.equal(prevented, 1, 'the press on the search box is kept from taking focus mid-drag')
+  for (const fn of listeners.get('mousemove') || []) fn({ clientX: 90, clientY: 20 })
+  assert.equal(findBlockChip(mount.tree, 'grill-me').props['data-selected'], 'true', 'the chip the band clips is picked')
+  assert.equal(findBlockChip(mount.tree, 'tdd').props['data-selected'], 'false', 'a chip the band has not reached stays out')
+  for (const fn of listeners.get('mousemove') || []) fn({ clientX: 4, clientY: 20 })
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'true', 'the far chip is picked once the band reaches it')
+  assert.equal(findBlockChip(mount.tree, 'tdd').props['data-selected'], 'true')
+  assert.ok(findBlockBand(mount.tree), 'the band is drawn from the search box too')
+  for (const fn of listeners.get('mouseup') || []) fn({})
+  assert.equal(findBlockBand(mount.tree), null, 'the band goes on release')
+  const now = findBlockBox(mount.tree)
+  now.props.onClick({ target: now, currentTarget: now })
+  assert.doesNotMatch(blocklistText(mount.tree).join(' '), /skillBlockCount/, 'the click after the drag does not open the panel')
+})
+test('a press and release on the empty search box focuses the search input and opens the panel, selecting nothing', () => {
+  const { mount, focused, edits, listeners } = mountBlocklist('bro, tdd', { trackRefs: true })
+  const box = findBlockBox(mount.tree)
+  const input = findBlockInput(mount.tree)
+  let prevented = 0
+  box.props.onMouseDown({ button: 0, clientX: 120, clientY: 12, target: input, currentTarget: box, preventDefault() { prevented += 1 } })
+  assert.equal(prevented, 1, 'the mousedown is kept from focusing the input natively')
+  const moves = listeners.get('mousemove') || []
+  assert.equal(moves.length, 1, 'the press still listens for a drag')
+  for (const fn of moves) fn({ clientX: 121, clientY: 12 })
+  assert.equal(findBlockBand(mount.tree), null, 'a press inside the click slop draws no band')
+  for (const fn of listeners.get('mouseup') || []) fn({ clientX: 121, clientY: 12 })
+  assert.equal(focused.length, 1, 'the release hands focus back to the search input')
+  assert.equal(focused[focused.length - 1].props.type, 'search')
+  // In the browser the focus rings onFocus, which opens the panel; the click that
+  // follows a plain press reaches the box and opens it here.
+  box.props.onClick({ target: input, currentTarget: box })
+  assert.match(blocklistText(mount.tree).join(' '), /skillBlockCount/, 'the panel opens')
+  assert.doesNotMatch(blocklistText(mount.tree).join(' '), /picked/, 'nothing is selected')
+  assert.equal(edits.length, 0, 'the press changes no name')
+})
+test('with text in the search box, a press on it starts no band', () => {
+  const { mount, listeners } = mountBlocklist('bro, tdd', { trackRefs: true })
+  findBlockInput(mount.tree).props.onChange({ target: { value: 'b' } })
+  assert.equal(findBlockInput(mount.tree).props.value, 'b')
+  const box = findBlockBox(mount.tree)
+  const input = findBlockInput(mount.tree)
+  let prevented = 0
+  box.props.onMouseDown({ button: 0, clientX: 10, clientY: 10, target: input, currentTarget: box, preventDefault() { prevented += 1 } })
+  assert.equal(prevented, 0, 'the press is left to the browser: native text selection')
+  assert.equal((listeners.get('mousemove') || []).length, 0, 'no drag listener is attached')
+  for (const fn of listeners.get('mousemove') || []) fn({ clientX: 60, clientY: 20 })
+  assert.equal(findBlockBand(mount.tree), null, 'no band appears')
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'false', 'no chip is picked')
+  assert.equal((listeners.get('mouseup') || []).length, 0, 'not even the release is listened for')
+})
+test('a chip border is longhands, so the selected colour returns to the grey token after Escape', () => {
+  const { mount } = mountBlocklist('bro, tdd')
+  const grey = 'var(--dsw-alias-border-l4)'
+  const primary = 'var(--dsw-alias-state-business-primary)'
+  const rest = findBlockChip(mount.tree, 'bro')
+  assert.equal(rest.props.style.border, undefined, 'no border shorthand: the colour override would be emptied when removed')
+  assert.equal(rest.props.style.borderWidth, '1px')
+  assert.equal(rest.props.style.borderStyle, 'solid')
+  assert.equal(rest.props.style.borderColor, grey)
+  findBlockChip(mount.tree, 'bro').props.onClick({ stopPropagation() {}, ctrlKey: true })
+  const on = findBlockChip(mount.tree, 'bro')
+  assert.equal(on.props.style.borderColor, primary, 'selection swaps the colour alone')
+  assert.equal(on.props.style.borderWidth, '1px', 'and leaves the width in place')
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'Escape', preventDefault() {}, target: {} })
+  const off = findBlockChip(mount.tree, 'bro')
+  assert.equal(off.props['data-selected'], 'false')
+  assert.equal(off.props.style.borderColor, grey, 'the grey token comes back, not currentColor')
+  assert.equal(off.props.style.border, undefined)
+  assert.equal(off.props.style.background, 'var(--dsw-alias-bg-layer-1)', 'and the fill flips back too')
+})
 test('the selection lets go when focus leaves the box, and stays while focus moves inside it', () => {
   const { mount, edits } = mountBlocklist('bro, tdd', { trackRefs: true })
   findBlockChip(mount.tree, 'bro').props.onClick({ stopPropagation() {}, ctrlKey: true })
@@ -3700,6 +3787,5 @@ test('with no DOM the panel is still a sibling of the strip, never its child', a
   assert.equal(mount.tree.children[0], openStrip)
   assert.equal(mount.tree.children[1], dialog)
 })
-
 
 
