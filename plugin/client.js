@@ -133,7 +133,7 @@ window.__ModuleLoader__.load({
       reinjectSkillsMax: "最多重注入条数",
       reinjectSkillsMaxHint: "每个会话最多补回多少条「不同的」skill（去重后计数）。超限时按：用户调用的优先、其中取最早；余下名额给模型加载的、取最新。0 = 不限。默认 0。",
       reinjectSkillsBlocklist: "不重注入的 skill",
-      reinjectSkillsBlocklistHint: "选中的 skill 折叠后一律不再补回。像 /bro 这种只作用当轮的一次性 skill，补回来会被模型误当成一次新指令、打断正在做的事——把它加进这里即可。名字精确匹配、不区分大小写；也支持手动输入列表里没有的名字。",
+      reinjectSkillsBlocklistHint: "选中的 skill 折叠后一律不再补回。像 /bro 这种只作用当轮的一次性 skill，补回来会被模型误当成一次新指令、打断正在做的事——把它加进这里即可。名字精确匹配、不区分大小写；也支持手动输入列表里没有的名字。多选：从框的空白处按住拖动可框选一片，Ctrl+点 加选或减选一个；搜索框空着时 Ctrl+A 全选、Backspace/Delete 删除选中、Ctrl+C / Ctrl+V 复制粘贴、Ctrl+Z 撤销、Ctrl+Shift+Z 重做；搜索框里有字时这些键都归输入框。",
       skillBlockSearch: "搜索 skill…",
       skillBlockEmpty: "没有匹配的 skill",
       skillBlockNone: "当前不屏蔽任何 skill",
@@ -144,6 +144,7 @@ window.__ModuleLoader__.load({
       skillBlockUnavailable: "读不到 skill 目录，仍可手动输入名字。",
       skillBlockRemove: "移除",
       skillBlockClose: "收起",
+      skillBlockSelected: "已选中 {n} 项 · Backspace 删除 · Ctrl+C 复制 · Ctrl+A 全选 · Ctrl+Z 撤销",
       skillSourceUser: "用户",
       skillSourceBundled: "内置",
       skillSourceProject: "项目",
@@ -421,7 +422,7 @@ window.__ModuleLoader__.load({
       reinjectSkillsMax: "Max skills to re-inject",
       reinjectSkillsMaxHint: "How many distinct skills (counted after de-duplication) to keep per session. Over the cap: user-invoked first, earliest of those; the rest of the slots go to model-loaded, latest first. 0 = unlimited. Default 0.",
       reinjectSkillsBlocklist: "Skills never to re-inject",
-      reinjectSkillsBlocklistHint: "Selected skills are never spliced back after a fold. A one-shot skill like /bro belongs to its turn; re-injected, the model reads it as a fresh instruction and stops what it was doing. Add such skills here. Names match exactly, case-insensitive; you can also type a name that is not in the list.",
+      reinjectSkillsBlocklistHint: "Selected skills are never spliced back after a fold. A one-shot skill like /bro belongs to its turn; re-injected, the model reads it as a fresh instruction and stops what it was doing. Add such skills here. Names match exactly, case-insensitive; you can also type a name that is not in the list. Selecting several: drag across the empty space of the box to band-select a run, Ctrl+click adds or removes one; with the search box empty, Ctrl+A selects all, Backspace/Delete removes the selected, Ctrl+C / Ctrl+V copy and paste, Ctrl+Z undoes and Ctrl+Shift+Z redoes; while the search box holds text those keys belong to the input box.",
       skillBlockSearch: "Search skills…",
       skillBlockEmpty: "No matching skills",
       skillBlockNone: "Nothing blocked",
@@ -432,6 +433,7 @@ window.__ModuleLoader__.load({
       skillBlockUnavailable: "No skill directory; you can still type names.",
       skillBlockRemove: "Remove",
       skillBlockClose: "Done",
+      skillBlockSelected: "{n} selected · Backspace deletes · Ctrl+C copies · Ctrl+A selects all · Ctrl+Z undoes",
       skillSourceUser: "user",
       skillSourceBundled: "built-in",
       skillSourceProject: "project",
@@ -872,9 +874,16 @@ window.__ModuleLoader__.load({
       healthItem: { display: "grid", gap: "3px", padding: "8px 10px", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", background: "var(--dsw-alias-bg-layer-2)" },
       // The skill blocklist multi-select: chips inside a box that also holds the inline
       // search; the row list reuses the model picker's flex column.
-      multiBox: { boxSizing: "border-box", width: "100%", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px", padding: "4px 6px", minHeight: "30px", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)" },
+      multiBox: { position: "relative", boxSizing: "border-box", width: "100%", display: "flex", flexWrap: "wrap", alignItems: "center", gap: "5px", padding: "4px 6px", minHeight: "30px", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)" },
       chip: { display: "inline-flex", alignItems: "center", gap: "4px", padding: "1px 6px", fontSize: "11px", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "4px" },
+      // A chip in the live selection: the Host primary token on the border and one
+      // layer up for the fill (the row-hover idiom, fallback written into the value).
+      chipSel: { borderColor: "var(--dsw-alias-state-business-primary)", background: "var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2))" },
       chipX: { padding: 0, margin: 0, fontSize: "12px", lineHeight: 1, color: "var(--dsw-alias-label-tertiary)", background: "transparent", border: "none", cursor: "pointer" },
+      // The rubber band: a hairline in the same token, filled by its own opacity.
+      band: { position: "absolute", boxSizing: "border-box", pointerEvents: "none", border: "1px solid var(--dsw-alias-state-business-primary)", background: "var(--dsw-alias-state-business-primary)", opacity: 0.18, borderRadius: "2px" },
+      // The "3 selected - Backspace deletes..." line under the box while a selection is live.
+      skillSelNote: { fontSize: "11px", color: "var(--dsw-alias-state-business-primary)" },
       multiInput: { flex: 1, minWidth: "90px", boxSizing: "border-box", padding: "2px 2px", fontSize: "12px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-primary)", background: "transparent", border: "none", outline: "none" },
       skillRow: { boxSizing: "border-box", flex: "none", width: "100%", display: "flex", alignItems: "baseline", gap: "8px", padding: "5px 8px", fontSize: "12px", fontFamily: "var(--dsw-font-family)", textAlign: "left", color: "var(--dsw-alias-label-primary)", background: "transparent", border: "none", borderRadius: "4px", cursor: "pointer" },
       skillName: { flex: "none", color: "var(--dsw-alias-label-primary)" },
@@ -1078,10 +1087,233 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Clipboard text to names: commas, whitespace (space, tab, newline) and semicolons
+     * all separate; a leading slash is dropped because a chat message names a skill
+     * "/bro"; blanks go; duplicates match case-insensitively and the first spelling wins.
+     */
+    function blocklistImport(text) {
+      const seen = new Set();
+      const out = [];
+      for (const part of String(text == null ? "" : text).split(/[,\s;]+/)) {
+        const name = part.trim().replace(/^\/+/, "").trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(name);
+      }
+      return out;
+    }
+
+    /**
+     * The selected names as clipboard text: the list's own order, ", " between them.
+     * The selection's own order is not the user's order - the list is.
+     */
+    function blocklistExport(names, sel) {
+      const list = Array.isArray(names) ? names : [];
+      const chosen = new Set((Array.isArray(sel) ? sel : []).map((name) => String(name).toLowerCase()));
+      return list.filter((name) => chosen.has(String(name).toLowerCase())).join(", ");
+    }
+
+    /**
+     * What a shortcut means in the blocklist box, or null to leave it to the browser.
+     * Pure, so the whole key map is pinned without a DOM.
+     *
+     * While the search box holds text every key is the input box's own (selecting,
+     * deleting, pasting, undoing typing, IME composition): all of them answer null.
+     * With the box empty the list owns Ctrl/Cmd+A, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or
+     * Ctrl/Cmd+Y, Backspace / Delete over a live selection, and Escape to drop that
+     * selection. Escape with nothing selected answers null too, so blocklistKey still
+     * closes the panel.
+     */
+    function blocklistShortcut(event, state) {
+      if (!event) return null;
+      const info = state || {};
+      const query = String(info.query == null ? "" : info.query);
+      if (query !== "" || event.altKey) return null;
+      const key = typeof event.key === "string" ? event.key : "";
+      const ctrl = Boolean(event.ctrlKey || event.metaKey);
+      const sel = Array.isArray(info.sel) ? info.sel : [];
+      if (key === "Escape") return sel.length > 0 ? "clearSelection" : null;
+      const lower = key.toLowerCase();
+      if (ctrl && lower === "a" && !event.shiftKey) return "selectAll";
+      if (ctrl && lower === "z") return event.shiftKey ? "redo" : "undo";
+      if (ctrl && lower === "y") return "redo";
+      if (key === "Backspace" || key === "Delete") return sel.length > 0 ? "deleteSelection" : null;
+      return null;
+    }
+
+    /**
+     * Which chips a rubber band touches: a chip and a band intersect unless one is
+     * wholly on one side of the other, so a touch along an edge counts too (the
+     * pointer reaching the chip's first row picks it up). Chip order, blanks dropped.
+     */
+    function blocklistBandHits(chips, band) {
+      const list = Array.isArray(chips) ? chips : [];
+      if (!band || typeof band !== "object") return [];
+      const left = Math.min(band.left, band.right);
+      const right = Math.max(band.left, band.right);
+      const top = Math.min(band.top, band.bottom);
+      const bottom = Math.max(band.top, band.bottom);
+      const hits = [];
+      for (const chip of list) {
+        if (!chip || typeof chip.name !== "string" || chip.name === "") continue;
+        const cLeft = Math.min(chip.left, chip.right);
+        const cRight = Math.max(chip.left, chip.right);
+        const cTop = Math.min(chip.top, chip.bottom);
+        const cBottom = Math.max(chip.top, chip.bottom);
+        if (cRight < left || cLeft > right || cBottom < top || cTop > bottom) continue;
+        hits.push(chip.name);
+      }
+      return hits;
+    }
+
+    /** How many list snapshots each way the blocklist remembers. */
+    const BLOCKLIST_UNDO_MAX = 50;
+
+    /** The names that still exist in the list, in the list's own order and spelling. */
+    function blocklistPick(names, sel) {
+      const keys = new Set((Array.isArray(sel) ? sel : []).map((name) => String(name).toLowerCase()));
+      if (keys.size === 0) return [];
+      return names.filter((name) => keys.has(name.toLowerCase()));
+    }
+
+    /** Push one snapshot, dropping the oldest past the cap. */
+    function blocklistPush(stack, snapshot) {
+      const next = stack.concat([snapshot]);
+      return next.length > BLOCKLIST_UNDO_MAX ? next.slice(next.length - BLOCKLIST_UNDO_MAX) : next;
+    }
+
+    /** Two name lists are the same list - the only question a no-op change answers. */
+    function blocklistSameNames(a, b) {
+      return a.length === b.length && a.every((name, index) => name === b[index]);
+    }
+
+    /** Trim, drop blanks, de-duplicate case-insensitively (first spelling wins). */
+    function blocklistDedupe(list) {
+      const seen = new Set();
+      const out = [];
+      for (const raw of Array.isArray(list) ? list : []) {
+        const name = String(raw == null ? "" : raw).trim();
+        if (!name) continue;
+        const key = name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(name);
+      }
+      return out;
+    }
+
+    /**
+     * The whole edit model of the blocklist as one pure reducer:
+     *   { names, sel, undo, redo } -> { names, sel, undo, redo }
+     *
+     * names is the list the field is showing (the form still owns the value), sel the
+     * live selection, undo / redo are name snapshots - never selection snapshots: undo
+     * restores the list and drops the selection. Only a change to the list pushes a
+     * step: removing a name that is not there, adding only duplicates or pasting
+     * nothing is not a step. Actions:
+     *   { type: "add", names: string[] }
+     *   { type: "remove", names: string[] }
+     *   { type: "deleteSelection" }
+     *   { type: "paste", names: string[] }   replaces the selection, else appends
+     *   { type: "select", names: string[] }  the band: unions into the selection
+     *   { type: "selectAll" }
+     *   { type: "toggleSelect", name: string }
+     *   { type: "clearSelect" }
+     *   { type: "undo" }
+     *   { type: "redo" }
+     */
+    function blocklistApply(state, action) {
+      const cur = state && typeof state === "object" ? state : {};
+      const names = Array.isArray(cur.names) ? cur.names.map(String) : [];
+      const undo = Array.isArray(cur.undo) ? cur.undo : [];
+      const redo = Array.isArray(cur.redo) ? cur.redo : [];
+      const sel = blocklistPick(names, cur.sel);
+      const act = action && typeof action === "object" ? action : {};
+      const listed = Array.isArray(act.names) ? act.names : [];
+      const keep = (nextSel) => ({ names, sel: blocklistPick(names, nextSel), undo, redo });
+      const record = (nextNames, nextSel) => ({
+        names: nextNames,
+        sel: blocklistPick(nextNames, nextSel),
+        undo: blocklistPush(undo, names.slice()),
+        redo: [],
+      });
+      if (act.type === "select") return keep(sel.concat(listed));
+      if (act.type === "selectAll") return keep(names);
+      if (act.type === "toggleSelect") {
+        const key = String(act.name == null ? "" : act.name).toLowerCase();
+        if (!key) return keep(sel);
+        const on = sel.some((name) => name.toLowerCase() === key);
+        return keep(on ? sel.filter((name) => name.toLowerCase() !== key) : sel.concat([String(act.name)]));
+      }
+      if (act.type === "clearSelect") return keep([]);
+      if (act.type === "add") {
+        const seen = new Set(names.map((name) => name.toLowerCase()));
+        const next = names.slice();
+        for (const name of blocklistDedupe(listed)) {
+          const key = name.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          next.push(name);
+        }
+        if (blocklistSameNames(next, names)) return keep(sel);
+        return record(next, sel);
+      }
+      if (act.type === "remove") {
+        const drop = new Set(listed.map((name) => String(name).toLowerCase()));
+        const next = names.filter((name) => !drop.has(name.toLowerCase()));
+        if (blocklistSameNames(next, names)) return keep(sel);
+        return record(next, sel);
+      }
+      if (act.type === "deleteSelection") {
+        if (sel.length === 0) return keep(sel);
+        const drop = new Set(sel.map((name) => name.toLowerCase()));
+        const next = names.filter((name) => !drop.has(name.toLowerCase()));
+        if (blocklistSameNames(next, names)) return keep([]);
+        return record(next, []);
+      }
+      if (act.type === "paste") {
+        const incoming = blocklistDedupe(listed);
+        if (incoming.length === 0) return keep(sel);
+        const drop = new Set(sel.map((name) => name.toLowerCase()));
+        const base = sel.length > 0 ? names.filter((name) => !drop.has(name.toLowerCase())) : names.slice();
+        const seen = new Set(base.map((name) => name.toLowerCase()));
+        const next = base.slice();
+        for (const name of incoming) {
+          const key = name.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          next.push(name);
+        }
+        if (blocklistSameNames(next, names)) return keep(sel);
+        return record(next, []);
+      }
+      if (act.type === "undo" || act.type === "redo") {
+        const from = act.type === "undo" ? undo : redo;
+        if (from.length === 0) return keep(sel);
+        const snapshot = from[from.length - 1];
+        const rest = from.slice(0, -1);
+        const nextNames = Array.isArray(snapshot) ? snapshot.map(String) : [];
+        const moved = blocklistPush(act.type === "undo" ? redo : undo, names.slice());
+        return {
+          names: nextNames,
+          sel: [],
+          undo: act.type === "undo" ? rest : moved,
+          redo: act.type === "undo" ? moved : rest,
+        };
+      }
+      return keep(sel);
+    }
+
+    /**
      * The skill blocklist as a chip-and-search multi-select (prototype variant A).
      * Selected names are chips in the box; the list opens in place under it, filtered
      * as you type, selected rows first. A typed name not in the catalog can still be
      * added, so a project or preset skill the directory cannot see is one keypress away.
+     *
+     * The component is only "DOM event -> blocklistApply action" and paint: every rule
+     * (multi-select, clipboard, undo) lives in the pure helpers above.
      */
     function SkillBlocklistField(props) {
       const { t, field, value, disabled, onEdit, skillCatalog } = props;
@@ -1090,14 +1322,30 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = React.useState("");
       const [active, setActive] = React.useState(-1);
       const [order, setOrder] = React.useState(null);
+      const [editor, setEditor] = React.useState(() => ({ sel: [], undo: [], redo: [] }));
+      const [band, setBand] = React.useState(null);
       const search = React.useRef(null);
+      const boxRef = React.useRef(null);
+      const drag = React.useRef(null);
+      const swallow = React.useRef(false);
+      const live = React.useRef(null);
       // A hook read out of its render pass (the test harness walks components) can hand
       // back a slot that belongs to a different component; keep the reads type-safe.
       const queryText = typeof query === "string" ? query : "";
+      const store = editor && typeof editor === "object" ? editor : {};
+      const storedSel = Array.isArray(store.sel) ? store.sel : [];
+      const storedUndo = Array.isArray(store.undo) ? store.undo : [];
+      const storedRedo = Array.isArray(store.redo) ? store.redo : [];
       const opened = open === true;
       const fieldKey = (field && field.key) || "reinjectSkillsBlocklist";
       const status = skillCatalog ? skillCatalog.status : "loading";
       const skills = status === "ready" && skillCatalog && Array.isArray(skillCatalog.skills) ? skillCatalog.skills : [];
+      // The selection is stored beside the list and shown only through it: a name the
+      // list no longer carries drops out here as well as in the reducer.
+      const selKeys = new Set(storedSel.map((name) => String(name).toLowerCase()));
+      const picked = selected.filter((name) => selKeys.has(name.toLowerCase()));
+      const bandRect = band && typeof band === "object" ? band : null;
+      live.current = { names: selected, sel: picked, undo: storedUndo, redo: storedRedo, query: queryText };
       const baseRows = status === "ready" ? skillBlockRows(skills, selected, queryText) : [];
       const rows = status === "ready" ? (opened ? orderBlockRows(baseRows, order) : baseRows) : [];
       // Freeze the display order when the panel opens; ordering it on every render
@@ -1107,24 +1355,274 @@ window.__ModuleLoader__.load({
         if (!opened) setOrder(skillBlockRows(skills, selected, "").map((row) => row.name.toLowerCase()));
         setOpen(true);
       };
-      const commit = (names) => onEdit(fieldKey, names.join(", "));
-      const isOn = (name) => selected.some((n) => n.toLowerCase() === String(name).toLowerCase());
-      const toggle = (name) => commit(isOn(name) ? selected.filter((n) => n.toLowerCase() !== String(name).toLowerCase()) : selected.concat([String(name)]));
-      const remove = (name) => commit(selected.filter((n) => n.toLowerCase() !== String(name).toLowerCase()));
+      const snapshot = () => live.current || { names: selected, sel: picked, undo: storedUndo, redo: storedRedo, query: queryText };
+      const updateQuery = (next) => {
+        setQuery(next);
+        if (live.current) live.current = Object.assign({}, live.current, { query: next });
+      };
+      /** One transition: the reducer decides, and only a moved list reaches the form. */
+      const applyEdit = (action) => {
+        const cur = snapshot();
+        const next = blocklistApply(cur, action);
+        const moved = !blocklistSameNames(cur.names, next.names);
+        live.current = Object.assign({}, cur, { names: next.names, sel: next.sel, undo: next.undo, redo: next.redo });
+        if (moved) onEdit(fieldKey, next.names.join(", "));
+        setEditor({ sel: next.sel, undo: next.undo, redo: next.redo });
+        return next;
+      };
+      /** Keep the keyboard in this box after an edit, or the next shortcut is lost. */
+      const focusBox = (nextQuery) => {
+        const cur = snapshot();
+        const q = typeof nextQuery === "string" ? nextQuery : String(cur.query == null ? "" : cur.query);
+        Promise.resolve().then(() => {
+          if (q !== "") {
+            const input = search.current;
+            if (input && typeof input.focus === "function") {
+              input.focus();
+              if (typeof input.setSelectionRange === "function") input.setSelectionRange(q.length, q.length);
+            }
+            return;
+          }
+          const box = boxRef.current;
+          if (box && typeof box.focus === "function") box.focus();
+        });
+      };
+      const isOn = (name, list) => (Array.isArray(list) ? list : selected).some((item) => item.toLowerCase() === String(name).toLowerCase());
+      const toggleRow = (name) => {
+        applyEdit(isOn(name) ? { type: "remove", names: [String(name)] } : { type: "add", names: [String(name)] });
+      };
+      const isSelfTarget = (event) => {
+        const target = event && event.target;
+        if (!target) return false;
+        const box = boxRef.current;
+        if (box && target === box) return true;
+        return Boolean(event.currentTarget && target === event.currentTarget);
+      };
+      const isInputTarget = (target) => {
+        if (!target) return false;
+        if (search.current && target === search.current) return true;
+        return String(target.tagName || target.nodeName || "").toUpperCase() === "INPUT";
+      };
+      const swallowClick = () => {
+        swallow.current = true;
+        if (typeof setTimeout === "function") setTimeout(() => { swallow.current = false; }, 0);
+      };
+      /** The chip rectangles the band test wants; empty without a DOM. */
+      const readChips = (node) => {
+        const box = node || boxRef.current;
+        if (!box || typeof box.querySelectorAll !== "function") return [];
+        return Array.prototype.map.call(box.querySelectorAll("[data-skill-chip]"), (node) => {
+          if (typeof node.getBoundingClientRect !== "function") return null;
+          const rect = node.getBoundingClientRect();
+          return { name: node.getAttribute("data-skill-chip") || "", left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+        }).filter((chip) => chip && chip.name !== "");
+      };
+      // A drag cut short by an unmount still has to release its pointer listeners.
+      React.useEffect(() => () => {
+        const active = drag.current;
+        drag.current = null;
+        if (active && typeof active.detach === "function") active.detach();
+      }, []);
+
+      const onBoxMouseDown = (event) => {
+        if (disabled || !event || !isSelfTarget(event)) return;
+        if (typeof event.button === "number" && event.button !== 0) return;
+        if (event.preventDefault) event.preventDefault();
+        swallow.current = false;
+        const start = { x: event.clientX, y: event.clientY };
+        const state = { moved: false, box: boxRef.current, detach: () => {} };
+        const onMove = (moveEvent) => {
+          if (!moveEvent || typeof moveEvent.clientX !== "number" || typeof moveEvent.clientY !== "number") return;
+          if (!state.moved) {
+            const dx = Math.abs(moveEvent.clientX - start.x);
+            const dy = Math.abs(moveEvent.clientY - start.y);
+            if (dx <= CLICK_SLOP_PX && dy <= CLICK_SLOP_PX) return;
+            state.moved = true;
+            applyEdit({ type: "clearSelect" });
+          }
+          const rect = {
+            left: Math.min(start.x, moveEvent.clientX),
+            right: Math.max(start.x, moveEvent.clientX),
+            top: Math.min(start.y, moveEvent.clientY),
+            bottom: Math.max(start.y, moveEvent.clientY),
+          };
+          // The band is anchored to the box the press started on, so its origin and
+          // the chips it reads come from one element.
+          const box = state.box || boxRef.current;
+          const origin = box && typeof box.getBoundingClientRect === "function" ? box.getBoundingClientRect() : { left: 0, top: 0 };
+          setBand({ left: rect.left - origin.left, top: rect.top - origin.top, width: rect.right - rect.left, height: rect.bottom - rect.top });
+          const hits = blocklistBandHits(readChips(box), rect);
+          if (hits.length > 0) applyEdit({ type: "select", names: hits });
+        };
+        const onUp = () => {
+          const moved = state.moved;
+          state.detach();
+          drag.current = null;
+          setBand(null);
+          if (moved) swallowClick();
+          focusBox();
+        };
+        const host = typeof window !== "undefined" && typeof window.addEventListener === "function" ? window
+          : (typeof document !== "undefined" && typeof document.addEventListener === "function" ? document : null);
+        if (host) {
+          host.addEventListener("mousemove", onMove);
+          host.addEventListener("mouseup", onUp);
+          state.detach = () => {
+            host.removeEventListener("mousemove", onMove);
+            host.removeEventListener("mouseup", onUp);
+          };
+        }
+        drag.current = state;
+      };
+
+      const onBoxClick = (event) => {
+        if (disabled) return;
+        if (swallow.current) { swallow.current = false; return; }
+        if (isSelfTarget(event)) {
+          applyEdit({ type: "clearSelect" });
+          focusBox();
+        }
+        openPanel();
+      };
+
+      const onBoxCopy = (event) => {
+        if (!event) return;
+        const target = event.target || {};
+        const selecting = isInputTarget(target) && typeof target.selectionStart === "number" && typeof target.selectionEnd === "number" && target.selectionStart !== target.selectionEnd;
+        if (selecting) return;
+        const cur = snapshot();
+        if (!Array.isArray(cur.sel) || cur.sel.length === 0) return;
+        const data = event.clipboardData || (typeof window !== "undefined" && window.clipboardData) || null;
+        if (!data || typeof data.setData !== "function") return;
+        if (event.preventDefault) event.preventDefault();
+        data.setData("text/plain", blocklistExport(cur.names, cur.sel));
+      };
+
+      const onBoxPaste = (event) => {
+        if (disabled || !event) return;
+        const target = event.target || {};
+        const selecting = isInputTarget(target) && typeof target.selectionStart === "number" && typeof target.selectionEnd === "number" && target.selectionStart !== target.selectionEnd;
+        const cur = snapshot();
+        if (String(cur.query == null ? "" : cur.query) !== "" || selecting) return;
+        const data = event.clipboardData || (typeof window !== "undefined" && window.clipboardData) || null;
+        if (!data || typeof data.getData !== "function") return;
+        const incoming = blocklistImport(data.getData("text/plain"));
+        if (incoming.length === 0) return;
+        if (event.preventDefault) event.preventDefault();
+        applyEdit({ type: "paste", names: incoming });
+        focusBox();
+      };
+
+      const onBoxBlur = (event) => {
+        if (disabled) return;
+        const next = event && event.relatedTarget;
+        const box = boxRef.current;
+        if (box && next && typeof box.contains === "function" && box.contains(next)) return;
+        const cur = snapshot();
+        if (!Array.isArray(cur.sel) || cur.sel.length === 0) return;
+        applyEdit({ type: "clearSelect" });
+      };
+
+      const onBoxKeyDown = (event) => {
+        if (disabled || !event) return;
+        // Composition keys belong to the IME, never to the list.
+        if (event.isComposing === true || event.keyCode === 229) return;
+        const target = event.target || {};
+        const inInput = isInputTarget(target);
+        const cur = snapshot();
+        const shortcut = blocklistShortcut(event, { query: cur.query, sel: cur.sel });
+        if (shortcut) {
+          if (event.preventDefault) event.preventDefault();
+          if (shortcut === "selectAll") applyEdit({ type: "selectAll" });
+          else if (shortcut === "deleteSelection") applyEdit({ type: "deleteSelection" });
+          else if (shortcut === "undo") applyEdit({ type: "undo" });
+          else if (shortcut === "redo") applyEdit({ type: "redo" });
+          else if (shortcut === "clearSelection") applyEdit({ type: "clearSelect" });
+          focusBox();
+          return;
+        }
+        const text = String(cur.query == null ? "" : cur.query);
+        // A printable character typed with the box itself focused belongs in the
+        // search box: focus it and carry the character along.
+        if (!inInput && typeof event.key === "string" && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          if (event.preventDefault) event.preventDefault();
+          const nextQuery = text + event.key;
+          updateQuery(nextQuery);
+          openPanel();
+          setActive(-1);
+          focusBox(nextQuery);
+          return;
+        }
+        if (event.key === "Backspace") {
+          const reverted = blocklistBackspace({ selectionStart: target.selectionStart, selectionEnd: target.selectionEnd, query: text, selected: cur.names });
+          if (reverted) {
+            if (event.preventDefault) event.preventDefault();
+            applyEdit({ type: "remove", names: [reverted.name] });
+            updateQuery(reverted.name);
+            openPanel();
+            setActive(-1);
+            focusBox(reverted.name);
+            return;
+          }
+        }
+        const intent = blocklistKey(event, { listCount: rows.length, active, hasInput: text.trim() !== "" });
+        if (!intent) return;
+        if (event.preventDefault) event.preventDefault();
+        if (intent.kind === "close") {
+          // A live selection owns this Escape: it goes, the panel stays. The next
+          // Escape has nothing selected and is blocklistKey's close as before.
+          if (Array.isArray(cur.sel) && cur.sel.length > 0) {
+            applyEdit({ type: "clearSelect" });
+            focusBox();
+            return;
+          }
+          setOpen(false);
+          updateQuery("");
+          setActive(-1);
+          return;
+        }
+        if (intent.kind === "move") { setActive(intent.index); return; }
+        if (intent.kind === "add") {
+          const typed = text.trim();
+          if (typed && !isOn(typed, cur.names)) applyEdit({ type: "add", names: [typed] });
+          updateQuery("");
+          setActive(-1);
+          focusBox("");
+          return;
+        }
+        if (intent.kind === "toggle") { const row = rows[intent.index]; if (row) toggleRow(row.name); }
+      };
+
       const trimmed = queryText.trim();
       const knownExact = skills.some((skill) => String(skill.name).toLowerCase() === trimmed.toLowerCase());
       const canAdd = trimmed && !isOn(trimmed) && !knownExact;
       const missingCount = selected.filter((name) => !skills.some((skill) => String(skill.name).toLowerCase() === name.toLowerCase())).length;
       const total = status === "ready" ? skills.length + missingCount : selected.length;
       const note = status === "loading" ? t("skillBlockLoading") : status === "failed" ? t("skillBlockUnavailable") : "";
-      const chips = selected.map((name) => h("button", {
-        key: name,
-        type: "button",
-        style: Object.assign({}, s.chip, { cursor: disabled ? "default" : "pointer", fontFamily: "var(--dsw-font-family)" }),
-        disabled,
-        "aria-label": t("skillBlockRemove") + " " + name,
-        onClick: (event) => { if (event && event.stopPropagation) event.stopPropagation(); remove(name); },
-      }, name, h("span", { style: s.chipX, "aria-hidden": "true" }, "\u00d7")));
+      const chips = selected.map((name) => {
+        const on = picked.some((item) => item.toLowerCase() === name.toLowerCase());
+        const chipStyle = Object.assign({}, s.chip, on ? s.chipSel : {}, { cursor: disabled ? "default" : "pointer", fontFamily: "var(--dsw-font-family)" });
+        return h("button", {
+          key: name,
+          type: "button",
+          style: chipStyle,
+          disabled,
+          "data-skill-chip": name,
+          "data-selected": on ? "true" : "false",
+          "aria-label": t("skillBlockRemove") + " " + name,
+          onClick: (event) => {
+            if (event && event.stopPropagation) event.stopPropagation();
+            if (disabled) return;
+            if (event && (event.ctrlKey || event.metaKey)) {
+              applyEdit({ type: "toggleSelect", name });
+              focusBox();
+              return;
+            }
+            applyEdit({ type: "remove", names: [name] });
+            focusBox();
+          },
+        }, name, h("span", { style: s.chipX, "aria-hidden": "true" }, "\u00d7"));
+      });
       const emptyText = trimmed ? t("skillBlockEmpty") : t("skillBlockNone");
       const panel = !opened ? null : h("div", { style: s.panel },
         h("div", { style: s.list },
@@ -1134,22 +1632,33 @@ window.__ModuleLoader__.load({
             type: "button",
             disabled,
             style: Object.assign({}, s.skillRow, row.selected ? { background: "var(--dsw-alias-bg-layer-1)" } : {}, index === active ? { background: "var(--dsw-alias-bg-layer-1)", boxShadow: "inset 2px 0 0 var(--dsw-alias-state-business-primary)" } : {}),
-            onClick: () => toggle(row.name),
+            onClick: () => { toggleRow(row.name); focusBox(); },
             onMouseEnter: () => setActive(index),
           },
             h("span", { style: s.skillTick }, row.selected ? "\u2713" : ""),
             h("span", { style: s.skillName }, row.name),
             h("span", { style: s.skillDesc }, row.missing ? t("skillBlockMissing") : row.description),
             row.missing ? null : h("span", { style: s.skillTag }, skillSourceLabel(row.source, t)))),
-          canAdd ? h("button", { key: "__add", type: "button", disabled, style: s.skillRow, onClick: () => { commit(selected.concat([trimmed])); setQuery(""); } },
+          canAdd ? h("button", { key: "__add", type: "button", disabled, style: s.skillRow, onClick: () => { applyEdit({ type: "add", names: [trimmed] }); updateQuery(""); focusBox(""); } },
             h("span", { style: s.skillTick }, "+"),
             h("span", { style: s.skillName }, t("skillBlockAdd").replace("{name}", trimmed))) : null),
         h("div", { style: Object.assign({}, s.note, { display: "flex", justifyContent: "space-between", alignItems: "center" }) },
           h("span", {}, t("skillBlockCount").replace("{n}", String(selected.length)).replace("{m}", String(total))),
-          h("button", { type: "button", style: { padding: 0, background: "transparent", border: "none", color: "var(--dsw-alias-label-tertiary)", cursor: "pointer", font: "inherit" }, onClick: () => setOpen(false) }, t("skillBlockClose"))));
+          h("button", { type: "button", style: { padding: 0, background: "transparent", border: "none", color: "var(--dsw-alias-label-tertiary)", cursor: "pointer", font: "inherit" }, onClick: () => { setOpen(false); focusBox(); } }, t("skillBlockClose"))));
       return h("div", { style: s.field },
         h(LabelRow, { text: t(fieldKey), hint: t(fieldKey + "Hint") }),
-        h("div", { style: disabled ? Object.assign({}, s.multiBox, s.pickerOff) : s.multiBox, onClick: () => { if (!disabled) openPanel(); } },
+        h("div", {
+          ref: boxRef,
+          // A disabled field takes no keyboard: no Tab stop, no shortcuts.
+          tabIndex: disabled ? -1 : 0,
+          style: disabled ? Object.assign({}, s.multiBox, s.pickerOff) : s.multiBox,
+          onMouseDown: onBoxMouseDown,
+          onClick: onBoxClick,
+          onKeyDown: onBoxKeyDown,
+          onCopy: onBoxCopy,
+          onPaste: onBoxPaste,
+          onBlur: onBoxBlur,
+        },
           chips,
           h("input", {
             ref: search,
@@ -1163,32 +1672,10 @@ window.__ModuleLoader__.load({
             placeholder: selected.length === 0 ? t("skillBlockSearch") : "",
             "aria-label": t("skillBlockSearch"),
             onFocus: () => { openPanel(); setActive(-1); },
-            onChange: (event) => { setQuery(event.target.value); openPanel(); setActive(-1); },
-            onKeyDown: (event) => {
-              if (event && event.key === "Backspace") {
-                const target = event.target || {}
-                const reverted = blocklistBackspace({ selectionStart: target.selectionStart, selectionEnd: target.selectionEnd, query: queryText, selected });
-                if (!reverted) return;
-                if (event.preventDefault) event.preventDefault();
-                commit(reverted.rest);
-                setQuery(reverted.name);
-                openPanel();
-                setActive(-1);
-                Promise.resolve().then(() => {
-                  const input = search.current;
-                  if (input && typeof input.setSelectionRange === "function") { input.focus(); input.setSelectionRange(reverted.name.length, reverted.name.length); }
-                });
-                return;
-              }
-              const intent = blocklistKey(event, { listCount: rows.length, active, hasInput: trimmed !== "" });
-              if (!intent) return;
-              if (event && event.preventDefault) event.preventDefault();
-              if (intent.kind === "close") { setOpen(false); setQuery(""); setActive(-1); return; }
-              if (intent.kind === "move") { setActive(intent.index); return; }
-              if (intent.kind === "add") { if (!isOn(trimmed)) commit(selected.concat([trimmed])); setQuery(""); setActive(-1); return; }
-              if (intent.kind === "toggle") { const row = rows[intent.index]; if (row) toggle(row.name); }
-            },
-          })),
+            onChange: (event) => { updateQuery(event.target.value); openPanel(); setActive(-1); },
+          }),
+          bandRect ? h("div", { "data-skill-band": "true", "aria-hidden": "true", style: Object.assign({}, s.band, bandRect) }) : null),
+        picked.length > 0 ? h("div", { style: s.skillSelNote, "data-skill-status": "true" }, t("skillBlockSelected").replace("{n}", String(picked.length))) : null,
         note ? h("div", { style: s.note }, note) : null,
         panel);
     }
@@ -3640,6 +4127,6 @@ window.__ModuleLoader__.load({
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, REMOTE_SEATS, createRemoteSeat, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, mutePlanOf, skillMuteRows, skillMuteStateLabel, skillMuteSpot, SKILL_MUTE_WIDTH, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, useSkillCatalog };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, REMOTE_SEATS, createRemoteSeat, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, mutePlanOf, skillMuteRows, skillMuteStateLabel, skillMuteSpot, SKILL_MUTE_WIDTH, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, blocklistApply, blocklistImport, blocklistExport, blocklistShortcut, blocklistBandHits, BLOCKLIST_UNDO_MAX, useSkillCatalog };
   },
 });

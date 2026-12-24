@@ -2770,6 +2770,442 @@ test('an open blocklist keeps every row in place on a click; the next open re-so
   assert.equal(names(client.orderBlockRows(client.skillBlockRows(skills, ['d'], ''), reopened)), 'd a b c')
 })
 
+// ---------------------------------------------- the blocklist list editor
+
+/** Every rendered string under a node, without invoking function components. */
+function blocklistText(node, out = []) {
+  if (node == null || node === true || node === false) return out
+  if (Array.isArray(node)) { for (const child of node) blocklistText(child, out); return out }
+  if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return out }
+  if (typeof node === 'object' && node.children) blocklistText(node.children, out)
+  return out
+}
+
+/** The box: the tabIndex 0 div that owns keys, blur and the clipboard. */
+function findBlockBox(node) {
+  if (!node) return null
+  if (Array.isArray(node)) { for (const child of node) { const hit = findBlockBox(child); if (hit) return hit } return null }
+  if (typeof node !== 'object' || !node.type) return null
+  if (node.props && node.props.tabIndex === 0 && typeof node.props.onKeyDown === 'function') return node
+  for (const child of node.children || []) { const hit = findBlockBox(child); if (hit) return hit }
+  return null
+}
+
+function findBlockChip(node, name) {
+  if (!node) return null
+  if (Array.isArray(node)) { for (const child of node) { const hit = findBlockChip(child, name); if (hit) return hit } return null }
+  if (typeof node !== 'object' || !node.type) return null
+  if (node.type === 'button' && node.props && node.props['data-skill-chip'] === name) return node
+  for (const child of node.children || []) { const hit = findBlockChip(child, name); if (hit) return hit }
+  return null
+}
+
+function findBlockInput(node) {
+  if (!node) return null
+  if (Array.isArray(node)) { for (const child of node) { const hit = findBlockInput(child); if (hit) return hit } return null }
+  if (typeof node !== 'object' || !node.type) return null
+  if (node.type === 'input' && node.props && node.props.type === 'search') return node
+  for (const child of node.children || []) { const hit = findBlockInput(child); if (hit) return hit }
+  return null
+}
+
+function findBlockBand(node) {
+  if (!node) return null
+  if (Array.isArray(node)) { for (const child of node) { const hit = findBlockBand(child); if (hit) return hit } return null }
+  if (typeof node !== 'object' || !node.type) return null
+  if (node.props && node.props['data-skill-band'] !== undefined) return node
+  for (const child of node.children || []) { const hit = findBlockBand(child); if (hit) return hit }
+  return null
+}
+
+/** The field mounted in the hook harness, so state survives a handler. */
+function mountBlocklist(value, options = {}) {
+  const hooks = loadWithHooks({ trackRefs: options.trackRefs === true })
+  const edits = []
+  const props = {
+    t: (key) => (key === 'skillBlockSelected' ? '{n} picked' : key),
+    field: { key: 'reinjectSkillsBlocklist' },
+    value,
+    disabled: false,
+    onEdit: (key, next) => { edits.push([key, next]); props.value = next },
+    skillCatalog: options.catalog || { status: 'ready', skills: [
+      { name: 'bro', description: 'one line', source: 'user-dsh' },
+      { name: 'tdd', description: 'red green', source: 'bundled' },
+      { name: 'grill-me', description: 'press', source: 'user-dsh' },
+    ] },
+  }
+  const mount = hooks.render(hooks.client.SkillBlocklistField, props)
+  return { mount, props, edits, listeners: hooks.listeners, focused: hooks.focused }
+}
+
+test('the blocklist reducer adds and removes with one undo step per real change', () => {
+  const client = loadClient()
+  const at = { names: ['a', 'b'], sel: [], undo: [], redo: [] }
+  const added = client.blocklistApply(at, { type: 'add', names: ['b', 'C', 'c'] })
+  assert.equal(added.names.join(' '), 'a b C')
+  assert.equal(added.sel.length, 0)
+  assert.equal(added.undo.length, 1)
+  assert.equal(added.undo[0].join(' '), 'a b', 'the snapshot is the list before the change')
+  assert.equal(added.redo.length, 0)
+  const same = client.blocklistApply(added, { type: 'add', names: ['A', 'c'] })
+  assert.equal(same.names.join(' '), 'a b C')
+  assert.equal(same.undo.length, 1, 'adding only duplicates is not a step')
+  const missing = client.blocklistApply(added, { type: 'remove', names: ['zz'] })
+  assert.equal(missing.names.join(' '), 'a b C')
+  assert.equal(missing.undo.length, 1, 'removing a name that is not there is not a step')
+  const removed = client.blocklistApply(added, { type: 'remove', names: ['A'] })
+  assert.equal(removed.names.join(' '), 'b C')
+  assert.equal(removed.undo.length, 2)
+  const withRedo = Object.assign({}, removed, { redo: [['a', 'b']] })
+  const fresh = client.blocklistApply(withRedo, { type: 'remove', names: ['b'] })
+  assert.equal(fresh.names.join(' '), 'C')
+  assert.equal(fresh.redo.length, 0, 'a new change clears the redo side')
+})
+
+test('the blocklist reducer selects, toggles and clears without touching the list or its stacks', () => {
+  const client = loadClient()
+  const at = { names: ['a', 'b', 'c'], sel: [], undo: [['z']], redo: [] }
+  const one = client.blocklistApply(at, { type: 'select', names: ['c', 'nope'] })
+  assert.equal(one.sel.join(' '), 'c', 'the band picks the names that are on the list')
+  const both = client.blocklistApply(one, { type: 'select', names: ['a'] })
+  assert.equal(both.sel.join(' '), 'a c', 'a second band unions in, shown in list order')
+  assert.equal(both.names.join(' '), 'a b c')
+  assert.equal(both.undo, at.undo)
+  assert.equal(both.redo, at.redo)
+  const off = client.blocklistApply(both, { type: 'toggleSelect', name: 'a' })
+  assert.equal(off.sel.join(' '), 'c')
+  const ghost = client.blocklistApply(off, { type: 'toggleSelect', name: 'nope' })
+  assert.equal(ghost.sel.join(' '), 'c', 'a name not on the list cannot be selected')
+  const all = client.blocklistApply(ghost, { type: 'selectAll' })
+  assert.equal(all.sel.join(' '), 'a b c')
+  const none = client.blocklistApply(all, { type: 'clearSelect' })
+  assert.equal(none.sel.length, 0)
+  assert.equal(none.undo, at.undo)
+  const dropped = client.blocklistApply(all, { type: 'remove', names: ['b'] })
+  assert.equal(dropped.names.join(' '), 'a c')
+  assert.equal(dropped.sel.join(' '), 'a c', 'a name that leaves the list leaves the selection')
+})
+
+test('the blocklist reducer undoes and redoes the list only, drops the selection and caps the stack at 50', () => {
+  const client = loadClient()
+  let state = { names: [], sel: [], undo: [], redo: [] }
+  for (let i = 0; i < 60; i += 1) state = client.blocklistApply(state, { type: 'add', names: ['n' + i] })
+  assert.equal(state.names.length, 60)
+  assert.equal(state.undo.length, 50, 'the stack keeps the newest fifty steps')
+  assert.equal(state.undo[0].length, 10, 'the ten oldest steps fell off the bottom')
+  let back = state
+  for (let i = 0; i < 50; i += 1) {
+    back = client.blocklistApply(back, { type: 'undo' })
+    assert.equal(back.sel.length, 0)
+  }
+  assert.equal(back.undo.length, 0)
+  assert.equal(back.redo.length, 50)
+  assert.equal(back.names.length, 10, 'undo stops at the oldest snapshot kept')
+  const stalled = client.blocklistApply(back, { type: 'undo' })
+  assert.equal(stalled.names.length, 10, 'an empty undo stack is a no-op')
+  const forward = client.blocklistApply(back, { type: 'redo' })
+  assert.equal(forward.names.length, 11)
+  assert.equal(forward.redo.length, 49)
+  assert.equal(forward.undo.length, 1)
+  const withSel = client.blocklistApply({ names: ['a', 'b'], sel: ['a'], undo: [['a']], redo: [] }, { type: 'undo' })
+  assert.equal(withSel.names.join(' '), 'a')
+  assert.equal(withSel.sel.length, 0, 'undo restores the list, never the selection')
+  const manyRedo = Array.from({ length: 50 }, (_, i) => ['r' + i])
+  const capped = client.blocklistApply({ names: ['x'], sel: [], undo: [['y']], redo: manyRedo }, { type: 'undo' })
+  assert.equal(capped.redo.length, 50, 'the redo stack is capped the same way')
+  assert.equal(capped.redo[0].join(' '), 'r1', 'the oldest redo snapshot falls off')
+  assert.equal(capped.redo[49].join(' '), 'x', 'the list just left is the newest redo step')
+})
+
+test('the blocklist reducer pastes over the selection or at the end, de-duplicated case-insensitively', () => {
+  const client = loadClient()
+  const base = { names: ['a', 'b', 'c'], sel: ['b'], undo: [], redo: [['old']] }
+  const replaced = client.blocklistApply(base, { type: 'paste', names: ['x', 'y', 'X', 'A'] })
+  assert.equal(replaced.names.join(' '), 'a c x y', 'the selected name goes and the pasted ones land at the end')
+  assert.equal(replaced.sel.length, 0)
+  assert.equal(replaced.undo.length, 1)
+  assert.equal(replaced.redo.length, 0)
+  const plain = { names: ['a', 'b'], sel: [], undo: [], redo: [] }
+  const appended = client.blocklistApply(plain, { type: 'paste', names: ['b', 'd'] })
+  assert.equal(appended.names.join(' '), 'a b d')
+  assert.equal(appended.undo.length, 1)
+  const nothing = client.blocklistApply(plain, { type: 'paste', names: [] })
+  assert.equal(nothing.undo.length, 0, 'an empty paste is not a step')
+  const dupOnly = client.blocklistApply(plain, { type: 'paste', names: ['A'] })
+  assert.equal(dupOnly.names.join(' '), 'a b')
+  assert.equal(dupOnly.undo.length, 0, 'a paste of only duplicates is not a step')
+})
+
+test('blocklistImport splits on commas, spaces, tabs, newlines and semicolons and strips a leading slash', () => {
+  const client = loadClient()
+  assert.equal(client.blocklistImport(' /bro , tdd\nGrill-Me\treview; bro ').join(' '), 'bro tdd Grill-Me review')
+  assert.equal(client.blocklistImport('//bro, /tdd').join(' '), 'bro tdd')
+  assert.equal(client.blocklistImport('TDD, tdd, Tdd').join(' '), 'TDD', 'the first spelling wins')
+  assert.equal(client.blocklistImport('').length, 0)
+  assert.equal(client.blocklistImport(null).length, 0)
+  assert.equal(client.blocklistImport('; ;').length, 0)
+})
+
+test('blocklistExport writes the selected names in list order, joined by a comma and a space', () => {
+  const client = loadClient()
+  assert.equal(client.blocklistExport(['a', 'b', 'c'], ['c', 'a']), 'a, c')
+  assert.equal(client.blocklistExport(['a', 'b'], []), '')
+  assert.equal(client.blocklistExport(['a', 'b'], ['gone']), '')
+  assert.equal(client.blocklistExport(['bro', 'TDD'], ['tdd']), 'TDD')
+})
+
+test('blocklistShortcut leaves every key to the browser while the search box holds text', () => {
+  const client = loadClient()
+  const key = (name, extra) => Object.assign({ key: name }, extra || {})
+  const typed = { query: 'tdd', sel: ['bro'] }
+  const all = [
+    key('a', { ctrlKey: true }), key('a', { metaKey: true }),
+    key('z', { ctrlKey: true }), key('z', { ctrlKey: true, shiftKey: true }), key('y', { ctrlKey: true }),
+    key('Backspace'), key('Delete'), key('Escape'),
+  ]
+  for (const event of all) assert.equal(client.blocklistShortcut(event, typed), null, event.key + ' stays with the input box')
+  const off = { query: '', sel: [] }
+  const on = { query: '', sel: ['bro'] }
+  assert.equal(client.blocklistShortcut(key('a', { ctrlKey: true }), off), 'selectAll')
+  assert.equal(client.blocklistShortcut(key('a', { metaKey: true }), off), 'selectAll')
+  assert.equal(client.blocklistShortcut(key('z', { ctrlKey: true }), off), 'undo')
+  assert.equal(client.blocklistShortcut(key('z', { ctrlKey: true, shiftKey: true }), off), 'redo')
+  assert.equal(client.blocklistShortcut(key('y', { ctrlKey: true }), off), 'redo')
+  assert.equal(client.blocklistShortcut(key('Backspace'), off), null, 'no selection: blocklistBackspace still owns Backspace')
+  assert.equal(client.blocklistShortcut(key('Backspace'), on), 'deleteSelection')
+  assert.equal(client.blocklistShortcut(key('Delete'), on), 'deleteSelection')
+  assert.equal(client.blocklistShortcut(key('Escape'), on), 'clearSelection')
+  assert.equal(client.blocklistShortcut(key('Escape'), off), null, 'no selection: blocklistKey still closes the panel')
+  assert.equal(client.blocklistShortcut(key('a'), off), null)
+})
+
+test('blocklistBandHits picks every chip the rubber band touches', () => {
+  const client = loadClient()
+  const chips = [
+    { name: 'a', left: 100, top: 100, right: 120, bottom: 110 },
+    { name: 'b', left: 130, top: 100, right: 150, bottom: 110 },
+    { name: 'c', left: 160, top: 130, right: 200, bottom: 140 },
+  ]
+  assert.equal(client.blocklistBandHits(chips, { left: 110, top: 102, right: 140, bottom: 108 }).join(' '), 'a b', 'partial overlap on both ends')
+  assert.equal(client.blocklistBandHits(chips, { left: 90, top: 90, right: 210, bottom: 150 }).join(' '), 'a b c', 'a band that contains everything')
+  assert.equal(client.blocklistBandHits(chips, { left: 170, top: 100, right: 180, bottom: 150 }).join(' '), 'c', 'a chip wholly inside a thin band')
+  assert.equal(client.blocklistBandHits(chips, { left: 122, top: 100, right: 128, bottom: 110 }).length, 0, 'a band in the gap touches nothing')
+  assert.equal(client.blocklistBandHits(chips, { left: 300, top: 300, right: 400, bottom: 400 }).length, 0)
+  assert.equal(client.blocklistBandHits(chips, { left: 0, top: 0, right: 0, bottom: 0 }).length, 0, 'an empty band touches nothing here')
+})
+
+test('backspace at the start of an empty box still reverts the last chip into search text', () => {
+  const { mount, edits } = mountBlocklist('bro, grill-me')
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'Backspace', preventDefault() {}, target: { tagName: 'INPUT', selectionStart: 0, selectionEnd: 0 } })
+  assert.deepEqual(edits, [['reinjectSkillsBlocklist', 'bro']])
+  assert.equal(findBlockInput(mount.tree).props.value, 'grill-me', 'the name is back in the search box')
+  // With text in the box the next backspace is the input's own again.
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'Backspace', preventDefault() {}, target: { tagName: 'INPUT', selectionStart: 0, selectionEnd: 0 } })
+  assert.equal(edits.length, 1)
+})
+
+test('the blocklist shows the selection on the chip and a status line under the box', () => {
+  const { mount } = mountBlocklist('bro, grill-me')
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'false')
+  let prevented = 0
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'a', ctrlKey: true, preventDefault() { prevented += 1 }, target: {} })
+  assert.equal(prevented, 1, 'the list owns Ctrl+A while the search box is empty')
+  const chip = findBlockChip(mount.tree, 'bro')
+  assert.equal(chip.props['data-selected'], 'true')
+  assert.match(String(chip.props.style.borderColor), /var\(--dsw-alias-state-business-primary\)/)
+  assert.match(String(chip.props.style.background), /var\(--dsw-alias-bg-layer-3/)
+  assert.doesNotMatch(JSON.stringify(chip.props.style), /#[0-9a-f]{3,6}/i, 'host tokens only, no hard-coded colour')
+  assert.match(blocklistText(mount.tree).join(' '), /2 picked/)
+})
+
+test('ctrl+click on a chip toggles the selection instead of removing it', () => {
+  const { mount, edits } = mountBlocklist('bro, grill-me')
+  const stop = { stopPropagation() {} }
+  findBlockChip(mount.tree, 'bro').props.onClick(Object.assign({ ctrlKey: true }, stop))
+  assert.equal(edits.length, 0, 'no list change, no write to the form')
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'true')
+  assert.equal(findBlockChip(mount.tree, 'grill-me').props['data-selected'], 'false')
+  findBlockChip(mount.tree, 'bro').props.onClick(Object.assign({ ctrlKey: true }, stop))
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'false')
+  assert.equal(edits.length, 0)
+  findBlockChip(mount.tree, 'bro').props.onClick(stop)
+  assert.deepEqual(edits, [['reinjectSkillsBlocklist', 'grill-me']], 'a plain click is still the old rule')
+})
+
+test('the box copies the selected names in list order unless the search box has a text selection', () => {
+  const { mount } = mountBlocklist('bro, tdd, grill-me')
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'a', ctrlKey: true, preventDefault() {}, target: {} })
+  findBlockChip(mount.tree, 'tdd').props.onClick({ stopPropagation() {}, ctrlKey: true })
+  let written = null
+  let prevented = 0
+  findBlockBox(mount.tree).props.onCopy({ target: {}, preventDefault() { prevented += 1 }, clipboardData: { setData: (type, text) => { written = [type, text] } } })
+  assert.equal(prevented, 1)
+  assert.deepEqual(written, ['text/plain', 'bro, grill-me'])
+  written = null
+  prevented = 0
+  findBlockBox(mount.tree).props.onCopy({ target: { tagName: 'INPUT', selectionStart: 0, selectionEnd: 2 }, preventDefault() { prevented += 1 }, clipboardData: { setData: (type, text) => { written = [type, text] } } })
+  assert.equal(prevented, 0, 'a text selection in the search box is the browser own copy')
+  assert.equal(written, null)
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'Escape', preventDefault() {}, target: {} })
+  findBlockBox(mount.tree).props.onCopy({ target: {}, preventDefault() { prevented += 1 }, clipboardData: { setData: (type, text) => { written = [type, text] } } })
+  assert.equal(written, null, 'nothing selected: nothing to copy')
+  assert.equal(prevented, 0)
+})
+
+test('pasting replaces the selected names or appends to the end, and stays native while the search box has text', () => {
+  const { mount, edits } = mountBlocklist('a, b, c')
+  findBlockChip(mount.tree, 'b').props.onClick({ stopPropagation() {}, ctrlKey: true })
+  let prevented = 0
+  const paste = (text) => findBlockBox(mount.tree).props.onPaste({ target: {}, preventDefault() { prevented += 1 }, clipboardData: { getData: () => text } })
+  paste('x\n/bro; a')
+  assert.equal(prevented, 1)
+  assert.deepEqual(edits[0], ['reinjectSkillsBlocklist', 'a, c, x, bro'], 'the selection is replaced and the pasted names append')
+  assert.equal(findBlockChip(mount.tree, 'b'), null)
+  paste('d, a')
+  assert.deepEqual(edits[1], ['reinjectSkillsBlocklist', 'a, c, x, bro, d'], 'no selection: the pasted names go to the end')
+  assert.equal(prevented, 2)
+  findBlockInput(mount.tree).props.onChange({ target: { value: 'tdd' } })
+  paste('zz')
+  assert.equal(edits.length, 2, 'with text in the search box the paste is the input box own')
+  assert.equal(prevented, 2)
+})
+
+test('select all from the box deletes the selection in one step, and undo / redo walk it back', () => {
+  const { mount, edits } = mountBlocklist('bro, tdd')
+  const key = (event) => findBlockBox(mount.tree).props.onKeyDown(Object.assign({ preventDefault() {}, target: {} }, event))
+  key({ key: 'a', ctrlKey: true })
+  assert.match(blocklistText(mount.tree).join(' '), /2 picked/)
+  key({ key: 'Backspace' })
+  assert.deepEqual(edits[0], ['reinjectSkillsBlocklist', ''])
+  assert.doesNotMatch(blocklistText(mount.tree).join(' '), /picked/)
+  key({ key: 'z', ctrlKey: true })
+  assert.deepEqual(edits[1], ['reinjectSkillsBlocklist', 'bro, tdd'])
+  key({ key: 'z', ctrlKey: true, shiftKey: true })
+  assert.deepEqual(edits[2], ['reinjectSkillsBlocklist', ''])
+  key({ key: 'z', ctrlKey: true })
+  assert.deepEqual(edits[3], ['reinjectSkillsBlocklist', 'bro, tdd'])
+  key({ key: 'y', ctrlKey: true })
+  assert.deepEqual(edits[4], ['reinjectSkillsBlocklist', ''])
+})
+
+test('escape drops the selection without closing the panel, and a typed character on the box goes to search', () => {
+  const { mount } = mountBlocklist('bro, tdd')
+  findBlockInput(mount.tree).props.onFocus()
+  assert.match(blocklistText(mount.tree).join(' '), /skillBlockCount/, 'focusing the search box opens the panel')
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'a', ctrlKey: true, preventDefault() {}, target: {} })
+  assert.match(blocklistText(mount.tree).join(' '), /2 picked/)
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'Escape', preventDefault() {}, target: {} })
+  assert.doesNotMatch(blocklistText(mount.tree).join(' '), /picked/, 'escape drops the selection')
+  assert.match(blocklistText(mount.tree).join(' '), /skillBlockCount/, 'and the panel stays open')
+  let prevented = 0
+  findBlockBox(mount.tree).props.onKeyDown({ key: 't', preventDefault() { prevented += 1 }, target: {} })
+  assert.equal(prevented, 1)
+  assert.equal(findBlockInput(mount.tree).props.value, 't', 'typing with the box focused carries the character into search')
+  // A selection made while the search box has text: escape drops only the selection.
+  findBlockChip(mount.tree, 'bro').props.onClick({ stopPropagation() {}, ctrlKey: true })
+  assert.match(blocklistText(mount.tree).join(' '), /1 picked/)
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'Escape', preventDefault() {}, target: {} })
+  assert.doesNotMatch(blocklistText(mount.tree).join(' '), /picked/)
+  assert.equal(findBlockInput(mount.tree).props.value, 't', 'the search text stays')
+  assert.match(blocklistText(mount.tree).join(' '), /skillBlockCount/, 'and the panel stays open')
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'Escape', preventDefault() {}, target: {} })
+  assert.equal(findBlockInput(mount.tree).props.value, '', 'the next escape closes the panel and clears the search')
+  assert.doesNotMatch(blocklistText(mount.tree).join(' '), /skillBlockCount/)
+})
+
+test('a blank click clears the selection and opens the panel, and a drag swallows its click', () => {
+  const first = mountBlocklist('bro, tdd')
+  findBlockBox(first.mount.tree).props.onKeyDown({ key: 'a', ctrlKey: true, preventDefault() {}, target: {} })
+  assert.match(blocklistText(first.mount.tree).join(' '), /2 picked/)
+  let box = findBlockBox(first.mount.tree)
+  box.props.onClick({ target: box, currentTarget: box })
+  assert.doesNotMatch(blocklistText(first.mount.tree).join(' '), /picked/)
+  assert.match(blocklistText(first.mount.tree).join(' '), /skillBlockCount/, 'the blank click opens the panel')
+  assert.equal(first.edits.length, 0)
+  const drag = mountBlocklist('bro, tdd')
+  box = findBlockBox(drag.mount.tree)
+  box.props.onMouseDown({ button: 0, clientX: 10, clientY: 10, target: box, currentTarget: box, preventDefault() {} })
+  for (const fn of drag.listeners.get('mousemove') || []) fn({ clientX: 40, clientY: 40 })
+  assert.ok(findBlockBand(drag.mount.tree), 'the band is drawn while dragging')
+  assert.doesNotMatch(blocklistText(drag.mount.tree).join(' '), /skillBlockCount/, 'dragging never opens the panel')
+  for (const fn of drag.listeners.get('mouseup') || []) fn({})
+  assert.equal(findBlockBand(drag.mount.tree), null, 'the band goes on release')
+  box = findBlockBox(drag.mount.tree)
+  box.props.onClick({ target: box, currentTarget: box })
+  assert.doesNotMatch(blocklistText(drag.mount.tree).join(' '), /skillBlockCount/, 'the click after a drag does not open the panel')
+})
+
+test('the band picks the chips it sweeps over, through the chips the DOM is showing', () => {
+  const { mount, listeners } = mountBlocklist('bro, tdd, grill-me', { trackRefs: true })
+  // The DOM the band reads: the box rect and one rect per chip. The ref points at
+  // the element the last render made, so the stubs are painted onto it again.
+  const chipRects = [
+    { name: 'bro', left: 6, right: 30, top: 8, bottom: 22 },
+    { name: 'tdd', left: 36, right: 60, top: 8, bottom: 22 },
+    { name: 'grill-me', left: 66, right: 120, top: 8, bottom: 22 },
+  ]
+  const paint = () => {
+    const box = findBlockBox(mount.tree)
+    box.getBoundingClientRect = () => ({ left: 0, top: 0, right: 300, bottom: 40 })
+    box.querySelectorAll = () => chipRects.map((rect) => ({ getAttribute: () => rect.name, getBoundingClientRect: () => rect }))
+    return box
+  }
+  const box = paint()
+  box.props.onMouseDown({ button: 0, clientX: 2, clientY: 20, target: box, currentTarget: box, preventDefault() {} })
+  for (const fn of listeners.get('mousemove') || []) fn({ clientX: 45, clientY: 20 })
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'true', 'the first chip under the band is picked')
+  assert.equal(findBlockChip(mount.tree, 'tdd').props['data-selected'], 'true', 'and the second, which the band only clips')
+  assert.equal(findBlockChip(mount.tree, 'grill-me').props['data-selected'], 'false', 'a chip past the band is left alone')
+  assert.match(blocklistText(mount.tree).join(' '), /2 picked/)
+  for (const fn of listeners.get('mouseup') || []) fn({})
+})
+test('the selection lets go when focus leaves the box, and stays while focus moves inside it', () => {
+  const { mount, edits } = mountBlocklist('bro, tdd', { trackRefs: true })
+  findBlockChip(mount.tree, 'bro').props.onClick({ stopPropagation() {}, ctrlKey: true })
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'true')
+  const inside = { nodeName: 'INPUT' }
+  const first = findBlockBox(mount.tree)
+  first.contains = (target) => target === inside
+  first.props.onBlur({ relatedTarget: inside })
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'true', 'focus moving inside the box keeps the selection')
+  findBlockBox(mount.tree).props.onBlur({ relatedTarget: { nodeName: 'DIV' } })
+  assert.equal(findBlockChip(mount.tree, 'bro').props['data-selected'], 'false', 'focus leaving the box drops the selection')
+  assert.equal(edits.length, 0, 'the selection never writes the form')
+})
+
+test('the keyboard stays in the box after an edit: the search box when it holds text, the box otherwise', async () => {
+  const { mount, focused } = mountBlocklist('bro, tdd', { trackRefs: true })
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'a', ctrlKey: true, preventDefault() {}, target: {} })
+  findBlockBox(mount.tree).props.onKeyDown({ key: 'Backspace', preventDefault() {}, target: {} })
+  await flush()
+  assert.equal(findBlockChip(mount.tree, 'bro'), null, 'the two selected chips are gone')
+  assert.equal(focused[focused.length - 1].props.tabIndex, 0, 'an empty search box leaves the keyboard on the box itself')
+  findBlockBox(mount.tree).props.onKeyDown({ key: 't', preventDefault() {}, target: {} })
+  await flush()
+  assert.equal(focused[focused.length - 1].props.type, 'search', 'typing on the box hands the keyboard to the search input')
+})
+test('the blocklist hint names the drag, the keys and the clipboard in both languages', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const { zh, en } = ctx.dictionaries
+  for (const hint of [zh.reinjectSkillsBlocklistHint, en.reinjectSkillsBlocklistHint]) {
+    assert.match(hint, /Ctrl\+A/)
+    assert.match(hint, /Ctrl\+C/)
+    assert.match(hint, /Ctrl\+V/)
+    assert.match(hint, /Ctrl\+Z/)
+    assert.match(hint, /Backspace/)
+  }
+  assert.match(zh.reinjectSkillsBlocklistHint, /拖动/)
+  assert.match(zh.reinjectSkillsBlocklistHint, /Ctrl\+点/)
+  assert.match(en.reinjectSkillsBlocklistHint, /drag/i)
+  assert.match(en.reinjectSkillsBlocklistHint, /Ctrl\+click/i)
+  assert.match(zh.skillBlockSelected, /\{n\}/)
+  assert.match(zh.skillBlockSelected, /Backspace/)
+  assert.match(en.skillBlockSelected, /\{n\}/)
+  assert.match(en.skillBlockSelected, /Backspace/)
+})
+
 // ---------------------------------------------- the skill ledger's panel
 
 /** The same shape skill-reinject's plan answers with, so a fake Remote matches it. */
