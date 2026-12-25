@@ -1,5 +1,5 @@
 ---
-kind: finding
+kind: knowledge
 status: confirmed
 topic: skill-reinject
 sources: "crates/adgc/src/server.rs 的 state_slot / state_get_call / state_put_call / state_delete_call；crates/adgc-store/src/lib.rs 的 schema 建表块、get_stash/put_stash/delete_stash、list_state、cleanup 的孤儿循环；插件侧复现：plugin/index.js 的 muteStore 调 state.put slot:'skills'"

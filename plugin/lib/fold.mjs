@@ -795,7 +795,9 @@ export function renderSoftNotice({ n, grown, total, window }) {
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
   return 'Soft reminder ' + n + ': context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + '. ' +
-    'This is a checkpoint you must answer now - call fold if the current big stage is finished (you may first save important work by calling the stash tool, which carries it back after the fold), or call delay with how much of it is done (1-100%). ' +
+    'This is a checkpoint you must answer now - call fold if the current big stage is finished, or call delay with how much of it is done (1-100%). ' +
+    'If you fold, you may first save important work by calling the stash tool, which carries it back after the fold. ' +
+    'Stash is for folding only: never call it before a delay. ' +
     'Do not continue without one of these two: if you ignore this reminder, the next one comes as a half-forced reminder and you will no longer be able to schedule it. ' +
     'Folding is a checkpoint, not the end of the task - unfold and recall bring everything back.'
 }

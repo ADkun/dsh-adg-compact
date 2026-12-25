@@ -341,11 +341,19 @@ test('a reminder is a checkpoint, never an ending', () => {
   // The soft voice asks for a decision: fold, or delay with an estimate.
   assert.match(voices[0][1], /call fold if the current big stage is finished/)
   assert.match(voices[0][1], /call delay/)
-  // The save-first sentence sits on the soft voice's fold branch as a
-  // parenthetical, and as its own sentence before the escalation voices' tail.
-  assert.match(voices[0][1], /finished \(you may first save important work by calling the stash tool, which carries it back after the fold\), or call delay/)
+  // The stash offer belongs to folding alone. It is its own sentence after the
+  // choice is named, and the soft voice says outright that a delay gets none: a
+  // stash saved before a delay sits in the slot until some later fold brings it
+  // back verbatim, so the offer must never read as shared by both branches.
+  assert.match(voices[0][1], /If you fold, you may first save important work by calling the stash tool, which carries it back after the fold\. Stash is for folding only: never call it before a delay\./)
   assert.match(voices[1][1], /called fold\. You may first save important work by calling the stash tool \(its content is carried back into context after the fold\), then call fold immediately/)
   assert.match(voices[2][1], /not before\. You may first save important work by calling the stash tool — its content is carried back into context after the fold\. Anything you fold/)
+  for (const [where, text] of voices) {
+    const offer = text.split('. ').find((sentence) => sentence.includes('calling the stash tool'))
+    assert.ok(offer, where + ' still offers the stash tool')
+    assert.match(offer, /fold/, where + ' binds the stash offer to folding')
+    assert.doesNotMatch(offer, /delay/, where + ' never offers the stash next to a delay')
+  }
 })
 
 test('language follows the text, in the kernel\'s own words', () => {
