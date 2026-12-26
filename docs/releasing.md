@@ -7,7 +7,7 @@ last_reviewed: 2026-12-24
 
 # 发布与维护
 
-一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上，并把同一份插件包发上 npm。人只做三件事：改版本号、打 Tag、验收产出的四份内核 zip、插件 tgz（版本名一份，市场指的那个稳定名一份，同一份字节）与 npm 上的同名同版本包。
+一次发布 = 打一个 Tag。CI 把 Tag 变成 Release：先验版本与可自动化的测试，再在四个平台各自编译、各自自检，最后由一台机器统一打包、算校验和、挂到 Release 上，并把同一份插件包发上 npm。人只做三件事：改版本号并写更新说明、打 Tag、验收产出的四份内核 zip、插件 tgz（版本名一份，市场指的那个稳定名一份，同一份字节）与 npm 上的同名同版本包。
 
 适用范围：发版、坏版本处置、依赖与平台维护。日常改动怎么验，见 [testing-guide](testing-guide.md)；插件是什么、怎么装，见 [README](../README.md)。
 
@@ -43,8 +43,8 @@ last_reviewed: 2026-12-24
 ## 一次发布
 
 1. **预检**：跑 [AGENTS](../AGENTS.md) Quality Gates 里可执行的那几行（插件用例、内核用例、`selftest`、版本一致性、`check-docs`）与人工项 M-1；[评] 类的「对抗评审」「冷启动三问」只在发布流程本身改过时补做。M-4 按 [testing-guide](testing-guide.md) 的人工 review 表执行。
-2. **改版本**：编辑 `Cargo.toml` 的版本，然后
-   `node scripts/check-version.mjs --sync`（一并写 `package.json` 与 `package-lock.json` 的根版本）。`--sync` 只动 package 两处；`Cargo.lock` 里三个 path crate（`adgc` / `adgc-core` / `adgc-store`）的版本也要一起走——改完版本跑一次 `cargo build --release` 让 lock 跟上（随后 `cargo build --release --locked` 应直接通过），否则 verify 的 `cargo build --locked` 会报 `cannot update the lock file … because --locked was passed`（v0.18.1 首发即踩过）。提交 `release: vX.Y.Z`。
+2. **改版本并写更新说明**：编辑 `Cargo.toml` 的版本，然后
+   `node scripts/check-version.mjs --sync`（一并写 `package.json` 与 `package-lock.json` 的根版本）。同时在 `CHANGELOG.md` 写 `## vX.Y.Z` 一节，按 `### 功能` / `### Bug 修复` / `### 性能` / `### 维护` 分块简短列条；`node scripts/check-release-notes.mjs vX.Y.Z` 与 CI verify 会拒绝缺节或没有分类。`--sync` 只动 package 两处；`Cargo.lock` 里三个 path crate（`adgc` / `adgc-core` / `adgc-store`）的版本也要一起走——改完版本跑一次 `cargo build --release` 让 lock 跟上（随后 `cargo build --release --locked` 应直接通过），否则 verify 的 `cargo build --locked` 会报 `cannot update the lock file … because --locked was passed`（v0.18.1 首发即踩过）。提交 `release: vX.Y.Z`。
 3. **打 Tag 并推**：
    `git tag -a vX.Y.Z -m "vX.Y.Z"`，`git push origin HEAD --follow-tags`（用 HEAD 而不是写死分支名）。
 4. **看 Actions**：`release` 工作流依次跑 verify → build（四平台并行）→ publish。红了先看「坏版本」：瞬时故障用 Re-run failed jobs，确需改内容才删 Tag 重打。
@@ -58,9 +58,9 @@ last_reviewed: 2026-12-24
 
 | 阶段 | 机器 | 做什么 | 失败通常意味着 |
 | --- | --- | --- | --- |
-| verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix plugin`；`node --test "plugin/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上 |
+| verify | ubuntu-latest | 版本一致（Cargo / package.json / package-lock / Tag）；`CHANGELOG.md` 有 `<tag>` 的 `##` 节且分块（`check-release-notes`）；`cargo test --release --locked`；`adgc selftest`；`npm ci --prefix plugin`；`node --test "plugin/test/*.test.mjs"`（跑的就是刚编出来的内核） | 代码没全绿，或 Tag 与版本号对不上，或缺更新说明 |
 | build | 每个目标一台机器（macOS 两架构都在 Intel runner 上交叉编译） | `cargo build --release --locked --target …`；能本机执行的跑 `selftest`，arm64 用 `lipo` 验 Mach-O 架构 | 某个平台的编译链或平台相关代码坏了 |
-| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份）；先 `gh release create` / `upload` 把资产挂上 Release，再把版本名那份 tgz `npm publish "./dist/…"` 上 npm（路径必须带 `./`，否则 npm 把它读成 GitHub 短名去 clone；正式版 `latest`、带 `-` 的预发布 `next`；凭据由 npm 受信发布者按 OIDC 签发，仓库里不存密钥） | 资产命名或权限问题（`contents: write` / `id-token: write`） |
+| publish | ubuntu-latest | 下载四份二进制，逐平台打 zip；打包前把仓库根的 `LICENSE` 复制进 `plugin/`（MIT 要求随副本走，而 npm 只收包根那份），`npm pack ./plugin` 产出插件 tgz，版本名那份算进 `SHA256SUMS.txt`，再复制一份稳定名 `dsh-adg-compact.tgz` 给市场（不进校验和，用 `[0-9]` 限制只命中版本名那份）；先 `node scripts/check-release-notes.mjs <tag> --write $RUNNER_TEMP/release-notes.md`，再 `gh release create --notes-file $RUNNER_TEMP/release-notes.md` / `upload` 把资产与更新说明挂上 Release，再把版本名那份 tgz `npm publish "./dist/…"` 上 npm（路径必须带 `./`，否则 npm 把它读成 GitHub 短名去 clone；正式版 `latest`、带 `-` 的预发布 `next`；凭据由 npm 受信发布者按 OIDC 签发，仓库里不存密钥） | 资产命名或权限问题（`contents: write` / `id-token: write`） |
 
 **Release 先、npm 后，这个次序是行为不是风格**：npm 上的版本收不回来，Release 可以重跑补齐。反着排，Release 那一步失败就留下一台「npm 装得上、内核却下不到」的版本——`downloadCore` 打 `/releases/tags/vX` 拿 404、报 `no-release`，用户没有绕路，只能等重跑。现在的次序把同样的失败降成「Release 已有资产、npm 还看不到新版」：市场探针与 `dsh plugin add` 晚几分钟，装上的机器内核照常可下。两步重跑都幂等（npm 先 `npm view` 预检、Release 存在则 `--clobber` 上传），所以 Re-run failed jobs 就能走到终态。`scripts/check-release-order.mjs` 在 verify 里盯着这两步的先后，改乱了当场红。
 

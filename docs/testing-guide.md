@@ -10,14 +10,14 @@ last_reviewed: 2026-12-24
 三层证据，各管一段：单元用例钉住规则，平台校验器钉住"这份日志下次还打得开"，真机会话钉住"它在真实会话里跑得动"。三条证据缺一条都不算验过。
 
 ## 怎么跑
-
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
 | Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 652 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
+| 真机宿主 | `node scripts/verify-dsh-host.mjs --dsh <版本>` | 脚本在系统临时目录建 profile、link 插件、启动 web；打开打印的 URL 进「上下文折叠」，脚本轮询 `health-report.md`，总状态正常才退出 0 |
 
-三条前置：**表单用例要 schemastery**——`client.test` 的三条表单用例读 `Config.dict`，而 schema 是可选依赖，跑之前先 `npm ci --prefix plugin`（装 3.19.0，锁在 `package-lock.json`；CI 的 verify 有一模一样的一步；解析不到时那三条报 `Cannot read properties of undefined`）。**改过 Rust 就先 build**——Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码（这一坑实际吃过一次），且 `TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。**平台校验器不 vendored**——`fold-e2e` 与 `compaction-engine` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`，找不到就静默跳过；开发机上它必须真的跑起来，跳过等于没验。 所有临时目录都落在 `_tmp/`（已 gitignore）。Windows 上删除归档要在 kill 之后等一拍（`setTimeout` 50 ms）并用 `maxRetries`，SQLite 句柄不是立刻放的。 **改了 `plugin/client.js` 的界面还要在真页面里过一遍**：入口是启动 dsh 终端里那条带 token 的链接（`http://127.0.0.1:3080/?token=…`；直接开根地址是 401）；刷新页面即生效，也会丢掉没按「保存」的改动。用例直接调组件 props，碰不到 CSSOM 与布局，所以要亲眼点、Ctrl+点、拖动、按键、粘贴各走一遍，样式看 `getComputedStyle` 算出来的值（`border` 简写被拆开后再撤颜色就落空）；浏览器的 `drag` 只吃元素 ref（空白处先快照取 ref），要在页面里派发合成事件就把派完和读状态放在同一个同步任务里——window 上的监听也会收到真实的鼠标，页面重排后先前量的坐标作废。
+三条前置：**表单用例要 schemastery**——`client.test` 的三条表单用例读 `Config.dict`，而 schema 是可选依赖，跑之前先 `npm ci --prefix plugin`（装 3.19.0，锁在 `package-lock.json`；CI 的 verify 有一模一样的一步；解析不到时那三条报 `Cannot read properties of undefined`）。**改过 Rust 就先 build**——Node 用例跑的是 `target/release/adgc.exe`，不重新构建就是拿旧二进制测新代码（这一坑实际吃过一次），且 `TMP` / `TEMP` 必须指到 `_tmp/cctemp`，否则 zstd 的链接器会去系统临时目录找 lib。**平台校验器不 vendored**——`fold-e2e` 与 `compaction-engine` 在 `DSH_INSTALL`、全局 npm 的 `@deepseek-ai/dsh` 等处找 `dsh-session-format-v3-to-v4`，找不到就静默跳过；开发机上它必须真的跑起来，跳过等于没验。 过程文件与试跑产物都落在 `_tmp/`（已 gitignore）；但真机验收的临时 `DSH_HOME` 必须放系统临时目录（工作区外），否则内核按 R6 以工作区受限身份运行，健康检查会报 `adgc version: unreadable`。Windows 上删除归档要在 kill 之后等一拍（`setTimeout` 50 ms）并用 `maxRetries`，SQLite 句柄不是立刻放的。 **改了 `plugin/client.js` 的界面还要在真页面里过一遍**：入口是启动 dsh 终端里那条带 token 的链接（`http://127.0.0.1:3080/?token=…`；直接开根地址是 401）；刷新页面即生效，也会丢掉没按「保存」的改动。用例直接调组件 props，碰不到 CSSOM 与布局，所以要亲眼点、Ctrl+点、拖动、按键、粘贴各走一遍，样式看 `getComputedStyle` 算出来的值（`border` 简写被拆开后再撤颜色就落空）；浏览器的 `drag` 只吃元素 ref（空白处先快照取 ref），要在页面里派发合成事件就把派完和读状态放在同一个同步任务里——window 上的监听也会收到真实的鼠标，页面重排后先前量的坐标作废。
 
 ## 用例总表
 

@@ -1,14 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { apply } from '../index.js'
 
 const pkg = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(pkg, '_tmp')
+const seamPath = createRequire(import.meta.url).resolve('@deepseek-ai/dsh-compaction')
+assert.equal(
+  seamPath.startsWith(join(pkg, 'node_modules', '@deepseek-ai', 'dsh-compaction') + sep),
+  true,
+  'the compaction seam under test must be the pinned devDependency under plugin/node_modules, not a global host copy: ' + seamPath,
+)
 
 /**
  * The compaction engine is a thin adapter: the platform contract on one side,

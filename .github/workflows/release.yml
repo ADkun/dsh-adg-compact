@@ -43,6 +43,11 @@ jobs:
           else
             node scripts/check-version.mjs
           fi
+      # Every tag ships its own short release note. The publish job uses this same
+      # file as the Release body, so the page answers what changed, not a raw commit list.
+      - name: Release notes exist for this tag
+        if: github.ref_type == 'tag'
+        run: node scripts/check-release-notes.mjs "${GITHUB_REF_NAME}"
       # The icon lives in three files and one table; this is the only place that
       # notices when someone edits a copy instead of the table.
       - name: The icon's three copies still match the table
@@ -198,11 +203,14 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
-          args=(--title "$tag" --verify-tag --generate-notes)
+          notes="$RUNNER_TEMP/release-notes-${tag}.md"
+          node scripts/check-release-notes.mjs "$tag" --write "$notes"
+          args=(--title "$tag" --verify-tag --notes-file "$notes")
           case "$tag" in *-*) args+=(--prerelease) ;; esac
           # Re-running a half-finished publish must not die on an existing Release.
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/*.zip dist/*.tgz dist/SHA256SUMS.txt --clobber
+            gh release edit "$tag" --notes-file "$notes"
           else
             gh release create "$tag" dist/*.zip dist/*.tgz dist/SHA256SUMS.txt "${args[@]}"
           fi

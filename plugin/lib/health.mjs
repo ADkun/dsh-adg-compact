@@ -57,7 +57,7 @@ export { REPO }
  * seen it, so every item that is still green is a fact but the whole list is not
  * a promise - the host version item says exactly that.
  */
-export const TESTED_DSH = '0.4.0-alpha.1'
+export const TESTED_DSH = '0.4.0-alpha.2'
 
 const NS = 'dsh-adg-compact'
 

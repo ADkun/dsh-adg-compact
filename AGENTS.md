@@ -17,6 +17,7 @@ cargo test --release                                # Rust 用例
 target/release/adgc.exe selftest                    # 内核自检
 node ~/.dsh/skills/adg-doc-criterion/scripts/check-docs.mjs .  # 文档机检（技能装在哪里就换哪里）
 node scripts/check-version.mjs vX.Y.Z               # 发布前：Cargo / package.json / package-lock / Tag 版本一致
+node scripts/check-release-notes.mjs vX.Y.Z          # 发布前：Release 更新说明存在且分节
 node scripts/gen-icon.mjs --check                   # 图标：SVG / client.js 与表逐字一致，位图带 svg-sha256 戳，README 顶部那张必须是这份
 node scripts/check-readme-pair.mjs                  # README 中英两版：标题层级、各节条目与表格行、链接、行内命令一致
 node scripts/check-doc-claims.mjs                   # 治理文档：引用的用例标题须真实存在，三处用例数与源码一致
@@ -102,7 +103,7 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 
 ## 过程件
 
-临时文件、试跑探针、真机会话校验脚本、profile 备份一律放 `_tmp/`（已 gitignore，`git check-ignore` 可验）；不进版本控制，也不当文档用。
+临时文件、试跑探针、真机会话校验脚本、profile 备份一律放 `_tmp/`（已 gitignore，`git check-ignore` 可验）；不进版本控制，也不当文档用。真机验收的临时 `DSH_HOME` 例外，放系统临时目录（工作区外），不要放 `_tmp/`，否则内核按 R6 以工作区受限身份运行。
 
 <!-- dk:begin -->
 本仓库有 dk 索引（一行一文件：职责 / 关系 / 契约 / 约束）。
