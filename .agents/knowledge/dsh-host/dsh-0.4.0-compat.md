@@ -17,7 +17,7 @@ updated: 2026-12-26
 
 ## 本次改动与验证
 
-- 改动仅 `plugin/lib/health.mjs` 的 `TESTED_DSH`：`0.4.0-alpha.1` → `0.4.0-alpha.2`。`engines.dsh`、插件版本号、`devDependencies` 未动；0.2.2-rc.5 的 `@deepseek-ai/dsh-compaction` 与 alpha.2 实现差异仅注释/引号，继续可用。
+- 功能改动仅 `plugin/lib/health.mjs` 的 `TESTED_DSH`：`0.4.0-alpha.1` → `0.4.0-alpha.2`。`engines.dsh`、`devDependencies` 未动；0.2.2-rc.5 的 `@deepseek-ai/dsh-compaction` 与 alpha.2 实现差异仅注释/引号，继续可用。随后 `v0.44.1` 发布只 bump 版本号并带上验收脚本/更新说明，折叠与压缩事件路径未动。
 - 机检：本机 `cargo build --release` 后 `adgc --version` 报 0.44.0；`node --test plugin/test/*.test.mjs` 652 通过、0 失败；`check-doc-claims` 通过（652/102/14）；`check-docs` 0 ERROR（既有 `docs/releasing.md` 未归类 WARN）。
 - 真实宿主：在 npm 的 `@deepseek-ai/dsh@0.4.0-alpha.2` 上，用工作区外临时 `DSH_HOME` 新建独立 profile（`link:` 开发树，bundle 已挂载），web 页面确认宿主版本 0.4.0-alpha.2。设置 → 上下文折叠 → 健康检查：总状态正常，异常 0、正常 12（含宿主版本、六工具、折叠命令、宿主 7 Remote、ctx.compaction、宿主服务形状、内核 0.44.0 + selftest、6 槽位 9 座位、客户端 8 Remote、configForms、locale）、尚未验证 1（事件被动计数）。设置页各组表单与模型选择器正常渲染。
 - 零上下文对抗复核：PASS（阻断 0、严重 0、一般/建议 4）。子代理独立重跑 652、逐条核对 alpha.1+alpha.2 导引与插件实际用到的宿主面、核对健康报告与进程确系 alpha.2 实例。一般项：本次无功能代码改动；点号键依赖 P19 临时兼容（未来撤 P19 需按版本迁移，见决策条）；压缩接缝单测实际从全局 npm 加载 alpha.1 的 dsh-compaction（契约 alpha.1→alpha.2 未变，真机 compaction=ok 已证）；`docs/releasing.md` 是历史记录不随本次改。未验证：三事件端到端、真实折叠回合、全量源码 diff。
