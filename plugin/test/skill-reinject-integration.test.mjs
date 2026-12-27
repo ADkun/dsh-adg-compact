@@ -9,7 +9,7 @@ const pkg = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(pkg, '_tmp')
 const block = (name, body) => '<skill_content name="' + name + '">\n<skill_instructions>\n' + body + '\n</skill_instructions>\n</skill_content>'
 
-function fakeContext(disposers, services) {
+function fakeContext(disposers, services, provided) {
   const tools = new Map()
   const handlers = new Map()
   const ctx = {
@@ -18,7 +18,7 @@ function fakeContext(disposers, services) {
     tools: { register(def) { tools.set(def.name, def); return () => tools.delete(def.name) } },
     on(event, handler) { if (!handlers.has(event)) handlers.set(event, handler) },
     get(key) { return services[key] },
-    provide() { return () => {} },
+    provide(key, service) { if (provided) provided[key] = service; return () => {} },
     inject(deps, cb) { const names = Array.isArray(deps) ? deps : Object.keys(deps); if (names.some((k) => services[k] === undefined)) return; const scope = { ...ctx }; for (const k of names) scope[k] = services[k]; cb(scope) },
   }
   return { ctx, handlers }
@@ -27,9 +27,11 @@ function mountOn(t, config, services) {
   mkdirSync(scratch, { recursive: true })
   const archive = mkdtempSync(join(scratch, 'skill-int-'))
   const disposers = []
-  const { ctx, handlers } = fakeContext(disposers, services)
+  const provided = {}
+  const { ctx, handlers } = fakeContext(disposers, services, provided)
   apply(ctx, { archive, ...config })
   t.after(async () => { for (const d of disposers.splice(0).reverse()) d(); await new Promise((r) => setTimeout(r, 30)); rmSync(archive, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) })
+  handlers.provided = provided
   return handlers
 }
 const lowMeter = { measure: () => ({ totalTokens: 1000 }), contextPressure: () => ({ contextWindow: 100000 }) }
@@ -97,4 +99,59 @@ test('no fold yet means nothing is injected', async (t) => {
   const session = sessionOf([userSkillEvent('grill-me', 'ASK', 0)], [0])
   const decision = await step(handlers, session)
   assert.equal(decision.messages.length, 0)
+})
+
+test('the live Remote drops a row from the pre-step splice, survives clear, and undrop restores it', async (t) => {
+  const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
+  const events = [
+    userSkillEvent('drop-me', 'OLD DROP', 0),
+    userSkillEvent('keep', 'KEEP', 1),
+    summaryEvent('c1', 0, 1, 2),
+  ]
+  const session = sessionOf(events, [2])
+  const namesOf = (decision) => decision.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke').map((m) => m.source.name)
+  const first = await step(handlers, session)
+  assert.deepEqual(namesOf(first).sort(), ['drop-me', 'keep'])
+
+  const remote = handlers.provided.adgcSkillMute
+  assert.ok(remote, 'the skill-mute Remote was provided')
+
+  // Mute it, then drop it: the row leaves the plan and the pre-step stops carrying it,
+  // even though its old body only existed before the cutoff.
+  await remote.mute('skill-int', 'drop-me', true)
+  const droppedPlan = await remote.drop('skill-int', 'drop-me')
+  assert.deepEqual(droppedPlan.rows.map((r) => r.name), ['keep'])
+  assert.deepEqual(namesOf(await step(handlers, session)), ['keep'])
+
+  // Restore all only restores mutes: the dropped row stays gone.
+  const cleared = await remote.clear('skill-int')
+  assert.deepEqual(cleared.rows.map((r) => r.name), ['keep'])
+
+  // cutoff was session.seq (3) at drop time, so the very first event appended after
+  // the drop is seq 3 (=== cutoff). It resurrects the row unmuted and the step splices
+  // the new body once the fold shadows it.
+  events.push(userSkillEvent('drop-me', 'BRAND NEW DROP', 3))
+  events.push(summaryEvent('c2', 3, 3, 4))
+  session.surface.nodes = [4]
+  const resurrected = await remote.plan('skill-int')
+  const row = resurrected.rows.find((r) => r.name === 'drop-me')
+  assert.ok(row, 'the load at seq === cutoff brought the row back')
+  assert.notEqual(row.state, 'blocked')
+  assert.equal(row.state, 'pending')
+  const carriedAgain = (await step(handlers, session)).messages.filter((m) => m.source && m.source.form === 'skill-reinvoke' && m.source.name === 'drop-me')
+  assert.equal(carriedAgain.length, 1)
+  assert.match(carriedAgain[0].content[0].text, /BRAND NEW DROP/)
+
+  // Dropping it again cuts off that reload too (cutoff now 5), and undrop restores it.
+  const droppedAgain = await remote.drop('skill-int', 'drop-me')
+  assert.deepEqual(droppedAgain.rows.map((r) => r.name), ['keep'])
+  assert.equal(namesOf(await step(handlers, session)).includes('drop-me'), false)
+
+  const undone = await remote.undrop('skill-int', 'drop-me', false)
+  const back = undone.rows.find((r) => r.name === 'drop-me')
+  assert.ok(back, 'undrop brings the row back into plan')
+  assert.notEqual(back.state, 'blocked')
+  const restoredStep = await step(handlers, session)
+  assert.deepEqual(namesOf(restoredStep), ['drop-me'])
+  assert.match(restoredStep.messages.find((m) => m.source && m.source.form === 'skill-reinvoke').content[0].text, /BRAND NEW DROP/)
 })

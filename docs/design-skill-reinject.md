@@ -2,7 +2,7 @@
 title: 折叠后重注入 Skill（SkillReinject）
 owner: adg
 status: current
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-27
 ---
 
 # 折叠后重注入 Skill（SkillReinject）
@@ -33,16 +33,22 @@ last_reviewed: 2026-12-19
 - **冷折叠**：无缓存可保，`replayMessage` 不收 `dsh-adg-compact` 源的注入消息，正好省 token，不影响。
 - 压力护栏：本步占窗口已到 `forceFoldAt` 时不注入、留待下一拍，避免「折→补→又涨→再折」的抖动。
 
-## 会话级白名单：本会话不再自动补回
+## 会话级名单：本会话屏蔽自动补回或移除面板行
 
-补回与折叠在同一拍发生：追加的消息落地就在 surface 上，下一拍 `presentSkillNames` 已把它剔出候选。所以「下一拍会补回什么」在字面上几乎恒为空集，而人真正想关的是「这个 skill 以后别再自动补回」。名单因此不是某一拍的快照，而是本会话**加载过的** skill 的累积：某个名字一旦加载过就永远留在名单里，只增不减（`poolFor` 扫全部事件里的三种加载形状，按名去重、取最新正文，保留首次出现的 seq 作排序游标；首次整扫，之后只扫新事件）。
+补回与折叠在同一拍发生：追加的消息落地就在 surface 上，下一拍 `presentSkillNames` 已把它剔出候选。所以「下一拍会补回什么」在字面上几乎恒为空集，而人真正想关的是「这个 skill 以后别再自动补回」。名单因此不是某一拍的快照，而是本会话**加载过的** skill 的累积（`poolFor` 扫全部事件里的三种加载形状，按名去重、取最新正文，保留首次出现的 seq 作排序游标；首次整扫，之后只扫新事件）。没有行级移除时它只增不减、勾选不挪行；行尾的「×」提供另一种语义：只把这一行从面板移出，并给它记一条水位线。
 
 - 为什么扫全部事件、而不只扫折叠的 span：还躺在上下文里的那份正文，正是**下一次**折叠会拿走、再自动补回的那一个。只认「已经被折走的」，就等于让人只有在事成之后才能关——技能刚用过一分钟时在面板里看不见，等它出现时折叠已经把正文补回来了，关掉只能管到再下一轮。折叠 span 只回答这一步的问题（`entryFor`：最近一次折叠拿走了什么、这一拍可以补回什么），名单回答读者的问题，两者不能互相顶替。
 
-- `plan(session, { decision, muted })` 回答读者的问题，不回答这一步的问题：返回 `{ session, enabled, cap, muted, rows }`，`row = { name, category, state }`，按首次出现顺序排列，最近进入的在最底，勾选不挪行。取不到这个会话（进程里没有它、已被淘汰、或刚 reload 还没跑过一步）时，返回的 empty plan 只多一个 `unknown: true`，面板据此说「暂时取不到」，既不冒充「重注入已在设置里关闭」也不冒充「本会话还没有用过 skill」；正常 plan 不带这个字段。
+- `plan(session, { decision, muted, dropped })` 回答读者的问题，不回答这一步的问题：返回 `{ session, enabled, cap, muted, rows }`，`row = { name, category, state }`，按首次出现顺序排列，最近进入的在最底，勾选不挪行；处于移除水位线之下（尚无任何 `seq >= cutoff` 的新加载）的名字直接不出现在 `rows` 里。取不到这个会话（进程里没有它、已被淘汰、或刚 reload 还没跑过一步）时，返回的 empty plan 只多一个 `unknown: true`，面板据此说「暂时取不到」，既不冒充「重注入已在设置里关闭」也不冒充「本会话还没有用过 skill」；正常 plan 不带这个字段。
 - 四个状态词由与注入同一份判定算出：`already` 正文已在上下文（不管是刚加载的，还是补回来的）；`pending` 这一拍会补回；`skipped` 本轮不补（名额、类别开关、压力让位，或不在最近一次折叠的区间里）；`blocked` 本会话屏蔽，压过 `already`。判定只有一份（`judge`）：配置屏蔽与会话屏蔽 → 类别开关 → `reinjectSkillsMax` 名额 → 在场去重 → 压力 `forceFoldAt`。写两份就会漂，勾选框开始骗人。
 - 配置名单屏蔽的名字、以及正文为空的加载，都不进 `rows`：前者归设置页那条全局名单，后者没有可补的正文。屏蔽名在名额之前剔除，不占 `reinjectSkillsMax`。
-- 存储用本会话自己的 state 槽 `skills`（表 `session_skills`），只存 `{ muted: [小写名] }`；集合空了就 `state.delete` 删行，清理孤儿会话时一并删。勾选即落库，界面不持有第二个真相——注意勾选框表达的是「仍在补回」，写库时取反成 `muted`。
+- 存储只有一份：本会话自己的 state 槽 `skills`（表 `session_skills`）里的单条 JSON 记录 `{ muted: [小写名], dropped: { [小写名]: cutoffSeq } }`。旧的只含 `{ muted }` 的记录照常水合；`dropped` 缺失或非普通对象按空读，cutoff 非有限数或不大于 0 的项忽略；返回调用方的是 Set / Map 副本。只有 `muted` 为空且 `dropped` 也没有键时才 `state.delete` 删行（所以关掉最后一条屏蔽绝不会误删仍在的移除水位）；清理孤儿会话时一并删。勾选与「×」都即写穿落库，界面不持有第二个真相——勾选框表达的是「仍在补回」，写库时取反成 `muted`。
+- 勾选（屏蔽）只管「要不要自动补回」：`set` 只改 `muted`，行不动、正文不动；页脚「全部恢复」（`clear`）**只清空 `muted`，绝不清 `dropped`**——被「×」移除的行不会因为「全部恢复」而回来。
+- 行尾「×」（移除）与水位线：`drop` 在一次原子写穿里设 `dropped[小写名] = 当前 session.seq` 并同时把它从 `muted` 删掉（所以日后复活时默认是不屏蔽的）。cutoff 取活会话 `session.seq`，它是**下一事件的序号**（既有事件序号是 `0..session.seq-1`），所以水位线按半开区间划分：`seq < cutoff` 是移除前的旧加载，`seq >= cutoff` 是移除后才落盘的加载（移除后紧接着追加的第一条事件恰好 `seq === cutoff`）。过滤统一走 `cutoffsOf` 与「加载 `seq >= cutoff`」：`poolFor` 的缓存照常吸收全部原始加载（扫描时不丢弃 cutoff 前的旧 load，否则冷缓存整扫后撤销会找不回旧行），`poolRows` 只在输出层滤掉 `lastSeq < cutoff` 的行；`messagesFor` 与 `plan` 给 `activeSkills` / `judge` 的也是同一组 `seq >= cutoff` 的加载，两侧不会漂。移除之前日志里已有的加载——包括旧补回副本、以及移除后才被折叠扫进 hull 的旧事件——`seq` 都小于 `cutoff`，因此永远跨不过水位线。**只有 cutoff 时刻起的新真实加载**（用户 `/名称` 调用、模型 `skill` 工具结果、PTC `tool/ptc-dispatch` 的 skill 调用，`seq >= cutoff`）才让它复活：仅当 `seen.lastSeq < cutoff && seq >= cutoff` 时缓存条目才删键重插、整体换成新正文、按复活后加载重算的类别与 `firstSeq` / `lastSeq` / `textSeq` 并挪到名单最底（cutoff 前的重复加载走普通合并，不改缓存位置与已合并的用户类别，冷扫描后撤销仍回原位）；复活后的条目不在 `muted` 中。
+- 移除**绝不删 surface 上已经存在的 skill 正文**：那份正文原样留在上下文里，直到后面某次折叠自然把它遮蔽；「×」只是让它不再自动补回、暂时不在面板列出来。勾选同理不碰正文。页脚说明同时把勾选与「×」这两条规则写清楚。
+- 轻量撤销（无确认弹窗）：每次「×」写穿成功、且返回的 plan 里该行确实已消失时，页脚出一行「已移除 {name} · 撤销」；只保留**最近一次**移除，面板关闭或切换会话即清空，「全部恢复」不影响它。点「撤销」调 `undrop`：删掉 `dropped[name]`，若点击「×」前该行处于 `blocked`（`wasMuted === true`）则同时把 `name` 放回 `muted`，否则保持不屏蔽——一次写穿，失败同时回滚 `muted` 与 `dropped`。配合 `poolFor` **只在输出层过滤、从不因 drop 物理删缓存条目**的设计：撤销后若其间没有 `seq >= cutoff` 的新加载，旧条目连同原 `firstSeq`、正文与原行位置原样回来；若其间已发生过新加载，缓存已是排在底部的新条目，按名去重保留新条目（代码注释写明这一条简单规则）。服务四个写方法（`mute`/`clear`/`drop`/`undrop`）只有在 store 写穿返回 true 时才回新算的 plan，写失败（false 或抛错、store 已回滚内存副本）一律回 `null`；撤销遇到 `unknown:true` 的 plan 也按未确认落库处理。这些情况下客户端面板保留旧列表与（尚未落库成功的）撤销入口，并显示「这次没写进去」。同会话连续写各自领取单调递增令牌，迟到的旧回答（或关面板/切会话前发出的回答）直接丢弃，不覆盖较新的 plan 与撤销入口。
+- 行交互与无障碍：行容器从 `<label>` 改成 `div`（避免 `<button>` 嵌在 `<label>` 里误触勾选），点行内非输入框区域仍切换勾选；checkbox 自带 `onClick` 阻止冒泡、`onChange` 写屏蔽；行尾「×」是 `type="button"`，带说明「移除该行、重新加载后再出现、不删已在上下文正文」的 `title` 与 `aria-label`（默认安静、悬停提亮），点击时 `stopPropagation` + `preventDefault`。全部重画只读 `drop` / `undrop` / `mute` / `clear` 返回的 plan。
+- 服务与 Remote 形状：`createSessionMutes` 对内存里每会话唯一的 `{ muted: Set, dropped: Map }` 走同一条 `ensure` 水合、同一条 `serialBySession` 串行链与写穿回滚（保存返回 false 或抛错时内存也退回写前状态，方法返回 false）。对外读方法只有 `rules(id)`（回 `{ muted, dropped }` 副本，取代旧的 `muted(id)` 单读口）。`adgcSkillMute` 五个 `direct` 方法固定为 `plan` / `mute` / `clear` / `drop` / `undrop`：`drop(sessionId, name)` 从活会话取 `Number(session.seq)` 作 cutoff（会话未知或 seq 非有限正数时不写），`undrop(sessionId, name, wasMuted)` 只在会话活着时写；`drop` / `undrop` / `mute` / `clear` 都等写穿完成后返回最新 `this.plan(id)`。注入侧 `agent/pre-step` 一次读出 `rules` 并把 `muted`、`dropped` 传给 `messagesFor(session, decision, muted, dropped)`；读规则失败照旧静默降级为「不屏蔽、不移除」，绝不拒步。`messagesFor` 省略第三、第四参时输出与旧版逐字节一致。
 - 入口是输入框上方的统计条本身：文字不动、尾部常驻 `▾`、整条可点。浮层经 `ReactDOM.createPortal` 画到 `document.body`，再按触发器的 rect 做 `fixed` 定位：composer 的座位带 `will-change: transform`（见 `ConversationRoot.module.css` 的 `.composerSeat`），它会让 `fixed` 后代以座位为定位基准，浮层于是落进座位坐标系、还把整页撑高；宿主的注释也写明 composer 里的 fixed 浮层必须 portal 到 body。没有 DOM 的用例环境里退回 `display:contents` 包裹的同级节点。打开读一次 `plan`，勾选后用写回来的整份 Plan 重画，不轮询；写没落地时页脚直说「这次没写进去」，读不到时整块说「取不到」，都不留一个只有标题的空壳；Esc 或点外面关闭并把焦点还给统计条；名单超过 12 行才出筛框；窄到统计条不显示的页面没有这个入口。
 - 屏蔽只影响「自动补回」：模型自己再调 `skill`、用户再敲 `/名称` 照旧生效；全局名单仍在设置页。注入消息的形状、顺序与框定都不变，折叠四件套（R1/I15）、暖前缀（R33 的缓存不变式）与 stash 都不碰。
 
@@ -60,7 +66,7 @@ last_reviewed: 2026-12-19
 ## 红线与边界
 - **R33**（见 `AGENTS.md`）：被折叠拿走的 skill 正文每次 fold 后补回；注入是普通 surface 节点、暖折叠原样带上护缓存、冷折叠丢弃；不改折叠四件套（R1/I15）、skill 原文不削（R4/R11）。
 - 开关：`reinjectSkills`（总）/ `reinjectUserSkills` / `reinjectModelSkills` 默认全开，`reinjectSkillsMax` 默认 0；单一描述源在 `plugin/lib/config.mjs`，设置页「技能重注入」组。
-- 不改工具的规范 `value`，注入只是模型读到的一段 user 文本。会话级白名单只决定要不要自动补回，与注入消息的形状无关。
+- 不改工具的规范 `value`，注入只是模型读到的一段 user 文本。会话级名单（勾选屏蔽与「×」移除）只决定要不要自动补回与该行是否留在面板，与注入消息的形状无关，也绝不改动已在 surface 上的正文。
 - 首次折叠前、`deferred` / `nothing_foldable`、仍在 protected 尾里的 skill：都不重复注入。
 - 只补「最近一次折叠」的区间：若两次折叠之间没有任何 `agent/pre-step` 对账、且后一次折叠又不含某 skill、surface 上也无它在场副本，则该 skill 不再补回——「每折叠补回一次」的定价代价。受调度串行（fold 工具串行、`/hotfold`·`/coldfold`·direct 共用会话锁、每步 cold/force 互斥）约束，现实极难触发。
 - 成本：三开关默认全开且条数 0 不限时，每次折叠都会把仍留存的 skill 正文再喂一次摘要器、再补回一次；长会话多次折叠，成本与占用随「不同 skill 数」叠加（副本每次被归档，不随折叠次数无限膨胀）。设条数上限可截断。

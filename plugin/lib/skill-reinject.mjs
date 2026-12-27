@@ -13,8 +13,8 @@
  * rebuilds it and the injected copies (which are themselves folded next time) keep
  * it sticky without any durable ledger.
  *
- * `plan` answers the reader's question rather than the step's: a monotone pool over
- * every skill this session has loaded, so a body still sitting on the surface - the
+ * `plan` answers the reader's question rather than the step's: an accumulating pool over
+ * every skill this session has loaded (minus rows under a drop waterline), so a body still sitting on the surface - the
  * one the NEXT fold will take away and put back - is a row someone can switch off
  * before that happens, and so is one an older fold already put back. The two share
  * one judgement, because a panel whose checkboxes disagree with the request is worse
@@ -57,6 +57,35 @@ export function parseBlocklist(value) {
     if (name) out.add(name)
   }
   return out
+}
+
+/** Drop waterlines as lowerName -> finite positive cutoff seq, from a Map or a plain object. */
+function cutoffsOf(dropped) {
+  const out = new Map()
+  const pairs = dropped instanceof Map
+    ? dropped.entries()
+    : dropped && typeof dropped === 'object' && !Array.isArray(dropped) ? Object.entries(dropped) : []
+  for (const [rawKey, rawSeq] of pairs) {
+    const key = String(rawKey == null ? '' : rawKey).toLowerCase()
+    const seq = Number(rawSeq)
+    if (key && Number.isFinite(seq) && seq > 0) out.set(key, seq)
+  }
+  return out
+}
+
+/**
+ * Only loads at or after a name's drop cutoff; without cutoffs the input itself is
+ * returned. cutoff is session.seq at drop time = the NEXT event's seq, so events
+ * already in the log have seq < cutoff and the first event appended after the drop
+ * has seq === cutoff.
+ */
+function postCutoffLoads(loads, cutoffs) {
+  const list = loads || []
+  if (cutoffs.size === 0) return list
+  return list.filter((load) => {
+    const cutoff = cutoffs.get(String(load && load.name).toLowerCase())
+    return cutoff === undefined || Number(load.seq) >= cutoff
+  })
 }
 
 /** Framing this plugin minted before the current wording; only stripFraming needs these, to recover the body of an old in-flight copy instead of letting a second framing stack on it. */
@@ -268,7 +297,7 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
             seqs: shadowedSeqsOf(event.data),
             summarySeq: Number(event.seq),
             scannedTo: Number(event.seq),
-            active: null,
+            loads: null,
           })
         }
       }
@@ -299,22 +328,30 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
     if (!entry) {
       const summary = latestSummary(session)
       if (!summary) return undefined
-      entry = { compactionId: summary.compactionId, start: summary.start, end: summary.end, seqs: summary.seqs, summarySeq: summary.seq, scannedTo: end, active: null }
+      entry = { compactionId: summary.compactionId, start: summary.start, end: summary.end, seqs: summary.seqs, summarySeq: summary.seq, scannedTo: end, loads: null }
       cache.set(session, entry)
     }
-    if (!entry.active) {
-      entry.active = activeSkills(extractSkillLoads(shadowedEvents(session, entry)))
+    if (!entry.loads) {
+      entry.loads = extractSkillLoads(shadowedEvents(session, entry))
     }
     return entry
   }
 
-  /** Fold a batch of loads into the session pool, keeping the order names first appeared in. */
-  function absorb(pool, loads) {
+  /**
+   * Fold a batch of loads into the session pool, keeping the order names first appeared in.
+   * The cache absorbs every original load even under a drop cutoff (scannedTo only
+   * moves forward, so dropping a pre-cutoff load at scan time would lose it on undo
+   * after a cold scan). Only a post-cutoff load replaces a pre-drop cached entry and
+   * moves it to the Map's end; poolRows filters visibility by cutoff at return time.
+   */
+  function absorb(pool, loads, cutoffs) {
     for (const skill of loads) {
       const key = String(skill.name).toLowerCase()
+      const cutoff = cutoffs.get(key)
       const seq = Number.isFinite(skill.textSeq) ? skill.textSeq : skill.lastSeq
       const seen = pool.byName.get(key)
-      if (!seen) {
+      if (!seen || (cutoff !== undefined && seen.lastSeq < cutoff && seq >= cutoff)) {
+        if (seen) pool.byName.delete(key)
         pool.byName.set(key, { name: skill.name, category: skill.category, text: skill.text, firstSeq: skill.firstSeq, lastSeq: skill.lastSeq, textSeq: seq })
         continue
       }
@@ -326,6 +363,17 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
       seen.firstSeq = Math.min(seen.firstSeq, skill.firstSeq)
       seen.lastSeq = Math.max(seen.lastSeq, skill.lastSeq)
     }
+  }
+
+  function poolRows(pool, cutoffs) {
+    // Undo simply lifts a cutoff: an entry never replaced by a post-cutoff load kept
+    // its original cache slot and Map order, so it comes back where it was. If a
+    // post-cutoff load did replace it meanwhile, that newer entry stays as the single
+    // entry for the name (byName dedups by lowerName), with its post-cutoff text.
+    return [...pool.byName.values()].filter((skill) => {
+      const cutoff = cutoffs.get(String(skill.name).toLowerCase())
+      return cutoff === undefined || skill.lastSeq >= cutoff
+    })
   }
 
   /**
@@ -345,15 +393,16 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
    * The scan only ever moves forward: scannedTo remembers the last seq absorbed, and a
    * read that throws leaves it there so the next call rescans that seq.
    */
-  function poolFor(session) {
+  function poolFor(session, dropped) {
     if (!session || typeof session !== 'object') return []
     let pool = pools.get(session)
     if (!pool) {
       pool = { scannedTo: 0, byName: new Map(), callNames: new Map() }
       pools.set(session, pool)
     }
+    const cutoffs = cutoffsOf(dropped)
     const end = Number(session.seq)
-    if (!Number.isFinite(end) || end <= 0) return [...pool.byName.values()]
+    if (!Number.isFinite(end) || end <= 0) return poolRows(pool, cutoffs)
     const from = Math.min(pool.scannedTo, end)
     for (let seq = from; seq < end; seq += 1) {
       const { event, error } = readEvent(session, seq)
@@ -363,12 +412,12 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
         // If we stepped over it and pushed scannedTo past, a load that threw once would
         // never be read again and its skill would vanish from the panel for good.
         log('skill mute pool skipped seq ' + seq + ': ' + message(error))
-        return [...pool.byName.values()]
+        return poolRows(pool, cutoffs)
       }
-      if (event) absorb(pool, activeSkills(loadsOfEvent(event.seq === undefined ? { ...event, seq } : event, pool.callNames)))
+      if (event) absorb(pool, activeSkills(loadsOfEvent(event.seq === undefined ? { ...event, seq } : event, pool.callNames)), cutoffs)
       pool.scannedTo = seq + 1
     }
-    return [...pool.byName.values()]
+    return poolRows(pool, cutoffs)
   }
 
   /** Whether the window already stands where a fold fires anyway, so a re-injection yields to it. */
@@ -420,11 +469,12 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
     return { enabled, cap: capOf(cfg.reinjectSkillsMax), blocked, mutes, present, carrying }
   }
 
-  function messagesFor(session, decision, muted) {
+  function messagesFor(session, decision, muted, dropped) {
     if (!cfg.reinjectSkills) return []
     const entry = entryFor(session)
-    if (!entry || !entry.active || entry.active.length === 0) return []
-    return judge(session, decision, entry.active, { muted }).carrying.map((skill) => skillMessage(skill, REINJECT_FRAMING))
+    if (!entry || !entry.loads || entry.loads.length === 0) return []
+    const active = activeSkills(postCutoffLoads(entry.loads, cutoffsOf(dropped)))
+    return judge(session, decision, active, { muted }).carrying.map((skill) => skillMessage(skill, REINJECT_FRAMING))
   }
 
   /**
@@ -439,9 +489,11 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
    */
   async function plan(session, options = {}) {
     const opts = options || {}
-    const pool = poolFor(session)
+    const cutoffs = cutoffsOf(opts.dropped)
+    const pool = poolFor(session, opts.dropped)
     const entry = session && typeof session === 'object' ? entryFor(session) : undefined
-    const verdict = judge(session, opts.decision, entry && entry.active ? entry.active : [], {
+    const active = entry && entry.loads ? activeSkills(postCutoffLoads(entry.loads, cutoffs)) : []
+    const verdict = judge(session, opts.decision, active, {
       muted: opts.muted,
       want: pool.map((skill) => skill.name),
     })

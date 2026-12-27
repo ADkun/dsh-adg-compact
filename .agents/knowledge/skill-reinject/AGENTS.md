@@ -1,6 +1,6 @@
 # knowledge / skill-reinject
 
-7 条 · 2026-12-24 · 由 `sediment.mjs index` 生成，别手改。
+9 条 · 2026-12-27 · 由 `sediment.mjs index` 生成，别手改。
 
 | 状态 | 结论 | 文件 |
 |---|---|---|
@@ -11,3 +11,5 @@
 | confirmed | 内核的会话 state 槽是闭集（growth / stats / idle / stash），`state.get` / `put` / `delete` / `list` 带一个没登记的 `slot` 会被 `state_slot()` 当场拒掉（`slot must be growth, stats, idle or stash`），插件的写入静默变成「只在内存里活着」。新增一个槽要一次改全六处，漏一处就等于没做： | `kernel-state-slot-closed.md` |
 | confirmed | 面板的勾选框表达的是「仍在补回」，store 的字段是 `muted`，两者相反。旧代码把 `checked` 原样传进 `mute(sessionId, name, muted)`，于是「取消勾选」发的是 `muted:false`——对一个本来没屏蔽的名字解除屏蔽，store 没有变化，回答的 plan 还是同一行，界面看起来就是点了没反应。改成 `muted = !checked`。 | `mute-flag-inverted.md` |
 | confirmed | 会话内屏蔽某条 skill 的自动补回，做成「本会话技能补回白名单」——统计条那串 `折 x 裁 y 压 z` 整条可点（尾部常驻 ▾），点开是稳定名单：勾＝允许本会话自动补回，取消＝本会话不再补回，取消只影响之后的折叠。名单由日志派生（**本会话加载过的全部** skill——还在上下文里的、被折走待补回的、已补回的都算，按名去重、单调只增），屏蔽集合落会话 state 槽；面板与注入共用一份判定函数；条上不加角标。 | `session-mute.md` |
+| open | 会话级技能屏蔽是永久的——一次取消管到本会话结束；而长会话分阶段、各阶段要的 skill 不同，于是面板逼人预测「下一阶段还用得上吗」，这件事人做不到。再叠加 `reinjectSkillsMax` 默认 0（不限条数、每次折叠把全部仍存活的正文重喂一遍），名单越长、决定越难。方向未定，候选是把语义从「永久屏蔽」改成可自愈的「先收起」，并给被收起的名字留一行指针。 | `session-mute-permanent-question.md` |
+| confirmed | 以 `session.seq` 作移除 cutoff 的水位线必须按半开区间划分——`session.seq` 是**下一事件**的序号（既有事件 `seq` 为 `0..session.seq-1`），因此 `seq < cutoff` 才是移除前的旧加载，drop 后紧接着追加的第一条事件恰好 `seq === cutoff`（用 `seq > cutoff` 会把这条新加载吞掉）。同次评审确认的另外三条边界： | `session-seq-cutoff-waterline.md` |

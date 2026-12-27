@@ -413,4 +413,118 @@ test('a later summary that reaches an older seq does not overwrite the newest bo
   assert.deepEqual(plan.rows.map((row) => row.name), ['a'])
 })
 
+test('a dropped skill stays out of plan and messagesFor after a later fold shadows its pre-cutoff copies', async () => {
+  const events = [
+    userSkill('drop-me', 'OLD BODY', 0),
+    { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } },
+    injected('drop-me', 'OLD BODY', 'user', 2), // plugin's own pre-cutoff copy
+    userSkill('keep', 'KEEP', 3),
+  ]
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const s = mkSession(events, [1])
+  // Warm the pool before the drop so its pre-drop cache holds both names.
+  assert.deepEqual((await svc.plan(s, {})).rows.map((r) => r.name), ['drop-me', 'keep'])
 
+  // Dropped at cutoff seq 5. A LATER fold (seq 6) lands after the cutoff and shadows
+  // both the original load (seq 0) and the pre-cutoff re-invoke (seq 2) alongside keep.
+  events.push(
+    { type: 'assistant/message', seq: 4, data: {} },
+    { type: 'assistant/message', seq: 5, data: {} },
+    { type: 'compaction/summary', seq: 6, data: { compactionId: 'c2', shadowedRange: { start: 0, end: 3 }, shadowedSeqs: [0, 2, 3] } },
+  )
+  s.surface.nodes = [6]
+  const dropped = new Map([['drop-me', 5]])
+  const plan = await svc.plan(s, { dropped })
+  assert.deepEqual(plan.rows.map((r) => [r.name, r.state]), [['keep', 'pending']], 'dropped row is absent from rows')
+  const out = svc.messagesFor(s, { messages: [] }, undefined, dropped)
+  assert.deepEqual(out.map((m) => m.source.name), ['keep'], 'neither the old load nor the pre-cutoff copy resurrects after cutoff')
+})
+
+test('only a real load at or after cutoff resurrects a dropped skill, fresh and at the bottom', async () => {
+  const events = [
+    userSkill('alpha', 'OLD ALPHA', 0),
+    userSkill('beta', 'BETA', 1),
+    { type: 'compaction/summary', seq: 2, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 1 }, shadowedSeqs: [0, 1] } },
+  ]
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const s = mkSession(events, [2])
+  await svc.plan(s, {})
+  const dropped = { alpha: 3 }
+  assert.deepEqual((await svc.plan(s, { dropped })).rows.map((r) => r.name), ['beta'])
+
+  // cutoff is session.seq at drop time (the NEXT event's seq), so the very first event
+  // appended after the drop carries seq === cutoff (3) and MUST resurrect.
+  events.push(ptcSkill('alpha', 'AT CUTOFF SEQ', 3))
+  const atCutoff = await svc.plan(s, { dropped })
+  assert.deepEqual(atCutoff.rows.map((r) => [r.name, r.category]), [['beta', 'user'], ['alpha', 'model']], 'seq === cutoff is the first post-drop event: resurrects fresh (model, not old user) at the bottom')
+  assert.notEqual(atCutoff.rows.find((r) => r.name === 'alpha').state, 'blocked', 'resurrected row is not blocked')
+
+  // A later load at seq 4 updates the body while keeping the new row's place and category.
+  events.push(ptcSkill('alpha', 'NEW ALPHA', 4))
+  const after = await svc.plan(s, { dropped })
+  assert.deepEqual(after.rows.map((r) => [r.name, r.category]), [['beta', 'user'], ['alpha', 'model']], 're-entered at the bottom with the new category')
+  assert.notEqual(after.rows.find((r) => r.name === 'alpha').state, 'blocked', 'resurrected row is not blocked')
+
+  // Once the next fold takes the new load, messagesFor injects the new body, never the old one.
+  events.push({ type: 'compaction/summary', seq: 5, data: { compactionId: 'c2', shadowedRange: { start: 4, end: 4 }, shadowedSeqs: [4] } })
+  s.surface.nodes = [5]
+  const fresh = (await svc.plan(s, { dropped })).rows.find((r) => r.name === 'alpha')
+  assert.equal(fresh.state, 'pending')
+  const out = svc.messagesFor(s, { messages: [] }, undefined, dropped)
+  assert.deepEqual(out.map((m) => m.source.name), ['alpha'])
+  assert.match(out[0].content[0].text, /NEW ALPHA/)
+  assert.doesNotMatch(out[0].content[0].text, /OLD ALPHA|AT CUTOFF SEQ/)
+})
+
+test('undo of a drop restores original order without a post-cutoff load, and dedups cleanly with one', async () => {
+  const events = [
+    userSkill('first', 'F1', 0),
+    userSkill('mid', 'M1', 1),
+    userSkill('last', 'L1', 2),
+  ]
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const s = mkSession(events, [])
+  assert.deepEqual((await svc.plan(s, {})).rows.map((r) => r.name), ['first', 'mid', 'last'])
+
+  // Undo with no post-cutoff load in between: original position, order and text return.
+  assert.deepEqual((await svc.plan(s, { dropped: { first: 3 } })).rows.map((r) => r.name), ['mid', 'last'])
+  assert.deepEqual((await svc.plan(s, { dropped: {} })).rows.map((r) => r.name), ['first', 'mid', 'last'])
+
+  // Undo after a post-cutoff load replaced the cached entry: no crash, deduped by name.
+  assert.deepEqual((await svc.plan(s, { dropped: { mid: 3 } })).rows.map((r) => r.name), ['first', 'last'])
+  events.push({ type: 'assistant/message', seq: 3, data: {} }, ptcSkill('mid', 'M2 POST', 4))
+  assert.deepEqual((await svc.plan(s, { dropped: { mid: 3 } })).rows.map((r) => r.name), ['first', 'last', 'mid'])
+  const undone = (await svc.plan(s, { dropped: {} })).rows.map((r) => r.name)
+  assert.equal(new Set(undone).size, undone.length, 'no duplicate rows for one name')
+  assert.deepEqual(undone.slice().sort(), ['first', 'last', 'mid'])
+})
+
+test('undo after a cold pool scan made while dropped still restores the original row and order', async () => {
+  const events = [userSkill('alpha', 'A1', 0), userSkill('beta', 'B1', 1), userSkill('gamma', 'G1', 2)]
+  // Fresh service = cold WeakMap pool, as after a plugin reload where the drop already persisted.
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const s = mkSession(events, [])
+  assert.deepEqual((await svc.plan(s, { dropped: { alpha: 3 } })).rows.map((r) => r.name), ['beta', 'gamma'])
+  assert.deepEqual((await svc.plan(s, { dropped: {} })).rows.map((r) => r.name), ['alpha', 'beta', 'gamma'])
+})
+
+test('repeated pre-cutoff loads during a cold scan while dropped do not disturb undo order or category', async () => {
+  const events = [userSkill('alpha', 'A-USER', 0), userSkill('beta', 'B1', 1), ptcSkill('alpha', 'A-MODEL-LATER', 2)]
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const s = mkSession(events, [])
+  assert.deepEqual((await svc.plan(s, { dropped: { alpha: 3 } })).rows.map((r) => r.name), ['beta'], 'hidden while dropped')
+  const undone = (await svc.plan(s, { dropped: {} })).rows
+  assert.deepEqual(undone.map((r) => [r.name, r.category]), [['alpha', 'user'], ['beta', 'user']], 'alpha keeps its first-seen slot and user category, not treated as a post-cutoff replacement')
+})
+
+test('non-positive or non-finite dropped cutoffs are ignored in both plan and messagesFor', async () => {
+  const events = [
+    userSkill('a', 'A', 0),
+    { type: 'compaction/summary', seq: 1, data: { compactionId: 'c1', shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [0] } },
+  ]
+  const svc = createSkillReinject({ cfg: cfg(), measure: () => null })
+  const s = mkSession(events, [1])
+  const dropped = { a: 0, b: 'bad', c: -1 }
+  assert.deepEqual((await svc.plan(s, { dropped })).rows.map((r) => r.name), ['a'])
+  assert.deepEqual(svc.messagesFor(s, { messages: [] }, undefined, dropped).map((m) => m.source.name), ['a'])
+})

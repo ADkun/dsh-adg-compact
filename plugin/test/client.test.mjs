@@ -755,7 +755,7 @@ test('one mounted contribution carries every Host-service call this plugin answe
   const client = loadClient()
   const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss,list,plan,mute,clear')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss,list,plan,mute,clear,drop,undrop')
   for (const descriptor of contribution.descriptors) {
     assert.equal(descriptor.invocation.kind, 'direct')
     // A src-json result is what a plain-JavaScript source service publishes;
@@ -763,9 +763,9 @@ test('one mounted contribution carries every Host-service call this plugin answe
     assert.equal(descriptor.result.mode, 'src-json')
     assert.equal(descriptor.service, descriptor.namespace)
   }
-  // Every method but cleanup, the health re-check, the idle-dismiss and the skill-mute trio is a
+  // Every method but cleanup, the health re-check, the idle-dismiss and the skill-mute five is a
   // zero-argument call: cleanup takes one number, the re-check one JSON string, the dismiss one
-  // session id, and plan/clear take a session id while mute takes a name and a flag too.
+  // session id, and plan/clear take a session id while mute/drop take a name too (mute and undrop a flag).
   for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup' && entry.namespace !== 'adgcIdle' && entry.namespace !== 'adgcSkillMute' && entry.method !== 'refresh')) {
     assert.equal([...descriptor.parameters].length, 0)
   }
@@ -3467,6 +3467,7 @@ function skillMuteWords(over = {}) {
     skillMuteSkipped: '本轮没轮到', skillMuteBlocked: '已屏蔽', skillMuteMuted: '已屏蔽 {n} 项', skillMuteNone: '没有屏蔽任何 skill',
     skillMuteReset: '全部恢复', skillMuteNote: '取消只影响之后的折叠', skillMuteOff: '重注入已在设置里关闭', skillMuteUnknown: '这个会话的名单暂时取不到，稍后再打开',
     skillMuteStrip: '折叠账本 · 点开看本会话的技能补回白名单', skillMuteUser: '用户 /调用', skillMuteModel: '模型加载',
+    skillMuteDrop: '从列表移除 {name}（重新加载后会再出现；不删已在上下文的正文）', skillMuteDropped: '已移除 {name}', skillMuteUndo: '撤销',
   }
   const merged = Object.assign(words, over)
   return (key) => merged[key] !== undefined ? merged[key] : key
@@ -3857,7 +3858,7 @@ test('an unavailable ledger says so, and never claims the switch is off or the s
   assert.doesNotMatch(text, new RegExp(t('skillMuteEmpty')), 'it does not claim nothing was folded')
 })
 
-test('apply wires the skill-mute remote so read, write and clear unwrap {ok,value} and send the wire args', async () => {
+test('apply wires the skill-mute remote so read, write, clear, drop and undrop unwrap {ok,value} and send the wire args', async () => {
   const client = loadClient()
   const { ctx, registered } = fakeContext()
   ctx.remote = { $mount: async () => () => {} }
@@ -3867,6 +3868,8 @@ test('apply wires the skill-mute remote so read, write and clear unwrap {ok,valu
     plan: async (sessionId) => { calls.push(['plan', sessionId]); return { ok: true, value: plan } },
     mute: async (sessionId, name, muted) => { calls.push(['mute', sessionId, name, muted]); return { ok: true, value: plan } },
     clear: async (sessionId) => { calls.push(['clear', sessionId]); return { ok: true, value: plan } },
+    drop: async (sessionId, name) => { calls.push(['drop', sessionId, name]); return { ok: true, value: plan } },
+    undrop: async (sessionId, name, wasMuted) => { calls.push(['undrop', sessionId, name, wasMuted]); return { ok: true, value: plan } },
   }
   ctx.inject = (deps, cb) => {
     const scope = { remote: {} }
@@ -3885,17 +3888,377 @@ test('apply wires the skill-mute remote so read, write and clear unwrap {ok,valu
   assert.deepEqual(await wired.plan('sess-9'), plan, 'plan unwraps {ok, value}')
   assert.deepEqual(await wired.mute('sess-9', 'grill-me', true), plan, 'mute unwraps {ok, value}')
   assert.deepEqual(await wired.clear('sess-9'), plan, 'clear unwraps {ok, value}')
+  assert.deepEqual(await wired.drop('sess-9', 'grill-me'), plan, 'drop unwraps {ok, value}')
+  assert.deepEqual(await wired.undrop('sess-9', 'grill-me', true), plan, 'undrop unwraps {ok, value}')
   assert.deepEqual(calls, [
     ['plan', 'sess-9'],
     ['mute', 'sess-9', 'grill-me', true],
     ['clear', 'sess-9'],
-  ], 'the wire args are sessionId / name / muted')
+    ['drop', 'sess-9', 'grill-me'],
+    ['undrop', 'sess-9', 'grill-me', true],
+  ], 'the wire args are sessionId / name / muted and sessionId / name / wasMuted')
   // A failed envelope is no plan, never a guess.
   remote.plan = async () => ({ ok: false, error: { message: 'nope' } })
   assert.equal(await wired.plan('sess-9'), null)
+  remote.drop = async () => ({ ok: false, error: { message: 'nope' } })
+  assert.equal(await wired.drop('sess-9', 'grill-me'), null, 'a failed drop envelope answers null')
   // The descriptor names the very wire parameters the browser fills.
   const setDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'mute' && d.service === 'adgcSkillMute')
   assert.equal(setDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId,name,muted')
+  const dropDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'drop' && d.service === 'adgcSkillMute')
+  assert.equal(dropDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId,name')
+  const undropDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'undrop' && d.service === 'adgcSkillMute')
+  assert.equal(undropDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId,name,wasMuted')
+})
+
+/** The × button at the end of one skill row, by the skill's display name. */
+function findDropButton(node, name) {
+  return collectElements(node).find((el) => el.type === 'button' && el.props && el.props['data-adgc-skill-drop'] === name) || null
+}
+
+/** The row container div that directly wraps this skill's checkbox (and ×). */
+function findSkillRowDiv(node, name) {
+  return collectElements(node).find((el) => el.type === 'div' && el.props && typeof el.props.onClick === 'function'
+    && (el.children || []).some((child) => child && child.type === 'input' && child.props && child.props['aria-label'] === name)) || null
+}
+
+function findUndoButton(node, t) {
+  return collectElements(node).find((el) => el.type === 'button' && renderToText(el).join('') === t('skillMuteUndo')) || null
+}
+
+/** Fire a click on target and bubble it to its row div only when not stopped. */
+function bubbleClick(target, rowDiv) {
+  let prevented = false
+  const event = {
+    target,
+    stopped: false,
+    stopPropagation() { this.stopped = true },
+    preventDefault() { prevented = true },
+  }
+  target.props.onClick(event)
+  if (!event.stopped && rowDiv) rowDiv.props.onClick(event)
+  return { stopped: event.stopped, prevented }
+}
+
+test('clicking a row × calls drop without toggling mute and repaints from the answer; a null drop keeps rows and warns', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const dropCalls = []
+  const muteCalls = []
+  let dropAnswer = planOf([{ name: 'beta', category: 'model', state: 'blocked' }], { muted: 1 })
+  const initial = planOf([
+    { name: 'alpha', category: 'user', state: 'pending' },
+    { name: 'beta', category: 'model', state: 'blocked' },
+  ])
+  const props = {
+    t, sessionId: 'sess-1', useSession: () => false,
+    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => initial,
+    mute: async (sessionId, name, muted) => { muteCalls.push([sessionId, name, muted]); return null },
+    clear: async () => null,
+    drop: async (sessionId, name) => { dropCalls.push([sessionId, name]); return dropAnswer },
+    undrop: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+
+  let panel = findSkillMute(mount.tree)
+  const btn = findDropButton(panel, 'alpha')
+  assert.ok(btn, 'each row ends with a × button')
+  assert.equal(btn.type, 'button')
+  assert.equal(btn.props.title, t('skillMuteDrop').replace('{name}', 'alpha'))
+  assert.equal(btn.props['aria-label'], btn.props.title)
+
+  // Clicking × bubbles nowhere near the row toggle and does not flip mute.
+  const rowDiv = findSkillRowDiv(panel, 'alpha')
+  assert.ok(rowDiv, 'the row container is clickable')
+  const bubble = bubbleClick(btn, rowDiv)
+  await flush()
+  assert.equal(bubble.stopped, true, '× stops propagation so the row checkbox cannot toggle')
+  assert.equal(bubble.prevented, true)
+  assert.deepEqual(dropCalls, [['sess-1', 'alpha']], 'drop gets the session id and skill name')
+  assert.deepEqual(muteCalls, [], 'clicking × never toggles mute')
+
+  // Repaint comes strictly from the returned plan, plus a lightweight undo line.
+  panel = findSkillMute(mount.tree)
+  assert.deepEqual(rowNames(panel), ['beta'], 'dropped row leaves the painted list')
+  const text = renderToText(panel).join('')
+  assert.ok(text.includes('已移除 alpha'), 'footer names the removed skill: ' + text)
+  assert.ok(findUndoButton(panel, t), 'undo action is offered')
+
+  // Checkbox click stops propagation too, and clicking row text still toggles mute.
+  const box = findInput(panel, 'beta')
+  const boxBubble = bubbleClick(box, findSkillRowDiv(panel, 'beta'))
+  await flush()
+  assert.equal(boxBubble.stopped, true, 'checkbox stops click propagation so it does not double-toggle')
+  assert.equal(muteCalls.length, 0, 'checkbox onClick itself only stops bubbling; onChange does the mute')
+  findSkillRowDiv(findSkillMute(mount.tree), 'beta').props.onClick({ target: { tagName: 'SPAN' } })
+  await flush()
+  assert.deepEqual(muteCalls, [['sess-1', 'beta', false]], 'clicking elsewhere on a blocked row still unmutes it')
+
+  // A failed drop leaves the painted list untouched and says the write did not land.
+  dropAnswer = null
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
+  await flush()
+  panel = findSkillMute(mount.tree)
+  assert.deepEqual(rowNames(panel), ['beta'], 'a null drop keeps the old row')
+  assert.match(renderToText(panel).join(''), new RegExp(t('skillMuteWriteFailed')), 'a failed drop reports write failure')
+  assert.deepEqual(muteCalls.length, 1, 'the failed drop still never toggled mute')
+})
+
+test('undo calls undrop with the pre-drop mute state and repaints; a failed undo keeps the offer and warns', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const undoCalls = []
+  let dropAnswer = null
+  let undoAnswer = null
+  const base = planOf([
+    { name: 'alpha', category: 'user', state: 'pending' },
+    { name: 'beta', category: 'user', state: 'blocked' },
+  ])
+  const props = {
+    t, sessionId: 'sess-1', useSession: () => false,
+    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => base,
+    mute: async () => null,
+    clear: async () => null,
+    drop: async () => dropAnswer,
+    undrop: async (sessionId, name, wasMuted) => { undoCalls.push([sessionId, name, wasMuted]); return undoAnswer },
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+
+  // Drop a previously BLOCKED row: undo must remember wasMuted=true.
+  dropAnswer = planOf([{ name: 'alpha', category: 'user', state: 'pending' }], { muted: 0 })
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha'])
+
+  // Failed undo: keep the offer (server still holds the drop) and say write failed.
+  undoAnswer = null
+  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
+  await flush()
+  assert.deepEqual(undoCalls[0], ['sess-1', 'beta', true], 'undo passes wasMuted=true for the formerly blocked row')
+  assert.ok(findUndoButton(findSkillMute(mount.tree), t), 'failed undo keeps the undo button available')
+  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')), 'failed undo warns')
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha'], 'failed undo does not fake a restored row')
+
+  // Landed undo repaints from the answer and spends the offer.
+  undoAnswer = base
+  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
+  await flush()
+  assert.deepEqual(undoCalls[1], ['sess-1', 'beta', true])
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha', 'beta'])
+  assert.equal(findInput(findSkillMute(mount.tree), 'beta').props.checked, false, 'restored blocked row stays unchecked')
+  assert.equal(findUndoButton(findSkillMute(mount.tree), t), null, 'a landed undo spends the one undo offer')
+  assert.doesNotMatch(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')), 'landed undo clears warning')
+
+  // A newer drop replaces the older offer, and dropping an UNMUTED row undoes with wasMuted=false.
+  dropAnswer = planOf([{ name: 'beta', category: 'user', state: 'blocked' }], { muted: 1 })
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
+  await flush()
+  assert.ok(renderToText(findSkillMute(mount.tree)).join('').includes('已移除 alpha'))
+  dropAnswer = planOf([])
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
+  await flush()
+  assert.ok(renderToText(findSkillMute(mount.tree)).join('').includes('已移除 beta'), 'only the most recent drop is named')
+  undoAnswer = base
+  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
+  await flush()
+  assert.deepEqual(undoCalls[2], ['sess-1', 'beta', true])
+
+  dropAnswer = planOf([{ name: 'beta', category: 'user', state: 'blocked' }], { muted: 1 })
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
+  await flush()
+  undoAnswer = planOf([{ name: 'alpha', category: 'user', state: 'pending' }, { name: 'beta', category: 'user', state: 'blocked' }], { muted: 1 })
+  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
+  await flush()
+  assert.deepEqual(undoCalls[3], ['sess-1', 'alpha', false], 'undo passes wasMuted=false for a row that was not muted')
+})
+
+test('an older out-of-order drop answer never overwrites a newer drop plan or its undo offer', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const pending = new Map()
+  const initial = planOf([
+    { name: 'alpha', category: 'user', state: 'pending' },
+    { name: 'beta', category: 'model', state: 'pending' },
+  ])
+  const props = {
+    t, sessionId: 'sess-1', useSession: () => false,
+    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => initial,
+    mute: async () => null,
+    clear: async () => null,
+    drop: (sessionId, name) => new Promise((resolve) => { pending.set(name, resolve) }),
+    undrop: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+
+  // Click alpha's x then beta's x before either answer arrives.
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
+  await flush()
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
+  await flush()
+
+  // Server settled beta's drop second; its answer (alpha left, undo beta) lands first.
+  pending.get('beta')(planOf([{ name: 'alpha', category: 'user', state: 'pending' }]))
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha'])
+  assert.ok(renderToText(findSkillMute(mount.tree)).join('').includes('已移除 beta'))
+  assert.ok(findUndoButton(findSkillMute(mount.tree), t))
+
+  // Then alpha's older in-flight answer arrives (stale snapshot saying only beta was dropped).
+  // It must be discarded, never painted over beta's newer result.
+  pending.get('alpha')(planOf([{ name: 'beta', category: 'model', state: 'pending' }]))
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha'], 'stale drop answer must not overwrite the newer ledger')
+  const text = renderToText(findSkillMute(mount.tree)).join('')
+  assert.ok(text.includes('已移除 beta'), 'undo offer still names beta: ' + text)
+  assert.ok(!text.includes('已移除 alpha'), 'stale undo offer never replaces newer one')
+  assert.ok(findUndoButton(findSkillMute(mount.tree), t))
+});
+
+test('an undo whose session is unreachable (unknown) keeps the old list and the undo offer', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const initial = planOf([{ name: 'alpha', category: 'user', state: 'pending' }])
+  let dropAnswer = planOf([])
+  let undoAnswer = Object.assign(planOf([]), { unknown: true })
+  const props = {
+    t, sessionId: 'sess-1', useSession: () => false,
+    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => initial,
+    mute: async () => null,
+    clear: async () => null,
+    drop: async () => dropAnswer,
+    undrop: async () => undoAnswer,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
+  await flush()
+  assert.ok(findUndoButton(findSkillMute(mount.tree), t))
+
+  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), [], 'unknown undo does not fake a restored row')
+  assert.ok(findUndoButton(findSkillMute(mount.tree), t), 'unknown undo keeps the offer for a retry')
+  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')))
+});
+
+test('a long skill name ellipsizes in its own shrinking slot while source, state and × stay unshrunk inside the panel', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const longName = 'principle-redesign-from-first-principles'
+  const rows = [
+    { name: longName, category: 'user', state: 'blocked' },
+    { name: 'correct', category: 'user', state: 'pending' },
+  ]
+  const props = {
+    t, sessionId: 'sess-1', useSession: () => false,
+    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => planOf(rows),
+    mute: async () => null,
+    clear: async () => null,
+    drop: async () => null,
+    undrop: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  const panel = findSkillMute(mount.tree)
+
+  for (const row of rows) {
+    const rowDiv = findSkillRowDiv(panel, row.name)
+    assert.ok(rowDiv, 'row exists for ' + row.name)
+    const spans = rowDiv.children.filter((el) => el && el.type === 'span')
+    const nameSpan = spans.find((el) => renderToText(el).join('') === row.name)
+    const srcSpan = spans.find((el) => el !== nameSpan && el.props.style.fontSize === '10px' && el.props.style.marginLeft !== 'auto')
+    const stateSpan = spans.find((el) => el.props.style.marginLeft === 'auto')
+    const dropBtn = rowDiv.children.find((el) => el && el.type === 'button' && el.props['data-adgc-skill-drop'] === row.name)
+    assert.ok(nameSpan && srcSpan && stateSpan && dropBtn, 'name, source, state and × all render inside the row')
+
+    // Name is the only column allowed to shrink: minWidth 0 lets flex shrink below
+    // content width, and ellipsis + nowrap truncate instead of overflowing.
+    assert.equal(nameSpan.props.style.flex, '0 1 auto')
+    assert.equal(nameSpan.props.style.minWidth, 0)
+    assert.equal(nameSpan.props.style.overflow, 'hidden')
+    assert.equal(nameSpan.props.style.textOverflow, 'ellipsis')
+    assert.equal(nameSpan.props.style.whiteSpace, 'nowrap')
+    assert.equal(nameSpan.props.title, row.name, 'hover tooltip still gives the full name when ellipsized')
+
+    // Source, state and × never shrink or wrap, so they stay inside the right edge.
+    for (const fixed of [srcSpan, stateSpan, dropBtn]) assert.equal(fixed.props.style.flex, 'none')
+    assert.equal(srcSpan.props.style.whiteSpace, 'nowrap')
+    assert.equal(stateSpan.props.style.whiteSpace, 'nowrap')
+  }
+});
+
+test('restore all calls only clear, and the undo offer clears on close or session change', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillMuteWords()
+  const calls = { mute: [], clear: [], drop: [], undrop: [] }
+  const rows = [
+    { name: 'alpha', category: 'user', state: 'pending' },
+    { name: 'beta', category: 'user', state: 'blocked' },
+  ]
+  let current = planOf(rows, { session: 'a' })
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 }, b: { folds: 1, foldSaved: 500 } } }),
+    plan: async (id) => planOf(current.rows, { session: id, muted: current.rows.filter((r) => r.state === 'blocked').length }),
+    mute: async (id, name, on) => { calls.mute.push([id, name, on]); return current },
+    clear: async (id) => { calls.clear.push(id); current = planOf(current.rows.map((r) => (r.state === 'blocked' ? Object.assign({}, r, { state: 'pending' }) : r)), { session: id, muted: 0 }); return current },
+    drop: async (id, name) => { calls.drop.push([id, name]); current = planOf(current.rows.filter((r) => r.name !== name), { session: id }); return current },
+    undrop: async (id, name) => { calls.undrop.push([id, name]); current = planOf(rows, { session: id }); return current },
+  }
+  const mount = render(client.SessionStatsDock, props)
+  const open = () => { const strip = findStats(mount.tree); strip.props.onClick({ target: strip }) }
+  await flush()
+  open()
+  await flush()
+
+  // Drop alpha, then hit Restore all: clear only unmutes; alpha must NOT come back and undrop is never called.
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
+  await flush()
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['beta'])
+  const resetBtn = collectElements(findSkillMute(mount.tree)).find((el) => el.type === 'button' && renderToText(el).join('') === t('skillMuteReset'))
+  assert.ok(resetBtn, 'restore-all button present')
+  resetBtn.props.onClick()
+  await flush()
+  assert.deepEqual(calls.clear, ['a'])
+  assert.equal(calls.undrop.length, 0, 'restore all never calls undrop')
+  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['beta'], 'restore all does not resurrect a dropped row')
+
+  // Closing the panel spends the lightweight undo offer.
+  open()
+  await flush()
+  assert.equal(findSkillMute(mount.tree), null, 'panel closed')
+  open()
+  await flush()
+  assert.equal(findUndoButton(findSkillMute(mount.tree), t), null, 'undo offer is gone after closing and reopening')
+
+  // Dropping in session a, then switching to session b, clears the offer too.
+  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
+  await flush()
+  assert.ok(findUndoButton(findSkillMute(mount.tree), t), 'drop in session a offers undo')
+  mount.props.sessionId = 'b'
+  mount.rerender()
+  await flush()
+  assert.equal(findUndoButton(findSkillMute(mount.tree), t), null, 'switching session clears the previous session undo offer')
 })
 
 test('the panel leaves the composer for document.body: no containment box can trap it or stretch the page', async () => {
@@ -3944,5 +4307,3 @@ test('with no DOM the panel is still a sibling of the strip, never its child', a
   assert.equal(mount.tree.children[0], openStrip)
   assert.equal(mount.tree.children[1], dialog)
 })
-
-

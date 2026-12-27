@@ -69,6 +69,15 @@ window.__ModuleLoader__.load({
         { id: "muteClear", name: "clear", parameters: [
           remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
         ], unwrap: mutePlanOf },
+        { id: "muteDrop", name: "drop", parameters: [
+          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
+          remoteParam("name", "muteName", () => require("zod").string(), { type: "string" }),
+        ], unwrap: mutePlanOf },
+        { id: "muteUndrop", name: "undrop", parameters: [
+          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
+          remoteParam("name", "muteName", () => require("zod").string(), { type: "string" }),
+          remoteParam("wasMuted", "wasMutedFlag", () => require("zod").boolean(), { type: "boolean" }),
+        ], unwrap: mutePlanOf },
       ] },
     };
     const REMOTE_CONTRIBUTION = {
@@ -277,7 +286,10 @@ window.__ModuleLoader__.load({
       skillMuteMuted: "已屏蔽 {n} 项",
       skillMuteNone: "没有屏蔽任何 skill",
       skillMuteReset: "全部恢复",
-      skillMuteNote: "取消只影响之后的折叠；已在上下文的那份留到被折掉\n全局名单在设置页",
+      skillMuteDrop: "从列表移除 {name}（重新加载后会再出现；不删已在上下文的正文）",
+      skillMuteDropped: "已移除 {name}",
+      skillMuteUndo: "撤销",
+      skillMuteNote: "取消勾选只停自动补回、重勾即恢复；× 把行移出名单，重新加载后才再出现（「全部恢复」只清勾选）。两者都不删已在上下文里的正文，那份留到被折掉\n全局名单在设置页",
       skillMuteOff: "重注入已在设置里关闭",
       skillMuteUnknown: "这个会话的名单暂时取不到，稍后再打开",
       skillMuteWriteFailed: "这次没写进去，再点一次；一直不行多半是内核比插件旧（看输入框上方那条提示）",
@@ -566,7 +578,10 @@ window.__ModuleLoader__.load({
       skillMuteMuted: "{n} muted",
       skillMuteNone: "Nothing muted",
       skillMuteReset: "Restore all",
-      skillMuteNote: "Turning one off only affects later folds; a copy already in context stays until a fold takes it.\nThe global list is in settings.",
+      skillMuteDrop: "Remove {name} from the list (reappears when loaded again; keeps any body already in context)",
+      skillMuteDropped: "Removed {name}",
+      skillMuteUndo: "Undo",
+      skillMuteNote: "Unticking pauses auto re-injection until re-ticked; × removes the row until it is loaded again (Restore all only clears mutes). Neither deletes a body already in context - that stays until a fold takes it.\nThe global list is in settings.",
       skillMuteOff: "Re-injection is off in settings",
       skillMuteUnknown: "This session's ledger is unavailable right now. Open it again in a moment.",
       skillMuteWriteFailed: "That did not save. Try again; if it keeps failing the kernel is probably older than the plugin (see the line above the composer).",
@@ -2803,9 +2818,13 @@ window.__ModuleLoader__.load({
       muteList: { display: "flex", flexDirection: "column", maxHeight: "216px", overflowY: "auto", borderTop: "1px solid var(--dsw-alias-border-l1)", borderBottom: "1px solid var(--dsw-alias-border-l1)" },
       muteRow: { flex: "none", display: "flex", alignItems: "baseline", gap: "8px", padding: "5px 12px", cursor: "pointer" },
       muteCheck: { flex: "none", width: "12px", height: "12px", margin: 0, position: "relative", top: "1px", accentColor: "var(--dsw-alias-state-business-primary)" },
-      muteName: { flex: "none", color: "var(--dsw-alias-label-primary)" },
-      muteSrc: { flex: "none", fontSize: "10px", color: "var(--dsw-alias-label-tertiary)" },
+      // Only the name gives way when long: short names keep their width so the source
+      // label still sits right beside them, and long names ellipsize instead of pushing
+      // the state and × out of the fixed-width panel.
+      muteName: { minWidth: 0, flex: "0 1 auto", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--dsw-alias-label-primary)" },
+      muteSrc: { flex: "none", fontSize: "10px", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
       muteState: { flex: "none", marginLeft: "auto", fontSize: "10px", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
+      muteDrop: { flex: "none", alignSelf: "center", padding: "0 2px", font: "inherit", fontSize: "13px", lineHeight: 1, cursor: "pointer", color: "var(--dsw-alias-label-tertiary)", background: "transparent", border: "none" },
       muteEmptyText: { padding: "5px 12px", fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
       muteFoot: { padding: "7px 12px 9px", fontSize: "10px", lineHeight: "1.7", color: "var(--dsw-alias-label-tertiary)" },
       muteReset: { padding: 0, font: "inherit", cursor: "pointer", color: "var(--dsw-alias-state-business-primary)", background: "transparent", border: "none", textDecoration: "underline", textUnderlineOffset: "2px" },
@@ -3697,6 +3716,8 @@ window.__ModuleLoader__.load({
       const planRead = typeof props.plan === "function" ? props.plan : null;
       const writeMute = typeof props.mute === "function" ? props.mute : null;
       const resetMutes = typeof props.clear === "function" ? props.clear : null;
+      const writeDrop = typeof props.drop === "function" ? props.drop : null;
+      const writeUndo = typeof props.undrop === "function" ? props.undrop : null;
       const running = typeof props.useSession === "function" ? props.useSession(selectRunning) : false;
       const [record, setRecord] = React.useState(null);
       const [open, setOpen] = React.useState(false);
@@ -3707,12 +3728,17 @@ window.__ModuleLoader__.load({
       // A write that answered nothing is not a quiet "no change": say so, or the box
       // bounces back with no explanation and the control looks broken again.
       const [writeFailed, setWriteFailed] = React.useState(false);
+      const [undoDrop, setUndoDrop] = React.useState(null);
+      const [dropHover, setDropHover] = React.useState(null);
       const trigger = React.useRef(null);
       const card = React.useRef(null);
       // The Session this paint belongs to, updated every render: a plan answer that
       // started under another Session must not be painted over the one on screen.
       const currentSession = React.useRef(sessionId);
       currentSession.current = sessionId;
+      // Monotonic ticket for writes: a slower earlier write (or one from before the
+      // panel closed / session switched) never overwrites a newer answer.
+      const writeSeq = React.useRef(0);
       // Whether this page can hold the strip at all. A phone rotated, a window
       // dragged or a sidebar folded changes that without this Session changing,
       // so it is re-decided on every viewport change, not once at mount.
@@ -3732,7 +3758,9 @@ window.__ModuleLoader__.load({
       }, []);
       // A switched-to Session never inherits the previous one's counters, its ledger,
       // or a panel left open over it.
-      React.useEffect(() => { setRecord(null); setLedger(null); setOpen(false); setQuery(""); }, [sessionId]);
+      React.useEffect(() => { writeSeq.current += 1; setRecord(null); setLedger(null); setOpen(false); setQuery(""); setUndoDrop(null); }, [sessionId]);
+      // Undo lives only while this panel stays open on this Session.
+      React.useEffect(() => { if (!open) { writeSeq.current += 1; setUndoDrop(null); setDropHover(null); } }, [open]);
       useRemotePoll({
         read: latest,
         onTable: (table) => setRecord(statsOf(table, sessionId)),
@@ -3802,6 +3830,7 @@ window.__ModuleLoader__.load({
         // names for a frame while the fresh plan is on its way.
         setLedger(null);
         setWriteFailed(false);
+        setUndoDrop(null);
         setOpen(true);
         setQuery("");
         readPlan();
@@ -3813,21 +3842,54 @@ window.__ModuleLoader__.load({
       const toggleRow = async (name, muted) => {
         if (!writeMute) return;
         const want = sessionId;
+        const token = (writeSeq.current += 1);
         let answer = null;
         try { answer = await writeMute(want, name, muted === true); } catch (error) { answer = null; }
         // The write answers with the whole fresh plan: repaint from it, so a box on
         // screen can never disagree with what the store now holds. A late answer for a
         // Session the reader already left is discarded.
-        if (currentSession.current !== want) return;
+        if (token !== writeSeq.current || currentSession.current !== want) return;
         setWriteFailed(!answer);
         if (answer) setLedger(answer);
+      };
+      // Drop removes the row from the list only (the body's surface copy is untouched);
+      // undo restores that one drop with the mute state it had before the click.
+      const dropRow = async (name, wasMuted) => {
+        if (!writeDrop) return;
+        const want = sessionId;
+        const token = (writeSeq.current += 1);
+        let answer = null;
+        try { answer = await writeDrop(want, name); } catch (error) { answer = null; }
+        if (token !== writeSeq.current || currentSession.current !== want) return;
+        setWriteFailed(!answer);
+        if (answer) {
+          setLedger(answer);
+          // Offer undo only when the row really left the server's plan: never claim a removal it still shows.
+          const stillThere = Array.isArray(answer.rows) && answer.rows.some((row) => row && row.name === name);
+          setUndoDrop(answer.unknown || stillThere ? null : { name, wasMuted: wasMuted === true });
+        }
+      };
+      const undoLastDrop = async () => {
+        if (!undoDrop || !writeUndo) return;
+        const want = sessionId;
+        const token = (writeSeq.current += 1);
+        const item = undoDrop;
+        let answer = null;
+        try { answer = await writeUndo(want, item.name, item.wasMuted === true); } catch (error) { answer = null; }
+        if (token !== writeSeq.current || currentSession.current !== want) return;
+        const landed = Boolean(answer && !answer.unknown);
+        setWriteFailed(!landed);
+        // A failed or unreachable undo leaves the server state unconfirmed, so both
+        // the old list and its offer stay; only a landed undo spends the offer.
+        if (landed) { setLedger(answer); setUndoDrop(null); }
       };
       const restoreAll = async () => {
         if (!resetMutes) return;
         const want = sessionId;
+        const token = (writeSeq.current += 1);
         let answer = null;
         try { answer = await resetMutes(want); } catch (error) { answer = null; }
-        if (currentSession.current !== want) return;
+        if (token !== writeSeq.current || currentSession.current !== want) return;
         setWriteFailed(!answer);
         if (answer) setLedger(answer);
       };
@@ -3879,25 +3941,52 @@ window.__ModuleLoader__.load({
           : h("div", { style: n.muteList },
           shown.length === 0
             ? h("div", { style: n.muteEmptyText }, rows.length === 0 ? t("skillMuteEmpty") : t("skillMuteNoMatch"))
-            : shown.map((row) => h("label", { key: row.name, style: n.muteRow },
+            : shown.map((row) => h("div", {
+                key: row.name,
+                style: n.muteRow,
+                onClick: (event) => {
+                  const target = event && event.target;
+                  if (target && target.tagName === "INPUT") return;
+                  toggleRow(row.name, row.state !== "blocked");
+                },
+              },
               h("input", {
                 type: "checkbox",
                 checked: row.state !== "blocked",
                 style: n.muteCheck,
                 "aria-label": row.name,
+                onClick: (event) => { if (event && typeof event.stopPropagation === "function") event.stopPropagation(); },
                 onChange: (event) => toggleRow(row.name, !Boolean(event && event.target && event.target.checked)),
               }),
-              h("span", { style: n.muteName }, row.name),
+              h("span", { style: n.muteName, title: row.name }, row.name),
               h("span", { style: n.muteSrc }, row.category === "user" ? t("skillMuteUser") : t("skillMuteModel")),
               h("span", {
                 style: Object.assign({}, n.muteState, row.state === "blocked"
                   ? { color: "var(--dsw-alias-state-warn-primary)" }
                   : row.state === "already" ? { color: "var(--dsw-alias-state-success-primary)" } : {}),
-              }, skillMuteStateLabel(row.state, t))))),
+              }, skillMuteStateLabel(row.state, t)),
+              h("button", {
+                type: "button",
+                style: Object.assign({}, n.muteDrop, dropHover === row.name ? { color: "var(--dsw-alias-label-primary)" } : {}),
+                title: t("skillMuteDrop").replace("{name}", row.name),
+                "aria-label": t("skillMuteDrop").replace("{name}", row.name),
+                "data-adgc-skill-drop": row.name,
+                onMouseEnter: () => setDropHover(row.name),
+                onMouseLeave: () => setDropHover((was) => (was === row.name ? null : was)),
+                onClick: (event) => {
+                  if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+                  if (event && typeof event.preventDefault === "function") event.preventDefault();
+                  dropRow(row.name, row.state === "blocked");
+                },
+              }, "×")))),
         // The footer is all claims about a real list (counts, note, the settings switch-off
         // line); an unreachable ledger backs none of them, so it is omitted.
         !ledger || unknown ? null : h("div", { style: n.muteFoot },
           writeFailed ? h("span", { style: { color: "var(--dsw-alias-state-warn-primary)" } }, t("skillMuteWriteFailed"), h("br", null)) : null,
+          undoDrop && writeUndo ? h("span", {},
+            t("skillMuteDropped").replace("{name}", undoDrop.name), " · ",
+            h("button", { type: "button", style: n.muteReset, onClick: undoLastDrop }, t("skillMuteUndo")),
+            h("br", null)) : null,
           mutedCount > 0
             ? h("span", {}, t("skillMuteMuted").replace("{n}", String(mutedCount)), " · ",
               h("button", { type: "button", style: n.muteReset, onClick: restoreAll }, t("skillMuteReset")))
@@ -4143,7 +4232,7 @@ window.__ModuleLoader__.load({
       // The session ledger in the composer's statistics row: after the usage pill
       // (order 1), before the context ring the bar appends after this list.
       ctx.effect(
-        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: seats.adgcStats.latest, plan: seats.adgcSkillMute.plan, mute: seats.adgcSkillMute.mute, clear: seats.adgcSkillMute.clear }) }, SessionStatsDock))),
+        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: seats.adgcStats.latest, plan: seats.adgcSkillMute.plan, mute: seats.adgcSkillMute.mute, clear: seats.adgcSkillMute.clear, drop: seats.adgcSkillMute.drop, undrop: seats.adgcSkillMute.undrop }) }, SessionStatsDock))),
         "dsh-adg-compact: session stats dock");
     }
 

@@ -82,7 +82,7 @@ test('every converted service registers the wire methods the client mounts', () 
     { name: 'health', register: registerHealthService, key: HEALTH_SERVICE_KEY, methods: ['snapshot', 'refresh'], options: { health: {}, packageDir: process.cwd(), reportPath: '' } },
     { name: 'idle', register: registerIdleService, key: IDLE_SERVICE_KEY, methods: ['latest', 'dismiss'], options: { warnings: createIdleWarnings() } },
     { name: 'skills', register: registerSkillsService, key: SKILLS_SERVICE_KEY, methods: ['list'], options: { read: async () => ({ skills: [] }) } },
-    { name: 'skill-mute', register: registerSkillMuteService, key: SKILL_MUTE_SERVICE_KEY, methods: ['plan', 'mute', 'clear'], options: { sessions: new Map(), mutes: { muted: async () => [], set: async () => {}, clear: async () => {} }, plan: async () => ({ rows: [] }) } },
+    { name: 'skill-mute', register: registerSkillMuteService, key: SKILL_MUTE_SERVICE_KEY, methods: ['plan', 'mute', 'clear', 'drop', 'undrop'], options: { sessions: new Map(), mutes: { rules: async () => ({ muted: new Set(), dropped: new Map() }), set: async () => {}, clear: async () => {} }, plan: async () => ({ rows: [] }) } },
   ]
   for (const item of cases) {
     const provided = {}

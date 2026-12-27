@@ -12,7 +12,7 @@ last_reviewed: 2026-12-24
 ## 怎么跑
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 652 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 674 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 真机宿主 | `node scripts/verify-dsh-host.mjs --dsh <版本>` | 脚本在系统临时目录建 profile、link 插件、启动 web；打开打印的 URL 进「上下文折叠」，脚本轮询 `health-report.md`，总状态正常才退出 0 |
@@ -219,7 +219,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | [testing-guide-slimming](testing-guide-slimming.md) 的 T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
 | 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04、T-C20 |
-| 服务的方法与返回形状 | 设置页更新卡 / 清理面板 / 健康检查、折叠状态条、会话台账与技能补回白名单（`client.js` 的 `REMOTE_SEATS` 一行一命名空间，描述符、每命名空间各一次 `ctx.inject`、`seams.remotes` 记账与 seat handle 全由它派生，共用一次 `$mount`；`client.test` 的「one REMOTE_SEATS row is the only place a namespace is written」「a seat handle: get, subscribe, call; a failed answer is null, never a throw」） | T-D07、T-C12、T-C14、T-H06、T-SK17–T-SK20、`client.test` |
+| 服务的方法与返回形状 | 设置页更新卡 / 清理面板 / 健康检查、折叠状态条、会话台账与技能补回白名单（`client.js` 的 `REMOTE_SEATS` 一行一命名空间，描述符、每命名空间各一次 `ctx.inject`、`seams.remotes` 记账与 seat handle 全由它派生，共用一次 `$mount`；`client.test` 的「one REMOTE_SEATS row is the only place a namespace is written」「a seat handle: get, subscribe, call; a failed answer is null, never a throw」） | T-D07、T-C12、T-C14、T-H06、T-SK17–T-SK20、T-SK39–T-SK53、`client.test` |
 | 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
 
 ## 人工 review 项

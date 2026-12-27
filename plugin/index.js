@@ -543,9 +543,17 @@ export async function apply(ctx, config) {
   const muteSlot = createSlotStore(kernel, 'skills', { clearable: true })
   const muteStore = {
     load: muteSlot.load,
-    save: async (id, names) => {
-      const kept = (Array.isArray(names) ? names : []).filter((name) => typeof name === 'string' && name)
-      return kept.length === 0 ? muteSlot.clear(id) : muteSlot.save(id, { muted: kept })
+    save: async (id, record) => {
+      const rec = record && typeof record === 'object' ? record : {}
+      const muted = (Array.isArray(rec.muted) ? rec.muted : []).filter((name) => typeof name === 'string' && name)
+      const dropped = {}
+      const raw = rec.dropped && typeof rec.dropped === 'object' && !Array.isArray(rec.dropped) ? rec.dropped : {}
+      for (const [key, seq] of Object.entries(raw)) {
+        if (key && Number.isFinite(seq) && seq > 0) dropped[key] = seq
+      }
+      return muted.length === 0 && Object.keys(dropped).length === 0
+        ? muteSlot.clear(id)
+        : muteSlot.save(id, { muted, dropped })
     },
   }
   const sessionMutes = createSessionMutes({ load: muteStore.load, save: muteStore.save, log })
@@ -716,15 +724,15 @@ export async function apply(ctx, config) {
     // does not lose a procedure it was following two folds later. Silence on failure:
     // a broken re-injection must never refuse the step.
     try {
-      // This session's own mutes, read from the archive: a read that fails is "no
-      // mutes", so the step goes on rather than being refused over a preference.
-      let mutes = null
+      // This session's own mutes and drop waterlines, read from the archive: a read
+      // that fails is "no rules", so the step goes on rather than being refused over a preference.
+      let rules = null
       try {
-        mutes = await sessionMutes.muted(sessionIdOf(session))
+        rules = await sessionMutes.rules(sessionIdOf(session))
       } catch (error) {
         log('skill mute read skipped: ' + message(error))
       }
-      extra.push(...skillReinject.messagesFor(session, decision, mutes))
+      extra.push(...skillReinject.messagesFor(session, decision, rules && rules.muted, rules && rules.dropped))
     } catch (error) {
       log('skill re-injection skipped: ' + message(error))
     }
