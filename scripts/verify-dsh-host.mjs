@@ -14,7 +14,8 @@
  *
  * Exit codes: 0 healthy, 1 report says not healthy, 2 setup failed or timed out.
  */
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { runCommand } from './lib/run-cmd.mjs'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, isAbsolute } from 'node:path'
@@ -38,18 +39,7 @@ function fail(message, code = 2) {
   process.exitCode = code
 }
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    cwd: options.cwd || repoRoot,
-    env: { ...process.env, ...options.env },
-    encoding: 'utf8',
-    stdio: options.stdio || ['ignore', 'pipe', 'pipe'],
-    timeout: options.timeout || 600000,
-    windowsHide: true,
-  })
-  if (result.error) throw result.error
-  return result
-}
+const run = (command, args, options = {}) => runCommand(command, args, { cwd: repoRoot, ...options })
 
 function inside(parent, child) {
   const rel = relative(parent, child)

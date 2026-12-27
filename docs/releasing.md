@@ -54,6 +54,8 @@ last_reviewed: 2026-12-24
    **新版本刚发布时，裸名 `add dsh-adg-compact` 可能仍落到上一个稳定版**：这是 pnpm `minimumReleaseAge` 的供应链保护，不是发布失败；验收新版本用 `add dsh-adg-compact@<版本>` 或稳定名 URL，窗口过去后再核裸名。
 7. **装一版试**：把配置项 `binary` 指到解压出的绝对路径（目标机没有本地 `target/` 时才放进 `plugin/bin/`），起一个 headless 会话折一次。
 
+第 5–6 步可交给一条脚本自动验收：`node scripts/verify-release.mjs <版本或 tag>`（`scripts/verify-release.mjs` 的 `main`）。它自动轮询 npm 读侧副本（直接 `fetch` registry JSON，不经 `npm.cmd`，默认最多等 8 分钟，`--wait-minutes` 可调），核对 Release 7 个资产、`SHA256SUMS.txt`、稳定名与版本名 tgz 字节一致、`LICENSE` 与包内版本、Windows zip 的 `selftest`，比对 registry tgz 与 Release tgz 同字节，并在工作区外临时 `DSH_HOME` 里分别用 `<包名>@<版本>` 与压缩包 URL 做干净 profile 安装（验证版本号、已挂载与 `compaction-basic` 让位）后自清理，全过 exit 0。预发布 tag 的 URL 自动改用该 tag 地址而非 `latest`；`--skip-install` 只验到第 4 步；`--dsh-bin` 可指定 dsh 的 `lib/bin.js`。`M-1` 与第 7 步仍按上文单独跑，不由这条脚本代替。
+
 ## CI 的三个阶段
 
 | 阶段 | 机器 | 做什么 | 失败通常意味着 |

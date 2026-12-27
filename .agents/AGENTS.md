@@ -10,7 +10,7 @@
 | `architecture` | 7 | 2026-12-23 | `knowledge/architecture/` |
 | `context-image` | 5 | 2026-12-18 | `knowledge/context-image/` |
 | `dsh-client-ui` | 3 | 2026-12-24 | `knowledge/dsh-client-ui/` |
-| `dsh-host` | 2 | 2026-12-26 | `knowledge/dsh-host/` |
+| `dsh-host` | 4 | 2026-12-27 | `knowledge/dsh-host/` |
 | `dsh-market` | 1 | 2026-12-16 | `knowledge/dsh-market-version-source.md` |
 | `idle-fold` | 1 | 2026-12-16 | `knowledge/idle-preheat-fold.md` |
 | `penro-loop` | 1 | 2026-12-24 | `knowledge/penro-loop-context-economics.md` |
@@ -33,6 +33,5 @@
 | `big-stage` | 1 | 2026-12-20 | `findings/big-stage-soft-definition.md` |
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
 | `fold-cache` | 1 | 2026-12-24 | `findings/fold-cache-miss-not-plugin.md` |
-| `release` | 1 | 2026-12-27 | `findings/verify-dsh-host-shell-not-forwarded.md` |
 | `reminders` | 1 | 2026-12-21 | `findings/half-forced-knob-copy-omits-growth-basis.md` |
 | `skill-reinject` | 2 | 2026-12-22 | `findings/skill-reinject/` |
