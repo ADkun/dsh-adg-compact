@@ -263,6 +263,25 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
   }
 
   /**
+   * The delay ceiling and everything it is derived from, in one place: the
+   * baseline, the configured half-forced rung as an absolute token count
+   * (halfTokens, 0 when unset), the binding absolute ceiling (thresholdAbs,
+   * 0 when none applies) and the growth left below it (limitGrown, exclusive).
+   * delay() refuses against these numbers and the soft reminder names the
+   * share range that fits them - one owner, so the two cannot drift.
+   */
+  function delayLimit(state, window) {
+    const baseline = Math.max(0, Number(state.tokens || 0))
+    const t2 = halfForcedRung(window)
+    const halfTokens = t2 > 0 ? baseline + t2 : 0
+    const occupancy = delayCeiling(window)
+    let thresholdAbs = halfTokens
+    if (occupancy > 0 && (thresholdAbs === 0 || occupancy < thresholdAbs)) thresholdAbs = occupancy
+    const limitGrown = thresholdAbs > 0 ? thresholdAbs - baseline : 0
+    return { baseline, halfTokens, thresholdAbs, limitGrown }
+  }
+
+  /**
    * The rung that opens this cycle and its kind: soft when its threshold is on and
    * earlier, otherwise the configured half-forced rung. undefined = the ladder is
    * off (no soft and no half-forced threshold).
@@ -323,7 +342,15 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
       state.threshold = target
       state.next = null
       await persist(session)
-      if (n === 1 && opener.kind === 'soft') return { text: renderSoftNotice({ n, grown, total: tokens, window }), form: 'soft-notice' }
+      if (n === 1 && opener.kind === 'soft') {
+        const limit = delayLimit(state, window)
+        let minPercent = 1
+        if (limit.thresholdAbs > 0) {
+          const fit = minShareToFit(grown, limit.limitGrown)
+          minPercent = fit >= 1 && fit <= 99 ? fit : 0
+        }
+        return { text: renderSoftNotice({ n, grown, total: tokens, window, minPercent }), form: 'soft-notice' }
+      }
       if (n === 1 || (n === 2 && opener.kind === 'soft')) return { text: renderHalfForcedNotice({ n, grown, total: tokens, window, threshold: target }), form: 'notice' }
       return { text: renderForcedNotice({ n, grown, total: tokens, window, threshold: target }), form: 'notice' }
     } catch (error) {
@@ -377,35 +404,28 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
     // there; with neither there is no ceiling to apply (I31). A refusal never spends
     // the one delay, so a stage that does fit can retry.
     const window = Number(m.window) || 0
-    const baseline = Math.max(0, Number(state.tokens || 0))
-    const t2 = halfForcedRung(window)
-    const occupancy = delayCeiling(window)
-    let thresholdAbs = t2 > 0 ? baseline + t2 : 0
-    if (occupancy > 0 && (thresholdAbs === 0 || occupancy < thresholdAbs)) thresholdAbs = occupancy
-    if (thresholdAbs > 0) {
-      const limitGrown = thresholdAbs - baseline // exclusive: baseline + next must stay < thresholdAbs
-      if (next >= limitGrown) {
-        const nextGrown = Number(nextTarget(state, window)) || 0
-        const nextAbs = baseline + nextGrown
-        const common = {
-          grown,
-          baseline,
-          currentAbs: baseline + grown,
-          thresholdAbs,
-          halfTokens: t2 > 0 ? baseline + t2 : 0,
-          window,
-          forcePercent: Math.round((Number(cfg.forceFoldAt) || 0) * 100),
-          enginePercent: Math.round((Number(cfg.thresholdRatio) || 0) * 100),
-          nextGrown,
-          nextAbs,
-          diff: baseline + next - nextAbs,
-        }
-        const minPercent = minShareToFit(grown, limitGrown)
-        if (minPercent >= 1 && minPercent <= 99) {
-          return { recorded: false, percent: p, detail: delayRefusal('over-ceiling', { ...common, landing: baseline + next, minPercent }) }
-        }
-        return { recorded: false, percent: p, detail: delayRefusal('over-ceiling-past', common) }
+    const { baseline, halfTokens, thresholdAbs, limitGrown } = delayLimit(state, window)
+    if (thresholdAbs > 0 && next >= limitGrown) {
+      const nextGrown = Number(nextTarget(state, window)) || 0
+      const nextAbs = baseline + nextGrown
+      const common = {
+        grown,
+        baseline,
+        currentAbs: baseline + grown,
+        thresholdAbs,
+        halfTokens,
+        window,
+        forcePercent: Math.round((Number(cfg.forceFoldAt) || 0) * 100),
+        enginePercent: Math.round((Number(cfg.thresholdRatio) || 0) * 100),
+        nextGrown,
+        nextAbs,
+        diff: baseline + next - nextAbs,
       }
+      const minPercent = minShareToFit(grown, limitGrown)
+      if (minPercent >= 1 && minPercent <= 99) {
+        return { recorded: false, percent: p, detail: delayRefusal('over-ceiling', { ...common, landing: baseline + next, minPercent }) }
+      }
+      return { recorded: false, percent: p, detail: delayRefusal('over-ceiling-past', common) }
     }
     state.next = next
     state.delayed = true

@@ -303,18 +303,30 @@ test('the escalation notices carry real numbers', () => {
 })
 
 test('the soft reminder and the delay reply carry real numbers', () => {
-  const soft = renderSoftNotice({ n: 2, grown: 30000, total: 330000, window: 300000 })
+  const soft = renderSoftNotice({ n: 2, grown: 30000, total: 330000, window: 300000, minPercent: 14 })
   assert.match(soft, /Soft reminder 2:/)
   assert.match(soft, /30,000 tokens/)
   assert.match(soft, /330,000/)
   assert.match(soft, /big stage is finished/)
-  assert.match(soft, /1-100%/)
-  const noWindow = renderSoftNotice({ n: 1, grown: 30000, total: 60000, window: 0 })
+  assert.match(soft, /14%-99%/)
+  const noWindow = renderSoftNotice({ n: 1, grown: 30000, total: 60000, window: 0, minPercent: 1 })
   assert.doesNotMatch(noWindow, /% of/)
   const reply = delayText({ percent: 40, grown: 30000, next: 75000 })
   assert.match(reply, /40%/)
   assert.match(reply, /75,000 tokens grown/)
   assert.match(reply, /30,000/)
+})
+
+test('the soft reminder names the share range this cycle accepts', () => {
+  const soft = renderSoftNotice({ n: 1, grown: 30000, total: 330000, window: 300000, minPercent: 17 })
+  assert.match(soft, /This cycle accepts 17%-99%\./)
+  assert.match(soft, /100% means the stage is finished - call fold instead/)
+  assert.match(soft, /If that range cannot cover the current big stage, split the task into a smaller stage and call delay again\./)
+  assert.doesNotMatch(soft, /1-100%/)
+  const none = renderSoftNotice({ n: 1, grown: 30000, total: 330000, window: 300000, minPercent: 0 })
+  assert.match(none, /No completion share fits this cycle/)
+  assert.match(none, /fold now, or split the task into a smaller stage and call delay again/)
+  assert.doesNotMatch(none, /%-99%/)
 })
 
 test('a reminder is a checkpoint, never an ending', () => {
@@ -324,7 +336,7 @@ test('a reminder is a checkpoint, never an ending', () => {
   // model from opening new work before it folds.
   const banned = /open nothing new|do not start anything new|do not wait for the next reminder/
   const voices = [
-    ['soft', renderSoftNotice({ n: 1, grown: 30000, total: 40000, window: 300000 })],
+    ['soft', renderSoftNotice({ n: 1, grown: 30000, total: 40000, window: 300000, minPercent: 1 })],
     ['half', renderHalfForcedNotice({ n: 2, grown: 45000, total: 80000, window: 300000, threshold: 45000 })],
     ['forced', renderForcedNotice({ n: 5, grown: 90000, total: 120000, window: 300000, threshold: 45000 })],
   ]

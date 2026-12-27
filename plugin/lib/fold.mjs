@@ -789,13 +789,20 @@ function fmt(value) {
  * ending), but it asks a question and names the lever - fold if the big stage is
  * done, else `delay` with an estimate - so the fold lands at a stage boundary
  * instead of wherever the growth happened to cross a threshold.
+ *
+ * minPercent is the smallest completion share this cycle's delay ceiling still
+ * accepts (1..99), 1 when there is no ceiling (every 1-99 share fits), 0 when
+ * no 1-99 share fits. It is the same delayLimit the delay() refusal reads.
  */
-export function renderSoftNotice({ n, grown, total, window }) {
+export function renderSoftNotice({ n, grown, total, window, minPercent }) {
   const share = window > 0
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
+  const choice = minPercent === 0
+    ? 'This is a checkpoint you must answer now - call fold if the current big stage is finished. No completion share fits this cycle - fold now, or split the task into a smaller stage and call delay again. '
+    : 'This is a checkpoint you must answer now - call fold if the current big stage is finished, or call delay with how much of it is done. This cycle accepts ' + minPercent + '%-99%. 100% means the stage is finished - call fold instead. If that range cannot cover the current big stage, split the task into a smaller stage and call delay again. '
   return 'Soft reminder ' + n + ': context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + '. ' +
-    'This is a checkpoint you must answer now - call fold if the current big stage is finished, or call delay with how much of it is done (1-100%). ' +
+    choice +
     'If you fold, you may first save important work by calling the stash tool, which carries it back after the fold. ' +
     'Stash is for folding only: never call it before a delay. ' +
     'Do not continue without one of these two: if you ignore this reminder, the next one comes as a half-forced reminder and you will no longer be able to schedule it. ' +

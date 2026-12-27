@@ -12,7 +12,7 @@ last_reviewed: 2026-12-27
 ## 怎么跑
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 684 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 689 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 真机宿主 | `node scripts/verify-dsh-host.mjs --dsh <版本>` | 脚本在系统临时目录建 profile、link 插件、启动 web；打开打印的 URL 进「上下文折叠」，脚本轮询 `health-report.md`，总状态正常才退出 0 |
@@ -130,10 +130,10 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 
 | ID | 对象 | 断言 | 不变量 | 载体 |
 | --- | --- | --- | --- | --- |
-| T-S01 | 软提醒（第 1 档） | 增长到软首阈值即发一条英文软提醒；软提醒只作第 1 次、同档一次性 | I51 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」；`fold.test`「the soft reminder and the delay reply carry real numbers」 |
+| T-S01 | 软提醒（第 1 档） | 增长到软首阈值即发一条英文软提醒；软提醒只作第 1 次、同档一次性；并报出本周期 delay 可填的完成度区间（有天花板 minPercent%-99%、无天花板 1%-99%、1-99 无解时明说没有可填份额；100% 是阶段结束改 fold，区间盖不住当前大阶段就拆小阶段再 delay） | I51 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」；`fold.test`「the soft reminder and the delay reply carry real numbers」/「the soft reminder names the share range this cycle accepts」；`reminder.test`「the soft reminder names the share range the ceiling leaves」/「the soft reminder names the share range delay accepts」/「with no ceiling the soft reminder names the whole 1-99 range」/「the soft reminder says no completion share fits this cycle」 |
 | T-S02 | delay | 1–99% 把第 2 次（半强制）提醒重排为 grown×100/p 并按新阈值触发；仅在软提醒之后、每周期最多一次；100 回 fold、0 拒绝估值、非数字报错；投影落点（基线+next）须严格低于半强制阈值（设了才算）、强制折叠与压缩引擎阈值中的最小者，超过则拒绝并给出可填完成度区间、下一次提醒何时到与比原估算早多少（窗口未知时只看半强制阈值）；落点低于半强制阈值时以落点作该周期的半强制点（覆盖配置值） | I53 | `plugin.test`「the soft reminder fires first, then a delay lands the half-forced second rung」/「a configured half-forced threshold is the second rung, and delay can only pull it earlier」/「delay refuses the two ends and cannot schedule」/「delay refuses a projection past the forced-fold / engine ceiling, and a fitting share still schedules」；`reminder.test`「a delay landing below the half-forced threshold replaces it for the cycle」 |
 | T-S03 | 升级与关闭排期 | 未 delay 则按 T1+step 升到半强制（设了半强制阈值时落在 T2）、再每 step 升强制；半强制后 delay 一律拒绝 | I51 / I52 | `plugin.test`「the unheeded ladder escalates soft, half-forced, then forced」/「the half-forced rung closes scheduling for the rest of the cycle」/「delay after the second rung reports scheduling is closed」 |
-| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I54 | `reminder.test`（21 例） |
+| T-S04 | 提醒模块（接口） | 跨 `reminder` 接口（假 measure + 内存 store）验证：阶梯升级、delay 一次性与重排、forceFoldAt 静默、reset 重锚清阶梯、窗口未知退到 softGrowthCeiling 绝对锚 | I29 / I30 / I51–I54 | `reminder.test`（28 例） |
 | T-S05 | 窗口未知 | measure 的 window=0 时 T1=softGrowthCeiling、step=T1、forceFoldAt 不生效、文案省百分比 | I31 | `reminder.test`「an unknown window falls back to the soft ceiling as the absolute anchor」 |
 
 ### 摘要请求

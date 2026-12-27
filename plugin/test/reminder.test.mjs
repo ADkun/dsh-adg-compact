@@ -180,6 +180,69 @@ test('an unknown window falls back to the soft ceiling as the absolute anchor', 
   assert.match(half.text, /Reminder 2 \(half-forced\):/)
 })
 
+test('the soft reminder names the share range the ceiling leaves', async () => {
+  // window 300k, forceFoldAt 0.8 -> ceiling 240,000; baseline 10,000 leaves 230,000
+  // of growth; the soft rung fires at grown 30,000, where the smallest share that
+  // fits is 14% (30,000*100/14 = 214,286 < 230,000; 13% would be 230,769).
+  const m = mount()
+  m.set(10000); await m.reminder.advance(m.session)
+  m.set(10000 + 30000)
+  const soft = await m.reminder.advance(m.session)
+  assert.equal(soft.form, 'soft-notice')
+  assert.match(soft.text, /This cycle accepts 14%-99%\./)
+  assert.match(soft.text, /100% means the stage is finished - call fold instead/)
+  assert.match(soft.text, /split the task into a smaller stage and call delay again/)
+  // A configured half-forced rung (T2 = 50% of 300k = 150,000) is the ceiling
+  // when it binds: 30,000*100/20 = 150,000 is not strictly below it, so 21%.
+  const t2 = mount({ halfForcedRatio: 0.5 })
+  t2.set(10000); await t2.reminder.advance(t2.session)
+  t2.set(10000 + 30000)
+  const softT2 = await t2.reminder.advance(t2.session)
+  assert.match(softT2.text, /This cycle accepts 21%-99%\./)
+})
+
+test('the soft reminder names the share range delay accepts', async () => {
+  const m = mount()
+  m.set(10000); await m.reminder.advance(m.session)
+  m.set(10000 + 30000)
+  const soft = await m.reminder.advance(m.session)
+  assert.match(soft.text, /14%-99%/)
+  // 13% is the share delay refuses, and its refusal quotes the same range.
+  const below = await m.reminder.delay(m.session, 13)
+  assert.equal(below.recorded, false)
+  assert.match(below.detail, /A share of 14%-99% would still fit/)
+  // 14% is the smallest share that is actually accepted.
+  const fits = await m.reminder.delay(m.session, 14)
+  assert.equal(fits.recorded, true)
+  assert.equal(fits.next_threshold, 214286)
+})
+
+test('with no ceiling the soft reminder names the whole 1-99 range', async () => {
+  // An unknown window leaves delayCeiling at 0, and no half-forced threshold is
+  // set: there is no ceiling, so every share 1-99 fits and the reminder says 1%-99%.
+  const m = mount({ softGrowthCeiling: 100000 })
+  m.metrics.window = 0
+  m.set(1000); await m.reminder.advance(m.session)
+  m.set(1000 + 100000)
+  const soft = await m.reminder.advance(m.session)
+  assert.equal(soft.form, 'soft-notice')
+  assert.match(soft.text, /This cycle accepts 1%-99%\./)
+})
+
+test('the soft reminder says no completion share fits this cycle', async () => {
+  // window 100k: T1 = 29,990 and T2 = 30,000. At the soft rung grown 29,990 leaves
+  // only a 100% share below the 30,000 ceiling - no 1-99 share fits.
+  const m = mount({ softGrowthRatio: 0.2999, halfForcedRatio: 0.3 })
+  m.metrics.window = 100000
+  m.set(10000); await m.reminder.advance(m.session)
+  m.set(10000 + 29990)
+  const soft = await m.reminder.advance(m.session)
+  assert.equal(soft.form, 'soft-notice')
+  assert.match(soft.text, /No completion share fits this cycle/)
+  assert.match(soft.text, /fold now, or split the task into a smaller stage and call delay again/)
+  assert.doesNotMatch(soft.text, /%-99%/)
+})
+
 test('a missing measurement never wipes the stored baseline (I29)', async () => {
   const rows = new Map([['s1', JSON.stringify({ tokens: 100000, window: 300000, notices: 0, threshold: 0, next: null, delayed: false })]])
   let saves = 0
