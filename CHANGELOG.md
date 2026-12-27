@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.47.0
+
+### 功能
+- 软提醒当场给出本周期 `delay` 可填的完成度区间：有天花板时为 `minPercent%-99%`（与 `delay` 拒绝同一份 `delayLimit` + `minShareToFit` 推导），无天花板时为 `1%-99%`，无 1-99 可填份额时明说没有可填份额；并说 `100%` 是阶段结束该 `fold`，区间盖不住当前大阶段就拆小阶段再 `delay`。
+
+### 维护
+- `reminder.mjs` 抽出 `delayLimit(state, window)`，`delay()` 的拒绝与 `advance()` 的软提醒共用同一份天花板推导；新增 5 条用例（684→689），文档与计数同步。
+
 ## v0.46.0
 
 ### 功能
