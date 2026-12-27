@@ -2,7 +2,7 @@
 title: dsh-adg-compact 测试与验证
 owner: adg
 status: current
-last_reviewed: 2026-12-24
+last_reviewed: 2026-12-27
 ---
 
 # 测试与验证
@@ -12,7 +12,7 @@ last_reviewed: 2026-12-24
 ## 怎么跑
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 682 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 684 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 真机宿主 | `node scripts/verify-dsh-host.mjs --dsh <版本>` | 脚本在系统临时目录建 profile、link 插件、启动 web；打开打印的 URL 进「上下文折叠」，脚本轮询 `health-report.md`，总状态正常才退出 0 |
@@ -166,11 +166,11 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C10 | 界面 | 命中率 = `cacheRead ÷ (input + cacheRead + cacheWrite)`，三项互斥；服务商没报 usage 就不显示 chip，绝不写成 0%；低命中（<60%）也如实写「缓存 X%」而非「未命中缓存」 | FoldNews·I34 | `client.test`「the cache share is cacheRead over the three exclusive buckets」 |
 | T-C11 | FoldNews | 一条记录从 working 走到 folded / unchanged，没算出来的字段留 null；每会话一条、最多 8 条、可丢 | FoldNews·I32 / ·I33 / ·I35 | `news.test`「a fold is one record that walks from working to folded」/「a fold that did not land keeps the reason and loses nothing else」/「only the newest eight sessions are kept」 |
 | T-C12 | FoldNews | `adgcNews.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；折后能读回同一块号与成本 | FoldNews·I35 / ·I36 | `news.test`「the service serves the table, and a broken store is still not an error」/「a host without a Gateway keeps the fold and registers nothing」；`fold-e2e`「the fold leaves its cost in the log and a record the banner can read」 |
-| T-C13 | 界面 | 统计条只读三样：折 x / 裁 y / 压 z，空格分隔；只显示 >0 的项，皆 0 时整条不渲染；悬停给出折叠省 / 削瘦省 / 段数 / 有损；运行中每秒跟上新数、换会话不继承上一会话的数 | SessionStats·I37 / ·I38 | `client.test`「the strip reads 折 x 裁 y 压 z, and only counts what happened」/「a switched-to session shows its own counters or nothing, never the last one」/「the ledger strip follows a run and never inherits another session」 |
+| T-C13 | 界面 | 统计条只读三样：折 x / 裁 y / 压 z，空格分隔；只显示 >0 的项；皆 0（或还没读到记录）时没有读数文字，统计条只剩末尾一枚 `▾`，仍是技能补回白名单面板的入口（见 T-SK58）；没带会话时不渲染；悬停给出折叠省 / 削瘦省 / 段数 / 有损；运行中每秒跟上新数、换会话不继承上一会话的数 | SessionStats·I37 / ·I38 | `client.test`「the strip reads 折 x 裁 y 压 z, and only counts what happened」/「a switched-to session shows its own counters or a bare caret, never the last one」/「the ledger strip follows a run and never inherits another session」 |
 | T-C14 | SessionStats | `adgcStats.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；存储坏了也只是空账 | SessionStats·I40 | `stats.test`「the service publishes one zero-argument method, and a broken store is not an error」/「a host without a Gateway keeps the ledger and registers nothing」/「a broken or junk archive starts the ledger empty instead of refusing」 |
 | T-C15 | SessionStats | 折叠落地才入账（省额与横幅同一组数字），被拒的折一条都不记 | SessionStats·I37 / ·I38 | `fold-e2e`「the fold leaves its cost in the log and a record the banner can read」/「nothing is written when the span is too small」 |
 | T-C17 | 清理面板 | 存活会话集从 `sessions` 目录与回收站索引读、UUID 归一；面板把报告读成一句话（已删会话数 / 暂存段数 / 块数 / 释放量），输入天数校验、二次点击确认 | R24 | `cleanup.test` 的 `scanLiveSessionIds` / `normalizeSessionId`；`client.test`「the cleanup panel reads a report into one sentence」 |
-| T-C18 | 界面 | 页面窄于 640px 时统计条整条不渲染（不再把宿主读数挤成省略号）；视口变宽带回来、再变窄再让位，全程不重挂载；宿主没有窗口时按宽处理 | SessionStats·I43 | `client.test`「the strip claims room the page can spare, and none it cannot」/「a page too narrow for the strip hides it instead of narrowing the host readings」 |
+| T-C18 | 界面 | 页面窄于 640px 时统计条整条不渲染（不再把宿主读数挤成省略号）；视口变宽带回来、再变窄再让位，全程不重挂载；宿主没有窗口时按宽处理；还没折过、只剩 `▾` 时也一样让位、变宽回来 | SessionStats·I43 | `client.test`「the strip claims room the page can spare, and none it cannot」/「a page too narrow for the strip hides it instead of narrowing the host readings」 |
 | T-C19 | 界面 | 输入框上方那条内核提示条：只有 `missing` / `stale` 与 `fix=download` 同时成立才出现（平台没有预编译内核、路径被配置钉死都不出现），且两支各说各的——没装是红条「安装」，过期是琥珀条「更新」并报出两份版本号；点按钮之前不取任何字节，安装中按钮禁用且重复点击不再发请求，成功后自报「已安装」/「已更新」并在 6 秒后消失，失败按四种原因说清楚并把按钮还回来（还回来的仍是原动词）；叉掉即结束、轮询不再把它带回来；别处装好或换新的内核在下一拍撤掉这一行 | R26 / I47 | `client.test`「the kernel line shows for the two states a download would fix, and names which one it is」/「nothing installed: one line above the composer, nothing fetched until it is clicked, and it closes itself six seconds after installing」/「a kernel older than the plugin: same row, amber, and the verb is update」/「both sentences are whole in the shipped dictionaries, and they are not each other」/「a download that lost to another copy says so, stays, and still watches」/「mid-flight: the row keeps the click it started on, and a moot failure says nothing」/「a failed install says why and gives the button back」/「closing the line is final for this page, and the poll does not bring it back」/「a kernel replaced somewhere else retires the line on the next poll」/「a failed call carries its reason to the row, and says so plainly when it has none」/「a page whose kernel works keeps no timer alive for a line nobody can see」/「the two thirty-second docks skip their poll while the page is hidden too」/「a Host with no update service shows no line rather than a dead button」 |
 | T-C22 | 内核提示条 | phase→view 决策收在纯函数 `kernelBannerView`（installed / installing / failed+gap / idle 四态 + 无行时 null + stuck installed 的色取自 acted）；颜色、动词、文案由同一个 gap 值决定（R26）；`KernelDock` 只留 phase 状态机与副作用 | R26 / I47 | `client.test`「the banner view: one shape per phase, colour and verb off the same gap」/「the banner view: the idle row is the plain sentence by state, nothing when clean」/「the banner view: a failed row with no gap left says nothing; a stuck install keeps the click colour」 |
 
@@ -243,7 +243,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | M-11 | 真机：从父会话「创建分支会话」，子会话首步增长从自身 token 起算（不继承父，符合平台约束）；父子之后各算各的 | 发版人 |
 | M-12 | 真机：一个会话反复折到积累出多张笔记后，下一次折叠把全部旧笔记并成一条更高层笔记（现在有笔记就并、无阈值）；新笔记头列出被吞各块号与「摘要于」时间，`unfold` 任一子块号仍取回原始字节；平台能重开该会话 | 发版人 |
 | M-13 | 真机：折一次时输入框上方出现「正在折叠对话 · … · 已 N 秒」，折成后显示「已折叠 N 条消息 · Xk → Yk」与命中率 chip，8 秒后自己消失；强制折到 80% 时按输入框「停止」，状态条 1 秒内消失；没折成时显示原因与「对话未改动」，20 秒后消失 | 发版人 |
-| M-17 | 真机：手机宽度（页面 ≤640px）下统计条整条不显示，输入框下方那行只剩宿主自己的读数与占用环，且「N 轮 … 步」不再被压成只剩几个字；把窗口拉宽到 640px 以上它自动回来，缩回去再让位 | 发版人 |
+| M-17 | 真机：手机宽度（页面 ≤640px）下统计条整条不显示，输入框下方那行只剩宿主自己的读数与占用环，且「N 轮 … 步」不再被压成只剩几个字；把窗口拉宽到 640px 以上它自动回来，缩回去再让位；本会话什么都没折过时统计条只剩一枚 `▾`，窄页同样让位 | 发版人 |
 | M-18 | 真机：输入框上方那条内核提示条两支都要看到——① 没有内核：红条 + 「安装」，点完 6 秒内自报已安装并消失，下一次调用工具即走通；② 内核比插件旧：琥珀条，写明手上那份与插件要的那两份版本号，按钮是「更新」，点完自报已更新、6 秒内消失、下一次调用走新内核；任一支失败一次（占住内核文件或断网）要写清原因且按钮按原动词恢复可点；叉掉后本次页面不再出现 | 发版人 |
 | M-20 | 市场装一遍：干净 profile 里 `dsh plugin add '<稳定名 URL>'`（或从市场卡片点安装）装得上、2~4 秒完成，`--dump-config` 里 `dsh-adg-compact` 已挂载且 `compaction-basic` 让位；同一 profile 折一次走通；卡片拿得到图标与双语描述；装法与条目形状的真相见 [releasing](releasing.md) | 发版人 |
 | M-22 | 真机：设置页「上下文折叠」底部出现「健康检查」——打开这一节自动跑一次完整检查，总状态、异常项（期望 / 实际 / 失去什么 / 怎么办）、尚未验证一段与报告路径都在；点「重新检查」再跑一次并覆盖写同一个 `.dsh/state/dsh-adg-compact/health-report.md`（中文正文 + 本机绝对路径，不含会话内容，维护者与非维护者的修复路径分开写）；人为断一条（把某个 Remote 服务的 `ctx.provide` 名字改错，或把 `conversation.composer.dock` 的槽位名改错）后刷新页面：设置区把那一项判成「部分降级 / 失效」并把实际名字写出来；断的是核心项（六个工具或内核）时输入框上方出现那条窄条，叉掉或点条身（整条都是命中区，I61）后本次页面不再出现 | 发版人 |
@@ -291,7 +291,7 @@ M-1 / M-10 / M-12 于 v0.3.1 在 Windows 真机（headless profile + 本机 magp
 | 用户命令入口（`/hotfold`、`/coldfold`） | `plugin.test` 的注册有无两条；`command.test` 的执行八条（四事件与回报、focus 透传与空输入、无可折为 success 带原因、无会话与摘要失败为 error（后者零事件）、单命令在飞锁、冷形状与跨命令共用锁） |
 | 事件顺序或字段 | `fold-e2e` 的四事件断言，以及平台校验那条必须跑起来（不许跳过） |
 | 配置键增删 | 默认值、schema、`client.js` 的 `FIELDS` 与中英词条，三处同改；T-C01 会自动抓到漏改 |
-| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的「every dock polls through the one poller, so the hidden-page guard has one home」/「one NoticeRow is the only notice row, so the role, the live region and the I61 rule have one home」/「one REMOTE_SEATS row is the only place a namespace is written」/「a seat handle: get, subscribe, call; a failed answer is null, never a throw」/「the skill catalog reads through the adgcSkills seat once it attaches」/「a remote namespace has no second hand-written call path in client.js」/「every ConfigCard door gets the same adgcSkills seat」/槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、统计条窄页让位（`statsRowFits` 阈值与视口变化翻转）、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），内核提示条（`missing`/`stale` + `download` 才出现；没装＝红「安装」、过期＝琥珀「更新」并报两份版本号；点它之前不取字节、6 秒自关、失败按原动词复原、叉掉即止）、否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |
+| 界面 / 远程方法（配置页之外的长驻 UI，如折叠状态条、会话台账统计条） | `client.test` 的「every dock polls through the one poller, so the hidden-page guard has one home」/「one NoticeRow is the only notice row, so the role, the live region and the I61 rule have one home」/「one REMOTE_SEATS row is the only place a namespace is written」/「a seat handle: get, subscribe, call; a failed answer is null, never a throw」/「the skill catalog reads through the adgcSkills seat once it attaches」/「a remote namespace has no second hand-written call path in client.js」/「every ConfigCard door gets the same adgcSkills seat」/槽位注册、三态文案、`newsNext` 去重、`FoldNewsView` 渲染、`statsLine` 读数与切会话、无读数时只剩 `▾` 仍开面板且不编造计数或副标题、页脚说明一句（中英同义）、统计条窄页让位（`statsRowFits` 阈值与视口变化翻转）、假时钟驱动的轮询/消失/悬停；`news.test` 与 `stats.test` 的存储与降级（含旧内核探测）；`plugin.test` 的削瘦入账与重载读回；`fold-e2e` 的"折后能读回记录"；design 的 FoldNews/SessionStats 不变量与 R22/R23 同步；带参数的 Remote 参数必须给 strict codec（`src-json` 只能用于 result），内核提示条（`missing`/`stale` + `download` 才出现；没装＝红「安装」、过期＝琥珀「更新」并报两份版本号；点它之前不取字节、6 秒自关、失败按原动词复原、叉掉即止）、否则整个包 `$mount` 失败、面板静默消失——真 GUI 抓过这一次 |
 | 内核协议 | `kernel.test` 的帧与错误码用例，外加 `adgc selftest` |
 | 增长基线 / 会话状态 | `plugin.test` 的重启续算、分叉不继承、子代理不继承；`fold-e2e` 的折后续算；`kernel.test` 的 `state` 往返；读失败不得覆盖已存基线 |
 | 减重规则 | 见 [testing-guide-slimming](testing-guide-slimming.md) 的 Slim / ToolSpill 用例组，外加 `slim::tests` 的否决项 |

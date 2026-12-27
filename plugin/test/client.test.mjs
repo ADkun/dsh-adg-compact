@@ -1794,20 +1794,25 @@ test('a switched-to session with no news shows nothing, never the last one', () 
   assert.equal(state.record, null)
 })
 
-test('a switched-to session shows its own counters or nothing, never the last one', () => {
+test('a switched-to session shows its own counters or a bare caret, never the last one', () => {
   const client = loadClient()
   const table = client.statsTableOf({ ok: true, value: { sessions: { a: { folds: 1, foldSaved: 5000 } } } })
   assert.equal(client.statsOf(table, 'a').folds, 1)
-  // The other Session has no record: the strip renders nothing rather than
-  // inheriting the numbers the previous Session earned.
+  // The other Session has no record: the strip shows no reading words rather
+  // than inheriting the numbers the previous Session earned.
   assert.equal(client.statsOf(table, 'b'), null)
   assert.equal(client.statsOf(null, 'a'), null)
   // An envelope that failed, or a value that is not a table, is no data at all.
   assert.equal(client.statsTableOf({ ok: false, error: { message: 'boom' } }), null)
   assert.equal(client.statsTableOf({ ok: true, value: {} }), null)
-  // And the dock itself renders nothing while it holds no record for this Session.
+  // The dock still renders the bare caret as the panel's door while it holds no
+  // record for this Session; a missing Session has nothing to open it for.
   const t = (key) => key
-  assert.equal(client.SessionStatsDock({ t, sessionId: 'b', latest: async () => table }), null)
+  const strip = client.SessionStatsDock({ t, sessionId: 'b', latest: async () => table })
+  assert.equal(strip.props.role, 'button')
+  assert.equal(strip.props.title, 'skillMuteStrip')
+  assert.equal(strip.props['aria-label'], 'skillMuteStrip')
+  assert.equal(renderToText(strip).join(''), '▾')
   assert.equal(client.SessionStatsDock({ t, sessionId: '' }), null)
 })
 
@@ -1875,11 +1880,17 @@ test('the ledger strip follows a run and never inherits another session', async 
   props.sessionId = 'b'
   mount.rerender()
   await flush()
-  assert.equal(findStats(mount.tree), null, 'nothing for a Session that has no ledger')
+  let next = findStats(mount.tree)
+  assert.ok(next, 'a Session with no ledger yet still has the strip')
+  assert.equal(renderToText(next).join(''), '▾', 'no reading words, only the bare caret')
+  assert.equal(next.props.title, words.skillMuteStrip)
+  assert.equal(next.props['aria-label'], words.skillMuteStrip, 'the caret alone still says what it opens')
   table = { b: { folds: 0, slims: 1, slimSaved: 900 } }
   clock.advance(1000)
   await flush()
-  assert.equal(renderToText(findStats(mount.tree)).join(''), '裁 1 压 900 ▾')
+  next = findStats(mount.tree)
+  assert.equal(renderToText(next).join(''), '裁 1 压 900 ▾')
+  assert.equal(next.props['aria-label'], undefined, 'once the words are there they name the button')
 })
 
 test('the strip claims room the page can spare, and none it cannot', () => {
@@ -3465,7 +3476,7 @@ function skillMuteWords(over = {}) {
     skillMuteTitle: '本会话技能补回白名单', skillMuteCount: '{n} 条', skillMuteEmpty: '本会话还没有用过 skill',
     skillMuteFilter: '筛名字', skillMuteNoMatch: '没有匹配的名字', skillMuteAlready: '已在上下文', skillMutePending: '待补回',
     skillMuteSkipped: '本轮没轮到', skillMuteBlocked: '已屏蔽', skillMuteMuted: '已屏蔽 {n} 项', skillMuteNone: '没有屏蔽任何 skill',
-    skillMuteReset: '全部恢复', skillMuteNote: '取消只影响之后的折叠', skillMuteOff: '重注入已在设置里关闭', skillMuteUnknown: '这个会话的名单暂时取不到，稍后再打开',
+    skillMuteReset: '全部恢复', skillMuteNote: '取消勾选则停止该技能的自动补回，重勾恢复；× 把该技能移出名单，若重新被用户或模型加载会再次出现', skillMuteOff: '重注入已在设置里关闭', skillMuteUnknown: '这个会话的名单暂时取不到，稍后再打开',
     skillMuteStrip: '折叠账本 · 点开看本会话的技能补回白名单', skillMuteUser: '用户 /调用', skillMuteModel: '模型加载',
     skillMuteDrop: '从列表移除 {name}（重新加载后会再出现；不删已在上下文的正文）', skillMuteDropped: '已移除 {name}', skillMuteUndo: '撤销',
   }
@@ -3535,6 +3546,76 @@ test('the ledger strip is one control that opens the skill panel', async () => {
   assert.ok(dialog, 'the panel opened')
   assert.equal(dialog.props.role, 'dialog')
   assert.equal(reads, 1)
+})
+
+test('before anything is folded or trimmed, the bare caret is still the door to the skill panel', async () => {
+  const { client, render, resizeTo, fireDocument } = loadWithHooks()
+  const t = skillMuteWords()
+  let reads = 0
+  const props = {
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 0, slims: 0, foldSaved: 0, slimSaved: 0 } } }),
+    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]) },
+    mute: async () => null, clear: async () => null,
+  }
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  let strip = findStats(mount.tree)
+  assert.ok(strip, 'the strip is there before any fold or trim')
+  assert.equal(strip.props.role, 'button')
+  assert.equal(strip.props.tabIndex, 0)
+  assert.equal(strip.props['aria-haspopup'], 'dialog')
+  assert.equal(strip.props['aria-expanded'], 'false')
+  assert.equal(renderToText(strip).join(''), '▾', 'no reading to show, only the caret')
+  assert.equal(strip.props.title, t('skillMuteStrip'))
+  assert.equal(strip.props['aria-label'], t('skillMuteStrip'), 'the caret alone still says what it opens')
+  assert.equal(reads, 0, 'nothing is read until it is opened')
+  // The same click opens the same panel: no counts or subtitle invented.
+  strip.props.onClick({ target: strip })
+  await flush()
+  assert.equal(findStats(mount.tree).props['aria-expanded'], 'true')
+  const dialog = findSkillMute(mount.tree)
+  assert.ok(dialog, 'the panel opened from the bare caret')
+  assert.equal(reads, 1)
+  const text = renderToText(dialog).join('')
+  assert.ok(text.includes(t('skillMuteCount').replace('{n}', '1')), 'the head counts the rows the plan answered')
+  assert.equal(rowNames(dialog).join(','), 'grill-me')
+  assert.ok(!text.includes('折叠省'), 'no saved-tokens subtitle is made up')
+  assert.ok(text.includes(t('skillMuteNote')), 'the footer carries the note')
+  // Escape closes; Enter on the caret opens it again, reading once more.
+  fireDocument('keydown', { key: 'Escape' })
+  await flush()
+  assert.equal(findSkillMute(mount.tree), null, 'Escape closes it')
+  strip = findStats(mount.tree)
+  strip.props.onKeyDown({ key: 'Enter', preventDefault() {}, target: strip })
+  await flush()
+  assert.ok(findSkillMute(mount.tree), 'Enter opens it from the bare caret')
+  assert.equal(reads, 2)
+  // Too narrow: the caret and the panel go together; wide again: the caret is back.
+  resizeTo(390)
+  await flush()
+  assert.equal(findStats(mount.tree), null, 'no room: no caret')
+  assert.equal(findSkillMute(mount.tree), null, 'and no panel without its door')
+  resizeTo(1024)
+  await flush()
+  strip = findStats(mount.tree)
+  assert.ok(strip, 'room again: the caret is back')
+  assert.equal(renderToText(strip).join(''), '▾')
+  assert.equal(strip.props['aria-expanded'], 'false')
+})
+
+test('the panel footer note spells out ticking and × in one sentence, in both languages', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const { zh, en } = ctx.dictionaries
+  assert.equal(zh.skillMuteNote, '取消勾选则停止该技能的自动补回，重勾恢复；× 把该技能移出名单，若重新被用户或模型加载会再次出现')
+  assert.equal(en.skillMuteNote, 'Unticking stops auto re-injection for that skill and re-ticking restores it; × removes the skill from the list, and it reappears if you or the model load it again.')
+  for (const note of [zh.skillMuteNote, en.skillMuteNote]) {
+    assert.ok(!note.includes('\n'), 'one paragraph, no line break')
+  }
+  assert.doesNotMatch(zh.skillMuteNote, /全部恢复|不删|全局名单/)
+  assert.doesNotMatch(en.skillMuteNote, /Restore all|global list|deletes/i)
 })
 
 test('a click opens the panel and reads the plan once; a second click closes it; Enter opens and Escape closes with focus back', async () => {

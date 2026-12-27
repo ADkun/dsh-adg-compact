@@ -289,7 +289,7 @@ window.__ModuleLoader__.load({
       skillMuteDrop: "从列表移除 {name}（重新加载后会再出现；不删已在上下文的正文）",
       skillMuteDropped: "已移除 {name}",
       skillMuteUndo: "撤销",
-      skillMuteNote: "取消勾选只停自动补回、重勾即恢复；× 把行移出名单，重新加载后才再出现（「全部恢复」只清勾选）。两者都不删已在上下文里的正文，那份留到被折掉\n全局名单在设置页",
+      skillMuteNote: "取消勾选则停止该技能的自动补回，重勾恢复；× 把该技能移出名单，若重新被用户或模型加载会再次出现",
       skillMuteOff: "重注入已在设置里关闭",
       skillMuteUnknown: "这个会话的名单暂时取不到，稍后再打开",
       skillMuteWriteFailed: "这次没写进去，再点一次；一直不行多半是内核比插件旧（看输入框上方那条提示）",
@@ -581,7 +581,7 @@ window.__ModuleLoader__.load({
       skillMuteDrop: "Remove {name} from the list (reappears when loaded again; keeps any body already in context)",
       skillMuteDropped: "Removed {name}",
       skillMuteUndo: "Undo",
-      skillMuteNote: "Unticking pauses auto re-injection until re-ticked; × removes the row until it is loaded again (Restore all only clears mutes). Neither deletes a body already in context - that stays until a fold takes it.\nThe global list is in settings.",
+      skillMuteNote: "Unticking stops auto re-injection for that skill and re-ticking restores it; × removes the skill from the list, and it reappears if you or the model load it again.",
       skillMuteOff: "Re-injection is off in settings",
       skillMuteUnknown: "This session's ledger is unavailable right now. Open it again in a moment.",
       skillMuteWriteFailed: "That did not save. Try again; if it keeps failing the kernel is probably older than the plugin (see the line above the composer).",
@@ -3067,8 +3067,8 @@ window.__ModuleLoader__.load({
     /**
      * The strip's reading, as data: 折 x 裁 y 压 z, in that order, separated by
      * spaces. A count appears only when it is above zero; the saving appears as
-     * soon as either act has happened. Neither -> null, and the dock renders
-     * nothing at all - not an empty box, not a placeholder.
+     * soon as either act has happened. Neither -> null: there are no words to
+     * show, and the dock keeps only its caret as the door to the skill panel.
      */
     function statsLine(record, t) {
       if (!record) return null;
@@ -3702,12 +3702,16 @@ window.__ModuleLoader__.load({
      * It reads the ledger once on mount (a plugin reloaded mid-conversation shows
      * the archive's counters before the Session has seen a turn), then follows a
      * run once a second like the banner, so a fold or a trim lands in the strip
-     * inside the step that caused it. Nothing to say -> nothing rendered; no
-     * room for it -> nothing rendered either (see STATS_MIN_PAGE_WIDTH).
+     * inside the step that caused it.
      *
-     * The strip is also the skill ledger's only door: the words stay, the click opens
-     * the panel. One read when it opens, one write per checkbox, and the panel repaints
-     * from what the write answered - no polling, no second source of truth.
+     * The strip is also the skill ledger's only door, so it is there before there
+     * is any reading: with nothing folded or trimmed yet the control is the bare
+     * caret alone - same button, same panel. No room for it -> nothing rendered
+     * (see STATS_MIN_PAGE_WIDTH), and no Session -> nothing to open it for.
+     *
+     * The words stay, the click opens the panel. One read when it opens, one write
+     * per checkbox, and the panel repaints from what the write answered - no
+     * polling, no second source of truth.
      */
     function SessionStatsDock(props) {
       const t = typeof props.t === "function" ? props.t : ((key) => key);
@@ -3901,6 +3905,9 @@ window.__ModuleLoader__.load({
       // A ledger marked unreachable must not be painted as "the switch is off" or "nothing
       // folded". `unknown` carries that distinction from the service's empty plan.
       const view = statsLine(record, t);
+      // The strip is the panel's only door, so it stays whenever the page has
+      // room for it. With nothing yet to say it is the bare caret alone.
+      const stripText = view ? view.text + " ▾" : "▾";
       const card0 = !open ? null : h("div", {
         ref: card,
         role: "dialog",
@@ -3992,11 +3999,11 @@ window.__ModuleLoader__.load({
               h("button", { type: "button", style: n.muteReset, onClick: restoreAll }, t("skillMuteReset")))
             : h("span", {}, t("skillMuteNone")),
           h("br", null),
-          h("span", { style: { whiteSpace: "pre-line" } }, t("skillMuteNote")),
+          h("span", {}, t("skillMuteNote")),
           ledger && ledger.enabled === false ? h("span", {}, h("br", null), t("skillMuteOff")) : null));
-      // Nothing to say, or nowhere to say it. The panel goes with the strip: this
-      // Session's ledger has no other door.
-      if (!view || !fits) return null;
+      // Nowhere to say it, or no Session to open it for. The panel goes with the
+      // strip: this Session's ledger has no other door.
+      if (!sessionId || !fits) return null;
       const strip = h("span", {
         ref: trigger,
         "data-adgc-stats": "",
@@ -4005,8 +4012,10 @@ window.__ModuleLoader__.load({
         "aria-haspopup": "dialog",
         "aria-expanded": open ? "true" : "false",
         // The hover title says what the click does; the panel itself carries the
-        // numbers a reader came for.
+        // numbers a reader came for. A bare caret has no words to name it, so the
+        // same sentence is its accessible name until the words are there.
         title: t("skillMuteStrip"),
+        "aria-label": view ? undefined : t("skillMuteStrip"),
         style: Object.assign({}, n.stat, n.muteTrigger, open ? n.muteTriggerOpen : hover ? { background: ROW_HOVER_BG } : {}),
         onMouseEnter: () => setHover(true),
         onMouseLeave: () => setHover(false),
@@ -4027,7 +4036,7 @@ window.__ModuleLoader__.load({
           if (open) setOpen(false);
           else openPanel();
         },
-      }, view.text, " ▾");
+      }, stripText);
       // The panel is a sibling of the strip, never its child: a role=dialog inside a
       // role=button is invalid ARIA. In the browser it is portalled to document.body
       // so no ancestor's containment, overflow or transform can clip it or turn its
