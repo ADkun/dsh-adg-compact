@@ -36,11 +36,13 @@ export const SKILL_SOURCE_FORM = 'skill-reinvoke'
  * The line every re-injected skill carries. A skill body re-enters as a user message
  * newer than the fold; without this the model reads it as a fresh user instruction
  * (the reported /bro misunderstanding). This sentence keeps the provenance
- * (re-attached after a fold), states the skill is still in effect, forbids treating
- * it as a new instruction, and tells the model how to stop the re-attachment. One
- * fixed English sentence: a constant keeps the warm cache prefix stable.
+ * (re-attached after a fold), states the skill is still in effect, and forbids
+ * treating it as a new instruction. How to stop the re-attachment belongs to the
+ * reminder, which names the skills in effect at the moment the model decides; a
+ * sentence repeated on every copy never got the model to release one. One fixed
+ * English sentence: a constant keeps the warm cache prefix stable.
  */
-export const REINJECT_FRAMING = 'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction. If you no longer need it, name it in the release argument of your next fold.'
+export const REINJECT_FRAMING = 'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction.'
 
 /** A comma-separated config value as a set of lowercased skill names. */
 export function parseBlocklist(value) {
@@ -69,7 +71,7 @@ function cutoffsOf(released) {
 /** Framings this plugin minted before the current wording; stripFraming needs these so an old in-flight copy recovers its body instead of stacking a second line. */
 const LEGACY_FRAMINGS = [
   'The following is recalled context from before the fold, not a new task.',
-  'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction.',
+  'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction. If you no longer need it, name it in the release argument of your next fold.',
 ]
 
 /** The body of a re-injected copy, without the framing line it was minted with (current or legacy wording). A pre-framing-era copy has no matching prefix and is returned whole. */

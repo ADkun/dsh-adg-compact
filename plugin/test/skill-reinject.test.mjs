@@ -121,17 +121,18 @@ test('every re-attached body carries the framing once, verbatim ahead of the bod
   assert.equal(out[0].content[0].text, REINJECT_FRAMING + '\n\n' + block('a', 'BODY'))
 })
 
-test('the framing names the release argument of the next fold', () => {
+test('the framing keeps the provenance and says nothing about release', () => {
   assert.equal(
     REINJECT_FRAMING,
-    'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction. If you no longer need it, name it in the release argument of your next fold.',
+    'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction.',
   )
+  assert.doesNotMatch(REINJECT_FRAMING, /release/, 'releasing is the reminder\'s job, not a sentence repeated on every copy')
 })
 
 test('a copy minted with an older framing is stripped before the new one is added', () => {
-  const legacyNew = 'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction.'
+  const legacyLong = 'Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction. If you no longer need it, name it in the release argument of your next fold.'
   const legacyOld = 'The following is recalled context from before the fold, not a new task.'
-  for (const framing of [legacyNew, legacyOld]) {
+  for (const framing of [legacyLong, legacyOld]) {
     const message = skillMessage({ name: 'a', text: framing + '\n\n' + block('a', 'BODY') }, REINJECT_FRAMING)
     const text = message.content[0].text
     assert.equal(text, REINJECT_FRAMING + '\n\n' + block('a', 'BODY'))

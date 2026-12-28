@@ -321,11 +321,13 @@ test('the soft reminder names the share range this cycle accepts', () => {
   const soft = renderSoftNotice({ n: 1, grown: 30000, total: 330000, window: 300000, minPercent: 17 })
   assert.match(soft, /This cycle accepts 17%-99%\./)
   assert.match(soft, /100% means the stage is finished - call fold instead/)
-  assert.match(soft, /If that range cannot cover the current big stage, split the task into a smaller stage and call delay again\./)
+  assert.match(soft, /If that range cannot cover the current big stage, split the task into a smaller stage and call delay\./)
+  assert.doesNotMatch(soft, /delay again/, 'the reminder names the range, so the model has not called delay yet')
   assert.doesNotMatch(soft, /1-100%/)
   const none = renderSoftNotice({ n: 1, grown: 30000, total: 330000, window: 300000, minPercent: 0 })
   assert.match(none, /No completion share fits this cycle/)
-  assert.match(none, /fold now, or split the task into a smaller stage and call delay again/)
+  assert.match(none, /fold now, or split the task into a smaller stage and call delay\./)
+  assert.doesNotMatch(none, /delay again/)
   assert.doesNotMatch(none, /%-99%/)
 })
 
@@ -366,6 +368,36 @@ test('a reminder is a checkpoint, never an ending', () => {
     assert.match(offer, /fold/, where + ' binds the stash offer to folding')
     assert.doesNotMatch(offer, /delay/, where + ' never offers the stash next to a delay')
   }
+})
+
+test('each notice names the skills in effect and how to release one', () => {
+  const clause = "Skills still in effect: grill-me, unslop. Name any you no longer need in fold's release."
+  const soft = renderSoftNotice({ n: 1, grown: 30000, total: 330000, window: 300000, minPercent: 17, skills: ['grill-me', 'unslop'] })
+  const half = renderHalfForcedNotice({ n: 2, grown: 45000, total: 80000, window: 300000, threshold: 45000, skills: ['grill-me', 'unslop'] })
+  const forced = renderForcedNotice({ n: 5, grown: 90000, total: 120000, window: 300000, threshold: 45000, skills: ['grill-me', 'unslop'] })
+  for (const [where, text] of [['soft', soft], ['half', half], ['forced', forced]]) {
+    assert.ok(text.includes(clause), where + ' names the skills in effect')
+    assert.doesNotMatch(clause, /delay|stash/, 'the release sentence names no other lever')
+  }
+  // The release sentence follows the whole stash block, never between the stash
+  // offer and the delay guard that belongs to it.
+  const at = (text, part) => text.indexOf(part)
+  assert.ok(at(soft, 'never call it before a delay.') < at(soft, clause) && at(soft, clause) < at(soft, 'Do not continue without one of these two'))
+  assert.ok(at(half, 'carry on with your work.') < at(half, clause) && at(half, clause) < at(half, 'Anything you fold stays retrievable'))
+  assert.ok(at(forced, 'carried back into context after the fold.') < at(forced, clause) && at(forced, clause) < at(forced, 'Anything you fold stays retrievable'))
+  // No names in effect: the notices read exactly as they did before.
+  assert.equal(
+    renderSoftNotice({ n: 1, grown: 30000, total: 330000, window: 300000, minPercent: 17, skills: [] }),
+    renderSoftNotice({ n: 1, grown: 30000, total: 330000, window: 300000, minPercent: 17 }),
+  )
+  assert.equal(
+    renderHalfForcedNotice({ n: 2, grown: 45000, total: 80000, window: 300000, threshold: 45000, skills: [] }),
+    renderHalfForcedNotice({ n: 2, grown: 45000, total: 80000, window: 300000, threshold: 45000 }),
+  )
+  assert.equal(
+    renderForcedNotice({ n: 5, grown: 90000, total: 120000, window: 300000, threshold: 45000, skills: [] }),
+    renderForcedNotice({ n: 5, grown: 90000, total: 120000, window: 300000, threshold: 45000 }),
+  )
 })
 
 test('language follows the text, in the kernel\'s own words', () => {

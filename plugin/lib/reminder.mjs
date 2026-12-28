@@ -8,7 +8,7 @@
  *
  * The interface is three intents:
  *
- *   advance(session)      -> { text, form: 'notice' | 'soft-notice' } | undefined
+ *   advance(session, { skills }) -> { text, form: 'notice' | 'soft-notice' } | undefined
  *   delay(session, pct)   -> { recorded, percent, next_threshold?, detail }
  *   reset(session)        -> void
  *
@@ -31,7 +31,9 @@
  * a configured halfForcedCeiling alone becomes the second rung.
  *
  * The words themselves stay in fold.mjs - this module decides when to speak and
- * which rung, fold.mjs decides what it says.
+ * which rung, fold.mjs decides what it says. `skills` is the names still in
+ * effect, handed in by the caller: a notice names them so the model can release
+ * one, and this module never reads the skill ledger itself.
  */
 import { delayRefusal, delayText, renderForcedNotice, renderHalfForcedNotice, renderSoftNotice } from './fold.mjs'
 
@@ -317,8 +319,9 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
    * Decide what, if anything, this step says. Never throws: a store failure only logs
    * and, if a notice is still computable, the notice is still injected.
    */
-  async function advance(session) {
+  async function advance(session, options = {}) {
     if (!cfg.enabled || !session) return undefined
+    const skills = Array.isArray(options.skills) ? options.skills : []
     try {
       await ensure(session)
       const m = measure(session)
@@ -349,10 +352,10 @@ export function createReminder({ cfg, measure, store, log = () => {} }) {
           const fit = minShareToFit(grown, limit.limitGrown)
           minPercent = fit >= 1 && fit <= 99 ? fit : 0
         }
-        return { text: renderSoftNotice({ n, grown, total: tokens, window, minPercent }), form: 'soft-notice' }
+        return { text: renderSoftNotice({ n, grown, total: tokens, window, minPercent, skills }), form: 'soft-notice' }
       }
-      if (n === 1 || (n === 2 && opener.kind === 'soft')) return { text: renderHalfForcedNotice({ n, grown, total: tokens, window, threshold: target }), form: 'notice' }
-      return { text: renderForcedNotice({ n, grown, total: tokens, window, threshold: target }), form: 'notice' }
+      if (n === 1 || (n === 2 && opener.kind === 'soft')) return { text: renderHalfForcedNotice({ n, grown, total: tokens, window, threshold: target, skills }), form: 'notice' }
+      return { text: renderForcedNotice({ n, grown, total: tokens, window, threshold: target, skills }), form: 'notice' }
     } catch (error) {
       log('growth notice skipped: ' + messageOf(error))
       return undefined

@@ -11,11 +11,11 @@ last_reviewed: 2026-12-21
 
 ## 模块边界与接口
 提醒的触发、升级、延迟与 GrowthState 的读写收在一个 module：`plugin/lib/reminder.mjs`。对外只暴露三个意图：
-- `advance(session) → { text, form } | undefined`：这一步该注入的**唯一**一句（或没有）。`form` ∈ `notice`（半强制 / 强制）｜`soft-notice`（软提醒），直接就是注入消息的 `source.form`。
+- `advance(session, { skills }) → { text, form } | undefined`：这一步该注入的**唯一**一句（或没有）。`form` ∈ `notice`（半强制 / 强制）｜`soft-notice`（软提醒），直接就是注入消息的 `source.form`。`skills` 是调用方（`agent/pre-step`，从 R33 的账本非 `released` 行取名）给的在效 skill 名单：非空时三档提醒都在整段 stash 句之后多带一句 `Skills still in effect: <名, 名>. Name any you no longer need in fold's release.`，空数组就一个字不加；本模块不读账本。
 - `delay(session, percent) → { recorded, percent, next_threshold?, detail }`：1–99% 在软提醒之后把第 2 次提醒重排到 `grown×100/p`（落点须严格低于半强制阈值与折叠阈值，见 I53；没有软提醒的周期没有 delay）；100 回"直接 fold"、0 拒绝估值；本周期已排过、或已过半强制，各回一句拒绝（I53）。
 - `reset(session)`：任意折叠成功后重锚基线、清空阶梯——折叠门（`plugin/lib/fold-door.mjs`）在 `folded` 时只调它一次，这是唯一的收口。
 
-依赖经注入解耦，模块不碰内核与宿主：`measure(session) → { tokens, surfaceTokens, window, kind }`、`store`（`load(id)` / `save(id, text)`，之上才是内核 `state` 表）、实时 `cfg`、`log`。模型可见措辞仍只在 `plugin/lib/fold.mjs`（`renderSoftNotice` / `renderHalfForcedNotice` / `renderForcedNotice` / `delayText` / `delayRefusal`）：本模块决定**何时说、说到第几档**，fold.mjs 决定**说什么**。`advance` 永不抛错——读/写失败只记日志，能算就发、算不了返 `undefined`。
+依赖经注入解耦，模块不碰内核与宿主：`measure(session) → { tokens, surfaceTokens, window, kind }`、`store`（`load(id)` / `save(id, text)`，之上才是内核 `state` 表）、实时 `cfg`、`log`。模型可见措辞仍只在 `plugin/lib/fold.mjs`（`renderSoftNotice` / `renderHalfForcedNotice` / `renderForcedNotice` / 三者共用的 `releaseClause` / `delayText` / `delayRefusal`）：本模块决定**何时说、说到第几档**，fold.mjs 决定**说什么**。`advance` 永不抛错——读/写失败只记日志，能算就发、算不了返 `undefined`。
 
 ## GrowthState（值对象）
 - 属性：一个会话的增长基线（从多少 token 起算"增长了"），只服务提醒、不参与折叠决策。`tokens`（基线，绝对 token 数）、`window`（记录时的窗口大小）、`notices`（本周期已提醒次数＝当前档位）、`threshold`（上一次提醒触发时的 grown，用于算下一档）、`next`（`delay` 排定的下一次绝对 grown；空＝按默认阶梯算）、`delayed`（本周期是否已用过 delay）。

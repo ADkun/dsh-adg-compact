@@ -748,8 +748,25 @@ export async function apply(ctx, config) {
     const cooled = await coldFold(session, payload)
     // Before the request that would carry a full window, not after it.
     if (!cooled) await forceFold(session, payload.signal)
+    // This session's own release waterlines, read from the archive: a read
+    // that fails is "no rules", so the step goes on rather than being refused over a preference.
+    let rules = null
+    try {
+      rules = await skillReleases.rules(sessionIdOf(session), Number(session && session.seq))
+    } catch (error) {
+      log('skill release read skipped: ' + message(error))
+    }
+    // The skills a reminder may name for release: every ledger row not released
+    // yet, in first-appearance order. A ledger that cannot be read names none.
+    let skills = []
+    try {
+      const plan = await skillReinject.plan(session, { decision, released: rules && rules.released })
+      if (plan.enabled) skills = plan.rows.filter((row) => row.state !== 'released').map((row) => row.name)
+    } catch (error) {
+      log('skill ledger read skipped: ' + message(error))
+    }
     // One call decides whether this step speaks, in which voice, and says what.
-    const line = await reminder.advance(session)
+    const line = await reminder.advance(session, { skills })
     const extra = []
     if (line) {
       if (process.env.ADGC_DEBUG && line.form === 'soft-notice') {
@@ -763,14 +780,6 @@ export async function apply(ctx, config) {
     // does not lose a procedure it was following two folds later. Silence on failure:
     // a broken re-injection must never refuse the step.
     try {
-      // This session's own release waterlines, read from the archive: a read
-      // that fails is "no rules", so the step goes on rather than being refused over a preference.
-      let rules = null
-      try {
-        rules = await skillReleases.rules(sessionIdOf(session), Number(session && session.seq))
-      } catch (error) {
-        log('skill release read skipped: ' + message(error))
-      }
       extra.push(...skillReinject.messagesFor(session, decision, rules && rules.released))
     } catch (error) {
       log('skill re-injection skipped: ' + message(error))
@@ -972,8 +981,7 @@ function foldTool({ door, idleFold, releaseSkills }) {
       'safely foldable, and the reason says what is in the way. The newest messages are ' +
       'off-limits and the window slides forward as work continues, so a refusal now is not a ' +
       'promise about later - but do not retry, do more work and fold again. ' +
-      'Pass focus to name something that must survive; call recall instead when you only need one detail. ' +
-      'Pass release with the names of skills you no longer need, so the fold stops putting them back.',
+      'Pass focus to name something that must survive; call recall instead when you only need one detail.',
     parameters: {
       type: 'object',
       additionalProperties: false,

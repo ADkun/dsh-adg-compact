@@ -125,3 +125,37 @@ test('the live Remote releases a skill from the pre-step splice, a fresh load re
   assert.equal(restored.rows.find((row) => row.name === 'release-me').state, 'pending')
   assert.deepEqual(namesOf(await step(handlers, session)).sort(), ['keep', 'release-me'])
 })
+test('a reminder names the skills still in effect, and drops one the moment it is released', async (t) => {
+  const meter = { tokens: 1000, measure: () => ({ totalTokens: meter.tokens }), contextPressure: () => ({ contextWindow: 300000 }) }
+  const handlers = mountOn(t, { softGrowthRatio: 0.1, halfForcedRatio: 0, halfForcedCeiling: 0 }, { tokenMeter: meter })
+  const session = sessionOf([userSkillEvent('grill-me', 'ASK', 0), userSkillEvent('unslop', 'TIGHTEN', 1)], [0, 1])
+  await step(handlers, session) // seeds the growth baseline, silent
+  meter.tokens = 31000 // grown 30,000 = T1
+  const soft = (await step(handlers, session)).messages.find((m) => m.source && m.source.form === 'soft-notice')
+  assert.match(soft.content[0].text, /Skills still in effect: grill-me, unslop\. Name any you no longer need in fold's release\./)
+
+  const remote = handlers.provided.adgcSkillRelease
+  await remote.release('skill-int', 'unslop', true)
+  meter.tokens = 61000 // the next rung
+  const half = (await step(handlers, session)).messages.find((m) => m.source && m.source.form === 'notice')
+  assert.match(half.content[0].text, /Reminder 2 \(half-forced\):/)
+  assert.match(half.content[0].text, /Skills still in effect: grill-me\. Name any you no longer need in fold's release\./)
+  assert.doesNotMatch(half.content[0].text, /unslop/)
+
+  await remote.release('skill-int', 'grill-me', true)
+  meter.tokens = 91000
+  const forced = (await step(handlers, session)).messages.find((m) => m.source && m.source.form === 'notice')
+  assert.match(forced.content[0].text, /Reminder 3 \(forced\):/)
+  assert.doesNotMatch(forced.content[0].text, /Skills still in effect/, 'no names in effect, no sentence')
+})
+
+test('with re-injection switched off the reminder names no skills', async (t) => {
+  const meter = { tokens: 1000, measure: () => ({ totalTokens: meter.tokens }), contextPressure: () => ({ contextWindow: 300000 }) }
+  const handlers = mountOn(t, { softGrowthRatio: 0.1, reinjectSkills: false }, { tokenMeter: meter })
+  const session = sessionOf([userSkillEvent('grill-me', 'ASK', 0)], [0])
+  await step(handlers, session)
+  meter.tokens = 31000
+  const soft = (await step(handlers, session)).messages.find((m) => m.source && m.source.form === 'soft-notice')
+  assert.match(soft.content[0].text, /Soft reminder 1:/)
+  assert.doesNotMatch(soft.content[0].text, /Skills still in effect/)
+})

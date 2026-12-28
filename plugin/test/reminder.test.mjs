@@ -60,6 +60,21 @@ test('the ladder escalates soft, then half-forced, then forced on continued grow
   assert.match(forced.text, /Reminder 3 \(forced\):/)
 })
 
+test('advance hands the names in effect to the notice it renders', async () => {
+  const m = mount()
+  m.set(10000); await m.reminder.advance(m.session)
+  m.set(10000 + 30000)
+  const soft = await m.reminder.advance(m.session, { skills: ['grill-me', 'unslop'] })
+  assert.match(soft.text, /Skills still in effect: grill-me, unslop\. Name any you no longer need in fold's release\./)
+  m.set(10000 + 60000)
+  const half = await m.reminder.advance(m.session, { skills: ['grill-me'] })
+  assert.match(half.text, /Skills still in effect: grill-me\. Name any you no longer need in fold's release\./)
+  m.set(10000 + 90000)
+  const forced = await m.reminder.advance(m.session, { skills: [] })
+  assert.match(forced.text, /Reminder 3 \(forced\):/)
+  assert.doesNotMatch(forced.text, /Skills still in effect/, 'no names in effect, no sentence')
+})
+
 test('a delay re-times the second rung, and can only be used once per cycle', async () => {
   const m = mount()
   m.set(10000); await m.reminder.advance(m.session) // seed
@@ -191,7 +206,8 @@ test('the soft reminder names the share range the ceiling leaves', async () => {
   assert.equal(soft.form, 'soft-notice')
   assert.match(soft.text, /This cycle accepts 14%-99%\./)
   assert.match(soft.text, /100% means the stage is finished - call fold instead/)
-  assert.match(soft.text, /split the task into a smaller stage and call delay again/)
+  assert.match(soft.text, /split the task into a smaller stage and call delay\./)
+  assert.doesNotMatch(soft.text, /delay again/)
   // A configured half-forced rung (T2 = 50% of 300k = 150,000) is the ceiling
   // when it binds: 30,000*100/20 = 150,000 is not strictly below it, so 21%.
   const t2 = mount({ halfForcedRatio: 0.5 })
@@ -239,7 +255,8 @@ test('the soft reminder says no completion share fits this cycle', async () => {
   const soft = await m.reminder.advance(m.session)
   assert.equal(soft.form, 'soft-notice')
   assert.match(soft.text, /No completion share fits this cycle/)
-  assert.match(soft.text, /fold now, or split the task into a smaller stage and call delay again/)
+  assert.match(soft.text, /fold now, or split the task into a smaller stage and call delay\./)
+  assert.doesNotMatch(soft.text, /delay again/)
   assert.doesNotMatch(soft.text, /%-99%/)
 })
 

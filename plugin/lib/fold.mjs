@@ -736,6 +736,17 @@ export function describeReason(reason, need, window, { advice = false } = {}) {
 }
 
 /**
+ * The sentence naming the skills still in effect, so the model can stop
+ * re-attaching one at the decision point the reminder marks. Empty when none are
+ * in effect: without names the notice reads exactly as it did before.
+ */
+function releaseClause(skills) {
+  const names = (Array.isArray(skills) ? skills : []).map((name) => String(name == null ? '' : name).trim()).filter(Boolean)
+  if (names.length === 0) return ''
+  return 'Skills still in effect: ' + names.join(', ') + ". Name any you no longer need in fold's release. "
+}
+
+/**
  * The notice, in two voices.
  *
  * Both ask the same narrow question - is the stage in your hands finished - which
@@ -750,7 +761,7 @@ export function describeReason(reason, need, window, { advice = false } = {}) {
  * conversation runs in Chinese or English. Only a note's body and frame follow
  * the span's language; the surrounding instructions never do.
  */
-export function renderHalfForcedNotice({ n, grown, total, window, threshold }) {
+export function renderHalfForcedNotice({ n, grown, total, window, threshold, skills }) {
   const share = window > 0
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
@@ -761,10 +772,11 @@ export function renderHalfForcedNotice({ n, grown, total, window, threshold }) {
   return 'Reminder ' + n + ' (half-forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
     ' This is ' + (n === 1 ? 'the half-forced reminder for this cycle' : 'the second reminder') + ', and scheduling is now closed - do not call delay. ' +
     'Folding is a checkpoint, not the end of the task: finish the stage you are on, start nothing new until you have called fold. You may first save important work by calling the stash tool (its content is carried back into context after the fold), then call fold immediately and carry on with your work. ' +
+    releaseClause(skills) +
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
-export function renderForcedNotice({ n, grown, total, window, threshold }) {
+export function renderForcedNotice({ n, grown, total, window, threshold, skills }) {
   const share = window > 0
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
@@ -775,6 +787,7 @@ export function renderForcedNotice({ n, grown, total, window, threshold }) {
   return 'Reminder ' + n + ' (forced): the context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + mark +
     ' You have been reminded ' + n + ' times without folding. ' +
     'Folding is a checkpoint, not the end of the task: if the stage you are on is finished, call fold now; if it needs a few more steps, take those steps and call fold immediately - then start the next stage, not before. You may first save important work by calling the stash tool — its content is carried back into context after the fold. ' +
+    releaseClause(skills) +
     'Anything you fold stays retrievable with unfold and recall, so folding loses nothing you may still need.'
 }
 
@@ -794,17 +807,18 @@ function fmt(value) {
  * accepts (1..99), 1 when there is no ceiling (every 1-99 share fits), 0 when
  * no 1-99 share fits. It is the same delayLimit the delay() refusal reads.
  */
-export function renderSoftNotice({ n, grown, total, window, minPercent }) {
+export function renderSoftNotice({ n, grown, total, window, minPercent, skills }) {
   const share = window > 0
     ? ' (' + Math.round((total / window) * 100) + '% of ' + fmt(window) + ')'
     : ''
   const choice = minPercent === 0
-    ? 'This is a checkpoint you must answer now - call fold if the current big stage is finished. No completion share fits this cycle - fold now, or split the task into a smaller stage and call delay again. '
-    : 'This is a checkpoint you must answer now - call fold if the current big stage is finished, or call delay with how much of it is done. This cycle accepts ' + minPercent + '%-99%. 100% means the stage is finished - call fold instead. If that range cannot cover the current big stage, split the task into a smaller stage and call delay again. '
+    ? 'This is a checkpoint you must answer now - call fold if the current big stage is finished. No completion share fits this cycle - fold now, or split the task into a smaller stage and call delay. '
+    : 'This is a checkpoint you must answer now - call fold if the current big stage is finished, or call delay with how much of it is done. This cycle accepts ' + minPercent + '%-99%. 100% means the stage is finished - call fold instead. If that range cannot cover the current big stage, split the task into a smaller stage and call delay. '
   return 'Soft reminder ' + n + ': context has grown by ' + fmt(grown) + ' tokens since the last fold, now ' + fmt(total) + share + '. ' +
     choice +
     'If you fold, you may first save important work by calling the stash tool, which carries it back after the fold. ' +
     'Stash is for folding only: never call it before a delay. ' +
+    releaseClause(skills) +
     'Do not continue without one of these two: if you ignore this reminder, the next one comes as a half-forced reminder and you will no longer be able to schedule it. ' +
     'Folding is a checkpoint, not the end of the task - unfold and recall bring everything back.'
 }

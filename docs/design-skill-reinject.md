@@ -38,7 +38,7 @@ last_reviewed: 2026-12-28
 ## 不变量与框定
 注入消息是普通 surface 节点：暖折叠前缀原样带它（`warmPrefix` 不过滤不改写，删一条或改一字前缀缓存就断），冷请求丢弃无妨；折叠四件套（R1/I15）与 skill 原文不削（R4/R11）都不碰。
 
-`REINJECT_FRAMING` 是每条补回消息开头的固定英文一句：保留出处、说明仍生效、禁止当新指令、告诉模型怎么停掉补回（`fold` 的 `release`）。`skillMessage` 先 `stripFraming` 剥掉副本生成时带的框定（当前句或 `LEGACY_FRAMINGS` 里的旧句）再拼当前句，所以一次在途的旧副本换框定时不会叠两层。改框定措辞必须把旧句加进 `LEGACY_FRAMINGS`。
+`REINJECT_FRAMING` 是每条补回消息开头的固定英文一句：保留出处、说明仍生效、禁止当新指令。它不说 release：每份补回都重复的那句从没换来一次释放，这话改由提醒在模型做决定的点上说（见下「提醒里的在效名单」）。旧的两句版留在 `LEGACY_FRAMINGS` 里，在途副本照旧剥壳。`skillMessage` 先 `stripFraming` 剥掉副本生成时带的框定（当前句或 `LEGACY_FRAMINGS` 里的旧句）再拼当前句，所以一次在途的旧副本换框定时不会叠两层。改框定措辞必须把旧句加进 `LEGACY_FRAMINGS`。
 
 ## 存储与迁移
 `plugin/lib/skill-release.mjs` 的 `createSkillReleases` 每会话一份 `{ released: Map }`，落在归档的 `skills` state 槽（记录 `{ released: { 名: seq } }`，空了就由槽主 `state.delete` 删行）。首次读一个会话时水合一次；每次改动走一条 `serialBySession` 串行链写穿，写失败回滚内存副本并答 false；无变化的写（同一水位线、删不存在的项）不写。读归档失败时那一次调用按「无水位线」放行，但**不缓存**这次失败：下一次调用重读归档，且不在失败的读之上写（答 false），绝不拿空底覆盖归档。
@@ -46,9 +46,13 @@ last_reviewed: 2026-12-28
 旧记录 `{ muted: [...], dropped: {...} }` 在 `readRecord` 一次迁完：每个 muted 名写成水位线 = 迁移时会话的 `seq`（无效时兜底 1），每个有效 dropped 名保留原 cutoff，只填 `released` 里还没有的名字；迁移结果 best-effort 写回一次。非有限数或不大于 0 的 cutoff 忽略。`rules(id, nowSeq)` 回副本；`set(id, name, released, cutoffSeq)` 在 `released=true` 时需要有限正 cutoff，`false` 删水位线。
 
 ## fold 的 release
-`fold` 的参数加 `release: string[]`（描述 `Skill names this fold should stop re-attaching. Optional.`），描述末尾写 `Pass release with the names of skills you no longer need, so the fold stops putting them back.`。`releaseSkillNames(session, names)` 只给「本会话账本里」的名字写水位线（`skillReinject.names(session)`，大小写不敏感匹配到规范名），对不上的或写失败的进 `ignored`。写入排在 `door.fold` 之前，所以无论这次 fold 是成立、deferred、busy 还是抛错，释放都已记下，且幂等。
+`fold` 的参数加 `release: string[]`，参数描述是 `Skill names this fold should stop re-attaching. Optional.`；工具描述不再带 release 那句（那句和框定句一样没有换来释放，话归提醒说）。`releaseSkillNames(session, names)` 只给「本会话账本里」的名字写水位线（`skillReinject.names(session)`，大小写不敏感匹配到规范名），对不上的或写失败的进 `ignored`。写入排在 `door.fold` 之前，所以无论这次 fold 是成立、deferred、busy 还是抛错，释放都已记下，且幂等。
 
 `fold` 输出加可选 `released` 与 `ignored` 两个数组，`render` 只在传了 release 时追加：`Stopped re-attaching: a, b.` 与 `Not released, ignored: c.`（`ignored` 是没释放成功的名字：不在本会话账本里，或这次写入没落地）。
+
+## 提醒里的在效名单
+三档提醒（`renderSoftNotice` / `renderHalfForcedNotice` / `renderForcedNotice`）在整段 stash 句之后都多带一句：`Skills still in effect: <名, 名>. Name any you no longer need in fold's release.`（`fold.mjs` 的 `releaseClause`）。这句里不出现 delay / stash；放在 stash 护栏之后而不是夹在 stash 提议与护栏之间——夹读会把两条路读成一个前缀（v0.44.0 的教训）。
+名单由 `agent/pre-step` 给出：先读本会话水位线（`skillReleases.rules`），再用 `plan(session, { decision, released })` 取行，非 `released` 的行（`already` 与 `pending` 都算在效）按首次出现顺序、原名、不截断。`reinjectSkills` 关着（`enabled:false`）、没有在效行、读失败按无水位线放行后名单为空：三种情况一个字不加。`reminder.advance(session, { skills })` 只把名单转交给渲染函数，`reminder.mjs` 不读账本。
 
 ## budget 的一行
 `budget` 的输出加可选 `skills: [{ name, state }]`（无行时不带该键），`render` 追加一行 `skills: grill-me (pending), poteto-mode (already)`。总开关关着与 `standDown` 是全局态，不在行内标注，由面板脚注说。
