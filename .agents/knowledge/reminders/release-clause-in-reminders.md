@@ -2,14 +2,15 @@
 kind: decision
 status: confirmed
 topic: reminders
-sources: "用户确认 2026-12-28（/grill-me 第 1 轮 Q1–Q5、第 2 轮 Q6–Q9 与 again 追加）；落地见 AGENTS.md 的 R27 / R33、docs/design-skill-reinject.md 的「提醒里的在效名单」与 docs/design-reminders.md；证据见 _tmp/release-usage-scan/（v0.48.0 后 4 次 fold 带 release 0 次）"
+sources: "用户确认 2026-12-28（/grill-me 第 1 轮 Q1–Q5、第 2 轮 Q6–Q9 与 again 追加；同日二次修订 releaseClause 措辞）；落地见 AGENTS.md 的 R27 / R33、docs/design-skill-reinject.md 的「提醒里的在效名单」与 docs/design-reminders.md；证据见 _tmp/release-usage-scan/（v0.48.0 后 4 次 fold 带 release 0 次）"
 updated: 2026-12-28
 ---
 
 **结论**：`release` 的提示从重注入框定句与 fold 工具描述搬进三档提醒——整段 stash 句之后点名在效 skill 并指向 `fold` 的 `release`，旧两处拷贝删掉。
 
 ## 定案
-- 三档提醒（软 / 半强制 / 强制）都在整段 stash 句之后加独立一句 `Skills still in effect: <名, 名>. Name any you no longer need in fold's release.`；句里不出现 delay / stash；没有在效 skill 就一个字不加。
+- 三档提醒（软 / 半强制 / 强制）都在整段 stash 句之后加独立一段 `Skills re-injected after a fold: <名, 名>. Name any you do not need right now in fold's release. A released skill comes back if it is loaded again.`；句里不出现 delay / stash；没有在效 skill 就一个字不加。
+- 2026-12-28 用户二次修订：原措辞 `still in effect … no longer need` 会把释放读成永久放弃，可释放是会话级水位线、再次真实加载即复活（R33），所以改说「现在不需要」并点明可逆。
 - 名单 = `plan` 的非 `released` 行（`already` 与 `pending` 都算），首次出现序，不截断，原名；pre-step 先读水位线再 `plan(session, { decision, released })`，把名字传进 `reminder.advance(session, { skills })`；`reminder.mjs` 不读账本。
 - 重注入框定句回到旧单句（`REINJECT_FRAMING` 不再提 release），两句版进 `LEGACY_FRAMINGS`，两条互换。
 - fold 工具描述末句 `Pass release …` 删掉，参数描述保留。

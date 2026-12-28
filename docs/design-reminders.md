@@ -11,7 +11,7 @@ last_reviewed: 2026-12-21
 
 ## 模块边界与接口
 提醒的触发、升级、延迟与 GrowthState 的读写收在一个 module：`plugin/lib/reminder.mjs`。对外只暴露三个意图：
-- `advance(session, { skills }) → { text, form } | undefined`：这一步该注入的**唯一**一句（或没有）。`form` ∈ `notice`（半强制 / 强制）｜`soft-notice`（软提醒），直接就是注入消息的 `source.form`。`skills` 是调用方（`agent/pre-step`，从 R33 的账本非 `released` 行取名）给的在效 skill 名单：非空时三档提醒都在整段 stash 句之后多带一句 `Skills still in effect: <名, 名>. Name any you no longer need in fold's release.`，空数组就一个字不加；本模块不读账本。
+- `advance(session, { skills }) → { text, form } | undefined`：这一步该注入的**唯一**一句（或没有）。`form` ∈ `notice`（半强制 / 强制）｜`soft-notice`（软提醒），直接就是注入消息的 `source.form`。`skills` 是调用方（`agent/pre-step`，从 R33 的账本非 `released` 行取名）给的在效 skill 名单：非空时三档提醒都在整段 stash 句之后多带一段 `Skills re-injected after a fold: <名, 名>. Name any you do not need right now in fold's release. A released skill comes back if it is loaded again.`，空数组就一个字不加；本模块不读账本。
 - `delay(session, percent) → { recorded, percent, next_threshold?, detail }`：1–99% 在软提醒之后把第 2 次提醒重排到 `grown×100/p`（落点须严格低于半强制阈值与折叠阈值，见 I53；没有软提醒的周期没有 delay）；100 回"直接 fold"、0 拒绝估值；本周期已排过、或已过半强制，各回一句拒绝（I53）。
 - `reset(session)`：任意折叠成功后重锚基线、清空阶梯——折叠门（`plugin/lib/fold-door.mjs`）在 `folded` 时只调它一次，这是唯一的收口。
 

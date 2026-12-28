@@ -12,7 +12,7 @@ updated: 2026-12-28
 
 - 删掉：`selectSkills`/`capOf`/`postCutoffLoads`/`observe`/`entryFor`/`muted`/`dropped`/面板 × 与撤销条/`drop`/`undrop`/`reinjectUserSkills`/`reinjectModelSkills`/`reinjectSkillsMax`。理由：条数上限与类别排序没有语义判断（模型可按 `fold.release` 自己判）；永久屏蔽与水位线重复；`×` 与取消勾选变成同一件事。
 - 状态词三枚：`released`（有水位线且 `lastSeq < cutoff`，压过 `already`）/`already`（正文在面）/`pending`（其余）。总开关关与 `standDown` 是全局态，行内不标，面板脚注一句。
-- 框定 `REINJECT_FRAMING` 加 `If you no longer need it, name it in the release argument of your next fold.`；旧句进 `LEGACY_FRAMINGS`；`stripFraming` 剥壳防叠层；三条提醒一字不动（v0.44.0 软提醒夹 stash 括注被读成共用前缀的教训）。
+- 框定 `REINJECT_FRAMING` 加 `If you no longer need it, name it in the release argument of your next fold.`；旧句进 `LEGACY_FRAMINGS`；`stripFraming` 剥壳防叠层；三条提醒一字不动（v0.44.0 软提醒夹 stash 括注被读成共用前缀的教训）。（v0.49.0 起框定句回到单句、不提 release，释放提示搬进三档提醒，见 `release-clause-in-reminders.md`。）
 - `fold` 的 `release` 在 `door.fold` 之前写，deferred/busy/失败也照写且幂等；只对本会话账本名写（大小写不敏感规范化），对不上或写失败的进 `ignored`；输出加可选 `released`/`ignored`，`render` 仅在传了 release 时追加两句。
 - 旧 `{muted,dropped}` 记录在 `readRecord` 迁一次：muted 写水位线 = 迁移时 `session.seq`（无效兜底 1），dropped 保留原 cutoff；state 槽只留 `{released}`，空则 `state.delete`。
 - 留下的不变量：注入是普通 surface 节点（暖前缀原样带、冷请求可丢）；R1/I15 折叠四件套、R4/R11 原文不削；不加第 7 个工具。

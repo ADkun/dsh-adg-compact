@@ -371,7 +371,7 @@ test('a reminder is a checkpoint, never an ending', () => {
 })
 
 test('each notice names the skills in effect and how to release one', () => {
-  const clause = "Skills still in effect: grill-me, unslop. Name any you no longer need in fold's release."
+  const clause = "Skills re-injected after a fold: grill-me, unslop. Name any you do not need right now in fold's release. A released skill comes back if it is loaded again."
   const soft = renderSoftNotice({ n: 1, grown: 30000, total: 330000, window: 300000, minPercent: 17, skills: ['grill-me', 'unslop'] })
   const half = renderHalfForcedNotice({ n: 2, grown: 45000, total: 80000, window: 300000, threshold: 45000, skills: ['grill-me', 'unslop'] })
   const forced = renderForcedNotice({ n: 5, grown: 90000, total: 120000, window: 300000, threshold: 45000, skills: ['grill-me', 'unslop'] })

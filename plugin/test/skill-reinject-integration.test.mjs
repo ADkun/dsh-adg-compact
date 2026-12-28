@@ -132,21 +132,21 @@ test('a reminder names the skills still in effect, and drops one the moment it i
   await step(handlers, session) // seeds the growth baseline, silent
   meter.tokens = 31000 // grown 30,000 = T1
   const soft = (await step(handlers, session)).messages.find((m) => m.source && m.source.form === 'soft-notice')
-  assert.match(soft.content[0].text, /Skills still in effect: grill-me, unslop\. Name any you no longer need in fold's release\./)
+  assert.match(soft.content[0].text, /Skills re-injected after a fold: grill-me, unslop\. Name any you do not need right now in fold's release\. A released skill comes back if it is loaded again\./)
 
   const remote = handlers.provided.adgcSkillRelease
   await remote.release('skill-int', 'unslop', true)
   meter.tokens = 61000 // the next rung
   const half = (await step(handlers, session)).messages.find((m) => m.source && m.source.form === 'notice')
   assert.match(half.content[0].text, /Reminder 2 \(half-forced\):/)
-  assert.match(half.content[0].text, /Skills still in effect: grill-me\. Name any you no longer need in fold's release\./)
+  assert.match(half.content[0].text, /Skills re-injected after a fold: grill-me\. Name any you do not need right now in fold's release\. A released skill comes back if it is loaded again\./)
   assert.doesNotMatch(half.content[0].text, /unslop/)
 
   await remote.release('skill-int', 'grill-me', true)
   meter.tokens = 91000
   const forced = (await step(handlers, session)).messages.find((m) => m.source && m.source.form === 'notice')
   assert.match(forced.content[0].text, /Reminder 3 \(forced\):/)
-  assert.doesNotMatch(forced.content[0].text, /Skills still in effect/, 'no names in effect, no sentence')
+  assert.doesNotMatch(forced.content[0].text, /Skills re-injected after a fold/, 'no names in effect, no sentence')
 })
 
 test('with re-injection switched off the reminder names no skills', async (t) => {
@@ -157,5 +157,5 @@ test('with re-injection switched off the reminder names no skills', async (t) =>
   meter.tokens = 31000
   const soft = (await step(handlers, session)).messages.find((m) => m.source && m.source.form === 'soft-notice')
   assert.match(soft.content[0].text, /Soft reminder 1:/)
-  assert.doesNotMatch(soft.content[0].text, /Skills still in effect/)
+  assert.doesNotMatch(soft.content[0].text, /Skills re-injected after a fold/)
 })

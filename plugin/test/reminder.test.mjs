@@ -65,14 +65,14 @@ test('advance hands the names in effect to the notice it renders', async () => {
   m.set(10000); await m.reminder.advance(m.session)
   m.set(10000 + 30000)
   const soft = await m.reminder.advance(m.session, { skills: ['grill-me', 'unslop'] })
-  assert.match(soft.text, /Skills still in effect: grill-me, unslop\. Name any you no longer need in fold's release\./)
+  assert.match(soft.text, /Skills re-injected after a fold: grill-me, unslop\. Name any you do not need right now in fold's release\. A released skill comes back if it is loaded again\./)
   m.set(10000 + 60000)
   const half = await m.reminder.advance(m.session, { skills: ['grill-me'] })
-  assert.match(half.text, /Skills still in effect: grill-me\. Name any you no longer need in fold's release\./)
+  assert.match(half.text, /Skills re-injected after a fold: grill-me\. Name any you do not need right now in fold's release\. A released skill comes back if it is loaded again\./)
   m.set(10000 + 90000)
   const forced = await m.reminder.advance(m.session, { skills: [] })
   assert.match(forced.text, /Reminder 3 \(forced\):/)
-  assert.doesNotMatch(forced.text, /Skills still in effect/, 'no names in effect, no sentence')
+  assert.doesNotMatch(forced.text, /Skills re-injected after a fold/, 'no names in effect, no sentence')
 })
 
 test('a delay re-times the second rung, and can only be used once per cycle', async () => {

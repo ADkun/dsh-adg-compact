@@ -736,14 +736,17 @@ export function describeReason(reason, need, window, { advice = false } = {}) {
 }
 
 /**
- * The sentence naming the skills still in effect, so the model can stop
- * re-attaching one at the decision point the reminder marks. Empty when none are
- * in effect: without names the notice reads exactly as it did before.
+ * The sentence naming the skills a fold would re-inject, so the model can stop
+ * re-attaching one at the decision point the reminder marks. The ask is about
+ * present need: a released skill comes back when the skill tool loads it again,
+ * so releasing it is never a promise to never need it. Empty when none are in
+ * effect: without names the notice reads exactly as it did before.
  */
 function releaseClause(skills) {
   const names = (Array.isArray(skills) ? skills : []).map((name) => String(name == null ? '' : name).trim()).filter(Boolean)
   if (names.length === 0) return ''
-  return 'Skills still in effect: ' + names.join(', ') + ". Name any you no longer need in fold's release. "
+  return 'Skills re-injected after a fold: ' + names.join(', ') +
+    ". Name any you do not need right now in fold's release. A released skill comes back if it is loaded again. "
 }
 
 /**

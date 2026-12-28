@@ -51,7 +51,7 @@ last_reviewed: 2026-12-28
 `fold` 输出加可选 `released` 与 `ignored` 两个数组，`render` 只在传了 release 时追加：`Stopped re-attaching: a, b.` 与 `Not released, ignored: c.`（`ignored` 是没释放成功的名字：不在本会话账本里，或这次写入没落地）。
 
 ## 提醒里的在效名单
-三档提醒（`renderSoftNotice` / `renderHalfForcedNotice` / `renderForcedNotice`）在整段 stash 句之后都多带一句：`Skills still in effect: <名, 名>. Name any you no longer need in fold's release.`（`fold.mjs` 的 `releaseClause`）。这句里不出现 delay / stash；放在 stash 护栏之后而不是夹在 stash 提议与护栏之间——夹读会把两条路读成一个前缀（v0.44.0 的教训）。
+三档提醒（`renderSoftNotice` / `renderHalfForcedNotice` / `renderForcedNotice`）在整段 stash 句之后都多带一段：`Skills re-injected after a fold: <名, 名>. Name any you do not need right now in fold's release. A released skill comes back if it is loaded again.`（`fold.mjs` 的 `releaseClause`）。措辞只说「现在不需要」并写明再次加载就能读回，因为释放可逆（R33），「no longer need」会被读成永久放弃而让模型不肯释放。这句里不出现 delay / stash；放在 stash 护栏之后而不是夹在 stash 提议与护栏之间——夹读会把两条路读成一个前缀（v0.44.0 的教训）。
 名单由 `agent/pre-step` 给出：先读本会话水位线（`skillReleases.rules`），再用 `plan(session, { decision, released })` 取行，非 `released` 的行（`already` 与 `pending` 都算在效）按首次出现顺序、原名、不截断。`reinjectSkills` 关着（`enabled:false`）、没有在效行、读失败按无水位线放行后名单为空：三种情况一个字不加。`reminder.advance(session, { skills })` 只把名单转交给渲染函数，`reminder.mjs` 不读账本。
 
 ## budget 的一行
