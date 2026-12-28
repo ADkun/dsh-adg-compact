@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.49.1
+
+### Bug 修复
+- 三档提醒里的释放提示改词：`Skills still in effect: <名, 名>. Name any you no longer need in fold's release.` 改为 `Skills re-injected after a fold: <名, 名>. Name any you do not need right now in fold's release. A released skill comes back if it is loaded again.`。`no longer need` 会被读成永久放弃，而释放只是本会话水位线，再次真实加载即复活（R33），所以只问现在需不需要，并写明可逆。
+
+### 维护
+- `fold.mjs` 的 `releaseClause` 注释与相关用例同步（4 条断言、3 处「无名单不出现」断言）；AGENTS R27、design、design-reminders、design-skill-reinject、测试指南 T-SK50 / M-26 与 dk 卡同步；插件用例 672 不变。
+
 ## v0.49.0
 
 ### 功能
