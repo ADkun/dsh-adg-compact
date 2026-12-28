@@ -95,7 +95,6 @@ test('a REAL fold over a skill invocation re-injects it on the very next pre-ste
   const injected = decision.messages.filter((x) => x.source && x.source.form === 'skill-reinvoke')
   assert.equal(injected.length, 1)
   assert.equal(injected[0].source.name, 'grill-me')
-  assert.equal(injected[0].source.category, 'user')
   assert.match(injected[0].content[0].text, /ASK QUESTIONS RELENTLESSLY/)
 })
 
@@ -112,6 +111,36 @@ test('a REAL fold over a PTC skill dispatch re-injects it on the next pre-step',
   const injected = decision.messages.filter((x) => x.source && x.source.form === 'skill-reinvoke')
   assert.equal(injected.length, 1)
   assert.equal(injected[0].source.name, 'research')
-  assert.equal(injected[0].source.category, 'model')
   assert.match(injected[0].content[0].text, /FIND PRIMARY SOURCES/)
+})
+
+test("fold release names stop re-attachment on the next pre-step, and unknown names are reported", async (t) => {
+  const { session, appends, meter } = skillSession('user', 'grill-me', 'ASK QUESTIONS RELENTLESSLY')
+  const llm = { async *stream() { yield { type: 'text-delta', text: 'plan: grill the user' }; yield { type: 'finish', reason: { kind: 'stop' } } } }
+  const m = mount({ meter, llm }); t.after(m.close)
+  const fold = m.tools.get('fold')
+  const folded = await fold.execute({ release: ['grill-me', 'ghost-skill'] }, { agent: { session }, signal: new AbortController().signal })
+  assert.equal(folded.status, 'folded')
+  assert.deepEqual(folded.released, ['grill-me'])
+  assert.deepEqual(folded.ignored, ['ghost-skill'])
+  const rendered = fold.output.render({}, folded)[0].text
+  assert.match(rendered, /Stopped re-attaching: grill-me\./)
+  assert.match(rendered, /Not released, ignored: ghost-skill\./)
+  const decision = await m.handlers.get('agent/pre-step')({ agent: { session }, step: 2, turn: 2, messages: [], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  const injected = decision.messages.filter((x) => x.source && x.source.form === 'skill-reinvoke')
+  assert.equal(injected.length, 0, 'a released skill is not re-attached after the fold')
+  const summary = appends.find((e) => e.type === 'compaction/summary')
+  assert.ok(summary)
+})
+
+test('a fold that fails still records the names it was asked to release', async (t) => {
+  const { session, meter } = skillSession('user', 'grill-me', 'ASK QUESTIONS RELENTLESSLY')
+  const llm = { async *stream() { throw new Error('summary model down') } }
+  const m = mount({ meter, llm }); t.after(m.close)
+  // One pre-step first: it is what registers the live session the Remote resolves by id.
+  await m.handlers.get('agent/pre-step')({ agent: { session }, step: 2, turn: 2, messages: [], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+  const fold = m.tools.get('fold')
+  await assert.rejects(() => fold.execute({ release: ['grill-me'] }, { agent: { session }, signal: new AbortController().signal }))
+  const plan = await m.provided.adgcSkillRelease.plan(session.id)
+  assert.equal(plan.rows.find((row) => row.name === 'grill-me').state, 'released')
 })

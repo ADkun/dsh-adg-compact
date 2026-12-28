@@ -2,7 +2,7 @@
 title: dsh-adg-compact 测试与验证
 owner: adg
 status: current
-last_reviewed: 2026-12-27
+last_reviewed: 2026-12-28
 ---
 
 # 测试与验证
@@ -12,7 +12,7 @@ last_reviewed: 2026-12-27
 ## 怎么跑
 | 层 | 命令 | 期望 |
 | --- | --- | --- |
-| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 689 通过、0 失败 |
+| Node 单测 | `npm ci --prefix plugin && node --test "plugin/test/*.test.mjs"` | 668 通过、0 失败 |
 | Rust 单测 | `TMP=$PWD/_tmp/cctemp TEMP=$PWD/_tmp/cctemp cargo test --release` | 102 通过 |
 | 内核自检 | `target/release/adgc.exe selftest` | 14 通过 |
 | 真机宿主 | `node scripts/verify-dsh-host.mjs --dsh <版本>` | 脚本在系统临时目录建 profile、link 插件、启动 web；打开打印的 URL 进「上下文折叠」，脚本轮询 `health-report.md`，总状态正常才退出 0 |
@@ -21,7 +21,7 @@ last_reviewed: 2026-12-27
 
 ## 用例总表
 
-ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。健康检查的期望清单、五态判定与报告口径见 [design-health](design-health.md)，用例 T-H01–T-H08 在 [testing-guide-health](testing-guide-health.md)，真机判据是 M-22。闲置折叠的用例 T-ID01–T-ID15 见 [testing-guide-idle-fold](testing-guide-idle-fold.md)，真机判据是 M-24；图片与附件的用例 T-IMG01–T-IMG03 见 [testing-guide-images](testing-guide-images.md)，真机判据是 M-25；技能重注入的用例 T-SK01–T-SK08 见 [testing-guide-skill-reinject](testing-guide-skill-reinject.md)，真机判据是 M-26。回放基线的用例 T-RP01–T-RP03 见 [testing-guide-replay](testing-guide-replay.md)。
+ID 与 `design.md` 的不变量互指；载体给文件名与测试名原文，可以直接 `--test-name-pattern`。健康检查的期望清单、五态判定与报告口径见 [design-health](design-health.md)，用例 T-H01–T-H08 在 [testing-guide-health](testing-guide-health.md)，真机判据是 M-22。闲置折叠的用例 T-ID01–T-ID15 见 [testing-guide-idle-fold](testing-guide-idle-fold.md)，真机判据是 M-24；图片与附件的用例 T-IMG01–T-IMG03 见 [testing-guide-images](testing-guide-images.md)，真机判据是 M-25；技能重注入的用例 T-SK01–T-SK49 见 [testing-guide-skill-reinject](testing-guide-skill-reinject.md)，真机判据是 M-26 / M-27（T-SK41–T-SK49 设置页名单编辑器，M-28）。回放基线的用例 T-RP01–T-RP03 见 [testing-guide-replay](testing-guide-replay.md)。
 
 ### 归档与块
 
@@ -166,7 +166,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | T-C10 | 界面 | 命中率 = `cacheRead ÷ (input + cacheRead + cacheWrite)`，三项互斥；服务商没报 usage 就不显示 chip，绝不写成 0%；低命中（<60%）也如实写「缓存 X%」而非「未命中缓存」 | FoldNews·I34 | `client.test`「the cache share is cacheRead over the three exclusive buckets」 |
 | T-C11 | FoldNews | 一条记录从 working 走到 folded / unchanged，没算出来的字段留 null；每会话一条、最多 8 条、可丢 | FoldNews·I32 / ·I33 / ·I35 | `news.test`「a fold is one record that walks from working to folded」/「a fold that did not land keeps the reason and loses nothing else」/「only the newest eight sessions are kept」 |
 | T-C12 | FoldNews | `adgcNews.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；折后能读回同一块号与成本 | FoldNews·I35 / ·I36 | `news.test`「the service serves the table, and a broken store is still not an error」/「a host without a Gateway keeps the fold and registers nothing」；`fold-e2e`「the fold leaves its cost in the log and a record the banner can read」 |
-| T-C13 | 界面 | 统计条只读三样：折 x / 裁 y / 压 z，空格分隔；只显示 >0 的项；皆 0（或还没读到记录）时没有读数文字，统计条只剩末尾一枚 `▾`，仍是技能补回白名单面板的入口（见 T-SK58）；没带会话时不渲染；悬停给出折叠省 / 削瘦省 / 段数 / 有损；运行中每秒跟上新数、换会话不继承上一会话的数 | SessionStats·I37 / ·I38 | `client.test`「the strip reads 折 x 裁 y 压 z, and only counts what happened」/「a switched-to session shows its own counters or a bare caret, never the last one」/「the ledger strip follows a run and never inherits another session」 |
+| T-C13 | 界面 | 统计条只读三样：折 x / 裁 y / 压 z，空格分隔；只显示 >0 的项；皆 0（或还没读到记录）时没有读数文字，统计条只剩末尾一枚 `▾`，仍是 skill 账本面板的入口（见 T-SK29）；没带会话时不渲染；悬停给出折叠省 / 削瘦省 / 段数 / 有损；运行中每秒跟上新数、换会话不继承上一会话的数 | SessionStats·I37 / ·I38 | `client.test`「the strip reads 折 x 裁 y 压 z, and only counts what happened」/「a switched-to session shows its own counters or a bare caret, never the last one」/「the ledger strip follows a run and never inherits another session」 |
 | T-C14 | SessionStats | `adgcStats.latest()` 零参、返回 `{sessions:{[id]:record}}`；宿主没有网关时静默不注册、其余照常；存储坏了也只是空账 | SessionStats·I40 | `stats.test`「the service publishes one zero-argument method, and a broken store is not an error」/「a host without a Gateway keeps the ledger and registers nothing」/「a broken or junk archive starts the ledger empty instead of refusing」 |
 | T-C15 | SessionStats | 折叠落地才入账（省额与横幅同一组数字），被拒的折一条都不记 | SessionStats·I37 / ·I38 | `fold-e2e`「the fold leaves its cost in the log and a record the banner can read」/「nothing is written when the span is too small」 |
 | T-C17 | 清理面板 | 存活会话集从 `sessions` 目录与回收站索引读、UUID 归一；面板把报告读成一句话（已删会话数 / 暂存段数 / 块数 / 释放量），输入天数校验、二次点击确认 | R24 | `cleanup.test` 的 `scanLiveSessionIds` / `normalizeSessionId`；`client.test`「the cleanup panel reads a report into one sentence」 |
@@ -219,7 +219,7 @@ Slim / ToolSpill / 台账的用例见 [testing-guide-slimming](testing-guide-sli
 | 工具结果只换 `content` | `dsh-session` 的 `assertToolResultRewrite` | [testing-guide-slimming](testing-guide-slimming.md) 的 T-S01 |
 | `budget` 的输出键 | 模型（工具描述里承诺过） | T-C07 |
 | 配置键集合 | 设置页（`client.js` 的 `FIELDS`） | T-C01、T-C04、T-C20 |
-| 服务的方法与返回形状 | 设置页更新卡 / 清理面板 / 健康检查、折叠状态条、会话台账与技能补回白名单（`client.js` 的 `REMOTE_SEATS` 一行一命名空间，描述符、每命名空间各一次 `ctx.inject`、`seams.remotes` 记账与 seat handle 全由它派生，共用一次 `$mount`；`client.test` 的「one REMOTE_SEATS row is the only place a namespace is written」「a seat handle: get, subscribe, call; a failed answer is null, never a throw」） | T-D07、T-C12、T-C14、T-H06、T-SK17–T-SK20、T-SK39–T-SK53、`client.test` |
+| 服务的方法与返回形状 | 设置页更新卡 / 清理面板 / 健康检查、折叠状态条、会话台账与 skill 账本（`client.js` 的 `REMOTE_SEATS` 一行一命名空间，描述符、每命名空间各一次 `ctx.inject`、`seams.remotes` 记账与 seat handle 全由它派生，共用一次 `$mount`；`client.test` 的「one REMOTE_SEATS row is the only place a namespace is written」「a seat handle: get, subscribe, call; a failed answer is null, never a throw」） | T-D07、T-C12、T-C14、T-H06、T-SK16–T-SK20、T-SK28–T-SK40、`client.test` |
 | 内核帧格式与错误码 | 只有本仓库的 `kernel.mjs` | T-K01、T-K02、T-K05 |
 
 ## 人工 review 项

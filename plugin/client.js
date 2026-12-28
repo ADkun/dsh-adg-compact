@@ -57,27 +57,15 @@ window.__ModuleLoader__.load({
       adgcSkills: { methods: [
         { id: "skills", name: "list" },
       ] },
-      adgcSkillMute: { methods: [
-        { id: "mutePlan", name: "plan", parameters: [
-          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
-        ], unwrap: mutePlanOf },
-        { id: "muteSet", name: "mute", parameters: [
-          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
-          remoteParam("name", "muteName", () => require("zod").string(), { type: "string" }),
-          remoteParam("muted", "mutedFlag", () => require("zod").boolean(), { type: "boolean" }),
-        ], unwrap: mutePlanOf },
-        { id: "muteClear", name: "clear", parameters: [
-          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
-        ], unwrap: mutePlanOf },
-        { id: "muteDrop", name: "drop", parameters: [
-          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
-          remoteParam("name", "muteName", () => require("zod").string(), { type: "string" }),
-        ], unwrap: mutePlanOf },
-        { id: "muteUndrop", name: "undrop", parameters: [
-          remoteParam("sessionId", "muteSession", () => require("zod").string(), { type: "string" }),
-          remoteParam("name", "muteName", () => require("zod").string(), { type: "string" }),
-          remoteParam("wasMuted", "wasMutedFlag", () => require("zod").boolean(), { type: "boolean" }),
-        ], unwrap: mutePlanOf },
+      adgcSkillRelease: { methods: [
+        { id: "skillReleasePlan", name: "plan", parameters: [
+          remoteParam("sessionId", "releaseSession", () => require("zod").string(), { type: "string" }),
+        ], unwrap: skillPlanOf },
+        { id: "skillReleaseSet", name: "release", parameters: [
+          remoteParam("sessionId", "releaseSession", () => require("zod").string(), { type: "string" }),
+          remoteParam("name", "skillName", () => require("zod").string(), { type: "string" }),
+          remoteParam("released", "releasedFlag", () => require("zod").boolean(), { type: "boolean" }),
+        ], unwrap: skillPlanOf },
       ] },
     };
     const REMOTE_CONTRIBUTION = {
@@ -134,13 +122,7 @@ window.__ModuleLoader__.load({
       storage: "存放位置",
       skill: "技能重注入",
       reinjectSkills: "折叠后重注入 skill",
-      reinjectSkillsHint: "每次折叠后，把这次折叠拿走的 skill 正文（用户主动调用或模型加载的）自动补回上下文，免得折叠后忘了它的内容。它是「粘性」的：只要加载过，之后每次折叠都会留在场，直到会话结束或被条数上限挤掉。关掉 = 不补。默认开。注意：默认三开关全开且条数不限时，skill 正文会在每次折叠后再喂一次摘要器，长会话请留意 token 成本，可用「最多重注入条数」截断。",
-      reinjectUserSkills: "重注入用户调用的 skill",
-      reinjectUserSkillsHint: "补回你通过 /名称 主动调用的 skill。关闭则只补模型加载的。默认开。",
-      reinjectModelSkills: "重注入模型加载的 skill",
-      reinjectModelSkillsHint: "补回模型通过 skill 工具加载的 skill（含 run_code / PTC 里的加载）。关闭则只补用户调用的。默认开。",
-      reinjectSkillsMax: "最多重注入条数",
-      reinjectSkillsMaxHint: "每个会话最多补回多少条「不同的」skill（去重后计数）。超限时按：用户调用的优先、其中取最早；余下名额给模型加载的、取最新。0 = 不限。默认 0。",
+      reinjectSkillsHint: "在每个模型步骤开始前，把仍在效的 skill 正文（用户 /名称 调用、模型经 skill 工具或 PTC 加载的）自动补回上下文，免得长任务折叠后忘了它的内容。在输入框下方的账本里取消勾选，或在 fold 的 release 参数里点名，即释放该 skill：此后的折叠不再补回它，再被真实加载一次就会复活。关掉 = 不补。默认开。",
       reinjectSkillsBlocklist: "不重注入的 skill",
       reinjectSkillsBlocklistHint: "选中的 skill 折叠后一律不再补回。像 /bro 这种只作用当轮的一次性 skill，补回来会被模型误当成一次新指令、打断正在做的事——把它加进这里即可。名字精确匹配、不区分大小写；也支持手动输入列表里没有的名字。多选：从框的空白处或空着的搜索框里按住拖动可框选一片，Ctrl+点 加选或减选一个；搜索框空着时 Ctrl+A 全选、Backspace/Delete 删除选中、Ctrl+C / Ctrl+V 复制粘贴、Ctrl+Z 撤销、Ctrl+Shift+Z 重做；搜索框里有字时这些键都归输入框。",
       skillBlockSearch: "搜索 skill…",
@@ -274,28 +256,20 @@ window.__ModuleLoader__.load({
       statsSlims: "裁 {count}",
       statsSaved: "压 {tokens}",
       statsDetail: "折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）",
-      skillMuteTitle: "本会话技能补回白名单",
-      skillMuteCount: "{n} 条",
-      skillMuteEmpty: "本会话还没有用过 skill",
-      skillMuteFilter: "筛名字",
-      skillMuteNoMatch: "没有匹配的名字",
-      skillMuteAlready: "已在上下文",
-      skillMutePending: "待补回",
-      skillMuteSkipped: "本轮没轮到",
-      skillMuteBlocked: "已屏蔽",
-      skillMuteMuted: "已屏蔽 {n} 项",
-      skillMuteNone: "没有屏蔽任何 skill",
-      skillMuteReset: "全部恢复",
-      skillMuteDrop: "从列表移除 {name}（重新加载后会再出现；不删已在上下文的正文）",
-      skillMuteDropped: "已移除 {name}",
-      skillMuteUndo: "撤销",
-      skillMuteNote: "取消勾选则停止该技能的自动补回，重勾恢复；× 把该技能移出名单，若重新被用户或模型加载会再次出现",
-      skillMuteOff: "重注入已在设置里关闭",
-      skillMuteUnknown: "这个会话的名单暂时取不到，稍后再打开",
-      skillMuteWriteFailed: "这次没写进去，再点一次；一直不行多半是内核比插件旧（看输入框上方那条提示）",
-      skillMuteStrip: "折叠账本 · 点开看本会话的技能补回白名单",
-      skillMuteUser: "用户 /调用",
-      skillMuteModel: "模型加载",
+      skillLedgerTitle: "本会话 skill 账本",
+      skillLedgerCount: "{n} 条",
+      skillLedgerEmpty: "本会话还没有用过 skill",
+      skillLedgerFilter: "筛名字",
+      skillLedgerNoMatch: "没有匹配的名字",
+      skillLedgerAlready: "已在上下文",
+      skillLedgerPending: "待补回",
+      skillLedgerReleased: "已释放",
+      skillLedgerNote: "取消勾选即释放该 skill：此后的折叠不再补回它，再加载一次就会复活；重勾恢复补回。",
+      skillLedgerOff: "重注入已在设置里关闭",
+      skillLedgerStandDown: "本轮已到强制折叠线，补回先让一让",
+      skillLedgerUnknown: "这个会话的账本暂时取不到，稍后再打开",
+      skillLedgerWriteFailed: "这次没写进去，再点一次；一直不行多半是内核比插件旧（看输入框上方那条提示）",
+      skillLedgerStrip: "折叠账本 · 点开看本会话的 skill 账本",
       updateTitle: "更新与内核",
       updatePlugin: "插件版本",
       updateCheck: "检查更新",
@@ -426,13 +400,7 @@ window.__ModuleLoader__.load({
       storage: "Storage",
       skill: "Skill re-injection",
       reinjectSkills: "Re-inject skills after folding",
-      reinjectSkillsHint: "After every fold, splice back the skill bodies the fold just removed (skills the user invoked, or the model loaded) so a long task never forgets a procedure two folds later. It is sticky: once loaded, a skill stays present after every fold until the session ends or the count cap evicts it. Off = do not re-inject. Default on. Note: with all three switches on and the cap unlimited, a skill's body is fed to the summariser again on every fold - watch token cost on long sessions, or cap it with 'Max skills to re-inject'.",
-      reinjectUserSkills: "Re-inject user-invoked skills",
-      reinjectUserSkillsHint: "Splice back skills the user invoked with /name. Off leaves the model-loaded ones only. Default on.",
-      reinjectModelSkills: "Re-inject model-loaded skills",
-      reinjectModelSkillsHint: "Splice back skills the model loaded through the skill tool (including loads inside run_code / PTC). Off leaves the user-invoked ones only. Default on.",
-      reinjectSkillsMax: "Max skills to re-inject",
-      reinjectSkillsMaxHint: "How many distinct skills (counted after de-duplication) to keep per session. Over the cap: user-invoked first, earliest of those; the rest of the slots go to model-loaded, latest first. 0 = unlimited. Default 0.",
+      reinjectSkillsHint: "Before every model step, any skill still in effect (invoked by the user with /name, or loaded by the model through the skill tool or a PTC dispatch) whose body is not in context is appended back, so a long task never forgets a procedure after a fold. Untick it in the ledger below the composer, or name it in fold's release argument, to release it: folds stop re-attaching it until a fresh load brings it back. Off = do not re-attach. Default on.",
       reinjectSkillsBlocklist: "Skills never to re-inject",
       reinjectSkillsBlocklistHint: "Selected skills are never spliced back after a fold. A one-shot skill like /bro belongs to its turn; re-injected, the model reads it as a fresh instruction and stops what it was doing. Add such skills here. Names match exactly, case-insensitive; you can also type a name that is not in the list. Selecting several: drag across the empty space of the box or from the empty search box to band-select a run, Ctrl+click adds or removes one; with the search box empty, Ctrl+A selects all, Backspace/Delete removes the selected, Ctrl+C / Ctrl+V copy and paste, Ctrl+Z undoes and Ctrl+Shift+Z redoes; while the search box holds text those keys belong to the input box.",
       skillBlockSearch: "Search skills…",
@@ -566,28 +534,20 @@ window.__ModuleLoader__.load({
       statsSlims: "trim {count}",
       statsSaved: "saved {tokens}",
       statsDetail: "folds saved {fold} · trims saved {slim} · {segments} cuts ({lossy} lossy)",
-      skillMuteTitle: "Skill re-injection whitelist",
-      skillMuteCount: "{n}",
-      skillMuteEmpty: "No skill has been loaded in this session yet",
-      skillMuteFilter: "Filter names",
-      skillMuteNoMatch: "No name matches",
-      skillMuteAlready: "In context",
-      skillMutePending: "Next step",
-      skillMuteSkipped: "Not this round",
-      skillMuteBlocked: "Muted",
-      skillMuteMuted: "{n} muted",
-      skillMuteNone: "Nothing muted",
-      skillMuteReset: "Restore all",
-      skillMuteDrop: "Remove {name} from the list (reappears when loaded again; keeps any body already in context)",
-      skillMuteDropped: "Removed {name}",
-      skillMuteUndo: "Undo",
-      skillMuteNote: "Unticking stops auto re-injection for that skill and re-ticking restores it; × removes the skill from the list, and it reappears if you or the model load it again.",
-      skillMuteOff: "Re-injection is off in settings",
-      skillMuteUnknown: "This session's ledger is unavailable right now. Open it again in a moment.",
-      skillMuteWriteFailed: "That did not save. Try again; if it keeps failing the kernel is probably older than the plugin (see the line above the composer).",
-      skillMuteStrip: "Session ledger · open the skill re-injection whitelist for this session",
-      skillMuteUser: "Loaded by you",
-      skillMuteModel: "Loaded by the model",
+      skillLedgerTitle: "Skill ledger for this session",
+      skillLedgerCount: "{n}",
+      skillLedgerEmpty: "No skill has been loaded in this session yet",
+      skillLedgerFilter: "Filter names",
+      skillLedgerNoMatch: "No name matches",
+      skillLedgerAlready: "In context",
+      skillLedgerPending: "Next step",
+      skillLedgerReleased: "Released",
+      skillLedgerNote: "Unticking releases that skill: folds stop re-attaching it and a fresh load brings it back; re-ticking restores re-attachment.",
+      skillLedgerOff: "Re-injection is off in settings",
+      skillLedgerStandDown: "This step stands down: the window is at the fold threshold",
+      skillLedgerUnknown: "This session's ledger is unavailable right now. Open it again in a moment.",
+      skillLedgerWriteFailed: "That did not save. Try again; if it keeps failing the kernel is probably older than the plugin (see the line above the composer).",
+      skillLedgerStrip: "Session ledger · open the skill ledger for this session",
       updateTitle: "Updates and kernel",
       updatePlugin: "Plugin version",
       updateCheck: "Check for updates",
@@ -731,9 +691,6 @@ window.__ModuleLoader__.load({
         label: "skill",
         fields: [
           { key: "reinjectSkills", kind: "bool", default: true },
-          { key: "reinjectUserSkills", kind: "bool", default: true },
-          { key: "reinjectModelSkills", kind: "bool", default: true },
-          { key: "reinjectSkillsMax", kind: "number", default: "0", min: 0 },
           { key: "reinjectSkillsBlocklist", kind: "text", default: "" },
         ],
       },
@@ -2800,34 +2757,30 @@ window.__ModuleLoader__.load({
       stat: { display: "inline-flex", alignItems: "center", flex: "none", minWidth: 0, fontSize: "calc(var(--dsh-content-font-size-secondary, 13px) - 1px)", lineHeight: "calc(20px + var(--dsh-content-font-delta-secondary, 0px))", fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
       // The strip is also the panel's door: the reading keeps its words and its
       // colour, and only the pointer and the open state say it is one control now.
-      muteTrigger: { cursor: "pointer", padding: "0 4px", margin: "0 -4px", borderRadius: "4px", outline: "none" },
-      muteTriggerOpen: { color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)" },
+      ledgerTrigger: { cursor: "pointer", padding: "0 4px", margin: "0 -4px", borderRadius: "4px", outline: "none" },
+      ledgerTriggerOpen: { color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)" },
       // A floating card above the strip. Fixed, not absolute: the composer clips its
       // own overflow, so a panel drawn inside it would be cut off at the first row
-      // (see skillMuteSpot for the placement).
-      mutePanel: { position: "fixed", zIndex: 40, boxSizing: "border-box", display: "block", width: "362px", padding: "10px 0 0", fontFamily: "var(--dsw-font-family)", fontSize: "12px", lineHeight: "1.6", textAlign: "left", whiteSpace: "normal", color: "var(--dsw-alias-label-secondary)", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", boxShadow: "var(--dsw-shadow-lv2)" },
-      muteHead: { display: "flex", alignItems: "baseline", gap: "8px", padding: "0 12px 7px", color: "var(--dsw-alias-label-primary)" },
-      muteCount: { marginLeft: "auto", fontSize: "10px", color: "var(--dsw-alias-label-tertiary)" },
+      // (see skillLedgerSpot for the placement).
+      ledgerPanel: { position: "fixed", zIndex: 40, boxSizing: "border-box", display: "block", width: "362px", padding: "10px 0 0", fontFamily: "var(--dsw-font-family)", fontSize: "12px", lineHeight: "1.6", textAlign: "left", whiteSpace: "normal", color: "var(--dsw-alias-label-secondary)", background: "var(--dsw-alias-bg-layer-2)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "var(--dsw-radius-md)", boxShadow: "var(--dsw-shadow-lv2)" },
+      ledgerHead: { display: "flex", alignItems: "baseline", gap: "8px", padding: "0 12px 7px", color: "var(--dsw-alias-label-primary)" },
+      ledgerCount: { marginLeft: "auto", fontSize: "10px", color: "var(--dsw-alias-label-tertiary)" },
       // The panel's subtitle: the strip's old hover detail, now a quiet second line.
-      muteSubtitle: { padding: "0 12px 7px", fontSize: "10px", lineHeight: "1.5", color: "var(--dsw-alias-label-tertiary)" },
-      muteFilter: { padding: "0 12px 8px" },
-      muteInput: { boxSizing: "border-box", width: "100%", padding: "3px 8px", fontSize: "11px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "4px", outline: "none" },
+      ledgerSubtitle: { padding: "0 12px 7px", fontSize: "10px", lineHeight: "1.5", color: "var(--dsw-alias-label-tertiary)" },
+      ledgerFilter: { padding: "0 12px 8px" },
+      ledgerInput: { boxSizing: "border-box", width: "100%", padding: "3px 8px", fontSize: "11px", fontFamily: "var(--dsw-font-family)", color: "var(--dsw-alias-label-primary)", background: "var(--dsw-alias-bg-layer-1)", border: "1px solid var(--dsw-alias-border-l4)", borderRadius: "4px", outline: "none" },
       // A flex column of rows that each keep their own height, and the same reason the
       // settings picker gives: a grid whose auto rows shrink to an ellipsizing item's
       // content collapses a long list into slivers.
-      muteList: { display: "flex", flexDirection: "column", maxHeight: "216px", overflowY: "auto", borderTop: "1px solid var(--dsw-alias-border-l1)", borderBottom: "1px solid var(--dsw-alias-border-l1)" },
-      muteRow: { flex: "none", display: "flex", alignItems: "baseline", gap: "8px", padding: "5px 12px", cursor: "pointer" },
-      muteCheck: { flex: "none", width: "12px", height: "12px", margin: 0, position: "relative", top: "1px", accentColor: "var(--dsw-alias-state-business-primary)" },
-      // Only the name gives way when long: short names keep their width so the source
-      // label still sits right beside them, and long names ellipsize instead of pushing
-      // the state and × out of the fixed-width panel.
-      muteName: { minWidth: 0, flex: "0 1 auto", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--dsw-alias-label-primary)" },
-      muteSrc: { flex: "none", fontSize: "10px", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
-      muteState: { flex: "none", marginLeft: "auto", fontSize: "10px", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
-      muteDrop: { flex: "none", alignSelf: "center", padding: "0 2px", font: "inherit", fontSize: "13px", lineHeight: 1, cursor: "pointer", color: "var(--dsw-alias-label-tertiary)", background: "transparent", border: "none" },
-      muteEmptyText: { padding: "5px 12px", fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
-      muteFoot: { padding: "7px 12px 9px", fontSize: "10px", lineHeight: "1.7", color: "var(--dsw-alias-label-tertiary)" },
-      muteReset: { padding: 0, font: "inherit", cursor: "pointer", color: "var(--dsw-alias-state-business-primary)", background: "transparent", border: "none", textDecoration: "underline", textUnderlineOffset: "2px" },
+      ledgerList: { display: "flex", flexDirection: "column", maxHeight: "216px", overflowY: "auto", borderTop: "1px solid var(--dsw-alias-border-l1)", borderBottom: "1px solid var(--dsw-alias-border-l1)" },
+      ledgerRow: { flex: "none", display: "flex", alignItems: "baseline", gap: "8px", padding: "5px 12px", cursor: "pointer" },
+      ledgerCheck: { flex: "none", width: "12px", height: "12px", margin: 0, position: "relative", top: "1px", accentColor: "var(--dsw-alias-state-business-primary)" },
+      // Only the name gives way when long: the state word sits at the far right of
+      // every row, and a long name ellipsizes instead of pushing it out.
+      ledgerName: { minWidth: 0, flex: "0 1 auto", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--dsw-alias-label-primary)" },
+      ledgerState: { flex: "none", marginLeft: "auto", fontSize: "10px", whiteSpace: "nowrap", color: "var(--dsw-alias-label-tertiary)" },
+      ledgerEmptyText: { padding: "5px 12px", fontSize: "11px", color: "var(--dsw-alias-label-tertiary)" },
+      ledgerFoot: { padding: "7px 12px 9px", fontSize: "10px", lineHeight: "1.7", color: "var(--dsw-alias-label-tertiary)" },
     };
 
     /**
@@ -3641,35 +3594,35 @@ window.__ModuleLoader__.load({
     }
 
     // ------------------------------------------------- the skill ledger's panel
-    // The strip's door: one floating card listing every skill this Session's folds
-    // have taken away, with a checkbox per row. The rows and their state words come
-    // from the same judgement the step uses (skill-reinject's plan), so a box that is
-    // ticked means exactly "the next fold after this one will put it back".
+    // The strip's door: one floating card listing every skill this Session has
+    // loaded, with a checkbox per row. The rows and their state words come from the
+    // same judgement the step uses (skill-reinject's plan), so a ticked box means
+    // exactly "this skill is in effect and will be re-attached when its body leaves
+    // the context".
 
-    const SKILL_MUTE_WIDTH = 362;
-    const SKILL_MUTE_EDGE = 8;
-    const SKILL_MUTE_GAP = 8;
+    const SKILL_LEDGER_WIDTH = 362;
+    const SKILL_LEDGER_EDGE = 8;
+    const SKILL_LEDGER_GAP = 8;
     // Past a dozen rows the panel scrolls instead of growing, and a filter earns its
     // line: a column of names is what a person scans, and 60 names is not a column.
-    const SKILL_MUTE_FILTER_FROM = 12;
+    const SKILL_LEDGER_FILTER_FROM = 12;
 
     /** The plan out of Remote's {ok, value} envelope; a failure is null, never a guess. */
-    function mutePlanOf(answer) {
+    function skillPlanOf(answer) {
       if (!answer || answer.ok !== true) return null;
       const value = answer.value;
       return value && typeof value === "object" && Array.isArray(value.rows) ? value : null;
     }
 
-    /** The short word a row carries: what the next step does with this skill. */
-    function skillMuteStateLabel(state, t) {
-      if (state === "blocked") return t("skillMuteBlocked");
-      if (state === "already") return t("skillMuteAlready");
-      if (state === "pending") return t("skillMutePending");
-      return t("skillMuteSkipped");
+    /** The short word a row carries: in context, next step, or released. */
+    function skillLedgerStateLabel(state, t) {
+      if (state === "released") return t("skillLedgerReleased");
+      if (state === "already") return t("skillLedgerAlready");
+      return t("skillLedgerPending");
     }
 
     /** The rows a query leaves: a case-insensitive substring of the name, order kept. */
-    function skillMuteRows(rows, query) {
+    function skillLedgerRows(rows, query) {
       const list = Array.isArray(rows) ? rows : [];
       const needle = String(query == null ? "" : query).trim().toLowerCase();
       if (!needle) return list;
@@ -3685,15 +3638,15 @@ window.__ModuleLoader__.load({
      * room below. 'height' is 0 on the first paint (nothing measured yet), which puts
      * the card just above the strip until its own height is known.
      */
-    function skillMuteSpot(rect, height, width) {
+    function skillLedgerSpot(rect, height, width) {
       const box = rect || {};
       const page = Number(width) > 0 ? Number(width) : 0;
       const tall = Number(height) > 0 ? Number(height) : 0;
-      const wantLeft = (Number(box.left) || 0) - SKILL_MUTE_EDGE;
+      const wantLeft = (Number(box.left) || 0) - SKILL_LEDGER_EDGE;
       const left = page > 0
-        ? Math.max(SKILL_MUTE_EDGE, Math.min(wantLeft, page - SKILL_MUTE_WIDTH - SKILL_MUTE_EDGE))
-        : Math.max(SKILL_MUTE_EDGE, wantLeft);
-      return { left, top: Math.max(SKILL_MUTE_EDGE, (Number(box.top) || 0) - tall - SKILL_MUTE_GAP) };
+        ? Math.max(SKILL_LEDGER_EDGE, Math.min(wantLeft, page - SKILL_LEDGER_WIDTH - SKILL_LEDGER_EDGE))
+        : Math.max(SKILL_LEDGER_EDGE, wantLeft);
+      return { left, top: Math.max(SKILL_LEDGER_EDGE, (Number(box.top) || 0) - tall - SKILL_LEDGER_GAP) };
     }
 
     /**
@@ -3718,10 +3671,7 @@ window.__ModuleLoader__.load({
       const sessionId = typeof props.sessionId === "string" ? props.sessionId : "";
       const latest = typeof props.latest === "function" ? props.latest : null;
       const planRead = typeof props.plan === "function" ? props.plan : null;
-      const writeMute = typeof props.mute === "function" ? props.mute : null;
-      const resetMutes = typeof props.clear === "function" ? props.clear : null;
-      const writeDrop = typeof props.drop === "function" ? props.drop : null;
-      const writeUndo = typeof props.undrop === "function" ? props.undrop : null;
+      const writeRelease = typeof props.release === "function" ? props.release : null;
       const running = typeof props.useSession === "function" ? props.useSession(selectRunning) : false;
       const [record, setRecord] = React.useState(null);
       const [open, setOpen] = React.useState(false);
@@ -3732,8 +3682,6 @@ window.__ModuleLoader__.load({
       // A write that answered nothing is not a quiet "no change": say so, or the box
       // bounces back with no explanation and the control looks broken again.
       const [writeFailed, setWriteFailed] = React.useState(false);
-      const [undoDrop, setUndoDrop] = React.useState(null);
-      const [dropHover, setDropHover] = React.useState(null);
       const trigger = React.useRef(null);
       const card = React.useRef(null);
       // The Session this paint belongs to, updated every render: a plan answer that
@@ -3762,9 +3710,8 @@ window.__ModuleLoader__.load({
       }, []);
       // A switched-to Session never inherits the previous one's counters, its ledger,
       // or a panel left open over it.
-      React.useEffect(() => { writeSeq.current += 1; setRecord(null); setLedger(null); setOpen(false); setQuery(""); setUndoDrop(null); }, [sessionId]);
-      // Undo lives only while this panel stays open on this Session.
-      React.useEffect(() => { if (!open) { writeSeq.current += 1; setUndoDrop(null); setDropHover(null); } }, [open]);
+      React.useEffect(() => { writeSeq.current += 1; setRecord(null); setLedger(null); setOpen(false); setQuery(""); }, [sessionId]);
+      React.useEffect(() => { if (!open) writeSeq.current += 1; }, [open]);
       useRemotePoll({
         read: latest,
         onTable: (table) => setRecord(statsOf(table, sessionId)),
@@ -3789,7 +3736,7 @@ window.__ModuleLoader__.load({
         // must say it could not read, never leave a titled shell with no words in it.
         // A list already on screen stays, so a failed re-read never erases it.
         if (answer) setLedger(answer);
-        else setLedger((was) => was || { session: want, enabled: false, cap: 0, muted: 0, rows: [], unknown: true });
+        else setLedger((was) => was || { session: want, enabled: false, standDown: false, rows: [], unknown: true });
       };
       // Above the strip, or pinned to the viewport edge when the strip is low. The
       // height is only known after the card is laid out, so this runs again whenever
@@ -3799,7 +3746,7 @@ window.__ModuleLoader__.load({
         const place = () => {
           const node = trigger.current;
           if (!node || typeof node.getBoundingClientRect !== "function") return;
-          const next = skillMuteSpot(node.getBoundingClientRect(), card.current ? card.current.offsetHeight : 0, pageWidth());
+          const next = skillLedgerSpot(node.getBoundingClientRect(), card.current ? card.current.offsetHeight : 0, pageWidth());
           setSpot((was) => (was && was.left === next.left && was.top === next.top ? was : next));
         };
         place();
@@ -3834,21 +3781,18 @@ window.__ModuleLoader__.load({
         // names for a frame while the fresh plan is on its way.
         setLedger(null);
         setWriteFailed(false);
-        setUndoDrop(null);
         setOpen(true);
         setQuery("");
         readPlan();
       };
-      // `muted` is the store's word, not the checkbox's: a ticked box means "still
-      // re-injected", so it is `muted = !checked`. Passing the checkbox value straight
-      // through once sent false for an untick - "stop muting" to a skill that was never
-      // muted - which changed nothing and read as a dead control.
-      const toggleRow = async (name, muted) => {
-        if (!writeMute) return;
+      // `released` is the store's word, not the checkbox's: a ticked box means "keep
+      // re-attaching", so it is `released = !checked`.
+      const toggleRow = async (name, released) => {
+        if (!writeRelease) return;
         const want = sessionId;
         const token = (writeSeq.current += 1);
         let answer = null;
-        try { answer = await writeMute(want, name, muted === true); } catch (error) { answer = null; }
+        try { answer = await writeRelease(want, name, released === true); } catch (error) { answer = null; }
         // The write answers with the whole fresh plan: repaint from it, so a box on
         // screen can never disagree with what the store now holds. A late answer for a
         // Session the reader already left is discarded.
@@ -3856,54 +3800,12 @@ window.__ModuleLoader__.load({
         setWriteFailed(!answer);
         if (answer) setLedger(answer);
       };
-      // Drop removes the row from the list only (the body's surface copy is untouched);
-      // undo restores that one drop with the mute state it had before the click.
-      const dropRow = async (name, wasMuted) => {
-        if (!writeDrop) return;
-        const want = sessionId;
-        const token = (writeSeq.current += 1);
-        let answer = null;
-        try { answer = await writeDrop(want, name); } catch (error) { answer = null; }
-        if (token !== writeSeq.current || currentSession.current !== want) return;
-        setWriteFailed(!answer);
-        if (answer) {
-          setLedger(answer);
-          // Offer undo only when the row really left the server's plan: never claim a removal it still shows.
-          const stillThere = Array.isArray(answer.rows) && answer.rows.some((row) => row && row.name === name);
-          setUndoDrop(answer.unknown || stillThere ? null : { name, wasMuted: wasMuted === true });
-        }
-      };
-      const undoLastDrop = async () => {
-        if (!undoDrop || !writeUndo) return;
-        const want = sessionId;
-        const token = (writeSeq.current += 1);
-        const item = undoDrop;
-        let answer = null;
-        try { answer = await writeUndo(want, item.name, item.wasMuted === true); } catch (error) { answer = null; }
-        if (token !== writeSeq.current || currentSession.current !== want) return;
-        const landed = Boolean(answer && !answer.unknown);
-        setWriteFailed(!landed);
-        // A failed or unreachable undo leaves the server state unconfirmed, so both
-        // the old list and its offer stay; only a landed undo spends the offer.
-        if (landed) { setLedger(answer); setUndoDrop(null); }
-      };
-      const restoreAll = async () => {
-        if (!resetMutes) return;
-        const want = sessionId;
-        const token = (writeSeq.current += 1);
-        let answer = null;
-        try { answer = await resetMutes(want); } catch (error) { answer = null; }
-        if (token !== writeSeq.current || currentSession.current !== want) return;
-        setWriteFailed(!answer);
-        if (answer) setLedger(answer);
-      };
       const rows = ledger ? ledger.rows : [];
-      const shown = skillMuteRows(rows, query);
-      const mutedCount = Number(ledger && ledger.muted) || 0;
-      const filtering = rows.length > SKILL_MUTE_FILTER_FROM;
+      const shown = skillLedgerRows(rows, query);
+      const filtering = rows.length > SKILL_LEDGER_FILTER_FROM;
       const unknown = Boolean(ledger && ledger.unknown === true);
-      // A ledger marked unreachable must not be painted as "the switch is off" or "nothing
-      // folded". `unknown` carries that distinction from the service's empty plan.
+      // A ledger marked unreachable must not be painted as "the switch is off" or "no
+      // skill loaded". `unknown` carries that distinction from the service's empty plan.
       const view = statsLine(record, t);
       // The strip is the panel's only door, so it stays whenever the page has
       // room for it. With nothing yet to say it is the bare caret alone.
@@ -3911,96 +3813,73 @@ window.__ModuleLoader__.load({
       const card0 = !open ? null : h("div", {
         ref: card,
         role: "dialog",
-        "aria-label": t("skillMuteTitle"),
-        "data-adgc-skill-mute": "",
+        "aria-label": t("skillLedgerTitle"),
+        "data-adgc-skill-ledger": "",
         // Laid out but invisible for the first measurement: the card's own height is
         // only known after it exists, and it is what says whether it fits above the
         // strip. A flash at the corner would be worse than one hidden frame.
         style: spot
-          ? Object.assign({}, n.mutePanel, { left: spot.left + "px", top: spot.top + "px" })
-          : Object.assign({}, n.mutePanel, { left: "0px", top: "0px", visibility: "hidden" }),
+          ? Object.assign({}, n.ledgerPanel, { left: spot.left + "px", top: spot.top + "px" })
+          : Object.assign({}, n.ledgerPanel, { left: "0px", top: "0px", visibility: "hidden" }),
       },
-        h("div", { style: n.muteHead },
-          h("span", {}, t("skillMuteTitle")),
+        h("div", { style: n.ledgerHead },
+          h("span", {}, t("skillLedgerTitle")),
           // The head count is a claim about a real list, so an unreachable ledger shows none.
-          ledger && !unknown ? h("small", { style: n.muteCount }, t("skillMuteCount").replace("{n}", String(rows.length))) : null),
+          ledger && !unknown ? h("small", { style: n.ledgerCount }, t("skillLedgerCount").replace("{n}", String(rows.length))) : null),
         // The strip shows only 折/裁/压; the detail it once put on hover (folds saved,
         // trims saved, cut segments) gets its home back as a small secondary subtitle.
-        view ? h("div", { style: n.muteSubtitle }, view.title) : null,
-        filtering ? h("div", { style: n.muteFilter },
+        view ? h("div", { style: n.ledgerSubtitle }, view.title) : null,
+        filtering ? h("div", { style: n.ledgerFilter },
           h("input", {
             type: "search",
             value: query,
             spellCheck: false,
             autoComplete: "off",
-            style: n.muteInput,
-            placeholder: t("skillMuteFilter"),
-            "aria-label": t("skillMuteFilter"),
+            style: n.ledgerInput,
+            placeholder: t("skillLedgerFilter"),
+            "aria-label": t("skillLedgerFilter"),
             onChange: (event) => setQuery(event && event.target ? event.target.value : ""),
           })) : null,
-        // No answer yet (or the read failed): say nothing rather than "nothing folded
-        // away", which would be a claim the panel cannot make. The old list stays up
-        // through a failed write too, so a mute that did not land is never drawn as if
-        // it had. A ledger marked unreachable says so in one neutral line instead of the
-        // empty line, and never pretends the switch is off or that nothing was folded.
+        // No answer yet (or the read failed): say nothing rather than "nothing loaded",
+        // which would be a claim the panel cannot make. The old list stays up through a
+        // failed write too, so a release that did not land is never drawn as if it had.
+        // A ledger marked unreachable says so in one neutral line instead of the empty
+        // line, and never pretends the switch is off or that nothing was loaded.
         !ledger ? null : unknown
-          ? h("div", { style: n.muteEmptyText }, t("skillMuteUnknown"))
-          : h("div", { style: n.muteList },
+          ? h("div", { style: n.ledgerEmptyText }, t("skillLedgerUnknown"))
+          : h("div", { style: n.ledgerList },
           shown.length === 0
-            ? h("div", { style: n.muteEmptyText }, rows.length === 0 ? t("skillMuteEmpty") : t("skillMuteNoMatch"))
+            ? h("div", { style: n.ledgerEmptyText }, rows.length === 0 ? t("skillLedgerEmpty") : t("skillLedgerNoMatch"))
             : shown.map((row) => h("div", {
                 key: row.name,
-                style: n.muteRow,
+                style: n.ledgerRow,
                 onClick: (event) => {
                   const target = event && event.target;
                   if (target && target.tagName === "INPUT") return;
-                  toggleRow(row.name, row.state !== "blocked");
+                  toggleRow(row.name, row.state !== "released");
                 },
               },
               h("input", {
                 type: "checkbox",
-                checked: row.state !== "blocked",
-                style: n.muteCheck,
+                checked: row.state !== "released",
+                style: n.ledgerCheck,
                 "aria-label": row.name,
                 onClick: (event) => { if (event && typeof event.stopPropagation === "function") event.stopPropagation(); },
                 onChange: (event) => toggleRow(row.name, !Boolean(event && event.target && event.target.checked)),
               }),
-              h("span", { style: n.muteName, title: row.name }, row.name),
-              h("span", { style: n.muteSrc }, row.category === "user" ? t("skillMuteUser") : t("skillMuteModel")),
+              h("span", { style: n.ledgerName, title: row.name }, row.name),
               h("span", {
-                style: Object.assign({}, n.muteState, row.state === "blocked"
+                style: Object.assign({}, n.ledgerState, row.state === "released"
                   ? { color: "var(--dsw-alias-state-warn-primary)" }
                   : row.state === "already" ? { color: "var(--dsw-alias-state-success-primary)" } : {}),
-              }, skillMuteStateLabel(row.state, t)),
-              h("button", {
-                type: "button",
-                style: Object.assign({}, n.muteDrop, dropHover === row.name ? { color: "var(--dsw-alias-label-primary)" } : {}),
-                title: t("skillMuteDrop").replace("{name}", row.name),
-                "aria-label": t("skillMuteDrop").replace("{name}", row.name),
-                "data-adgc-skill-drop": row.name,
-                onMouseEnter: () => setDropHover(row.name),
-                onMouseLeave: () => setDropHover((was) => (was === row.name ? null : was)),
-                onClick: (event) => {
-                  if (event && typeof event.stopPropagation === "function") event.stopPropagation();
-                  if (event && typeof event.preventDefault === "function") event.preventDefault();
-                  dropRow(row.name, row.state === "blocked");
-                },
-              }, "×")))),
-        // The footer is all claims about a real list (counts, note, the settings switch-off
-        // line); an unreachable ledger backs none of them, so it is omitted.
-        !ledger || unknown ? null : h("div", { style: n.muteFoot },
-          writeFailed ? h("span", { style: { color: "var(--dsw-alias-state-warn-primary)" } }, t("skillMuteWriteFailed"), h("br", null)) : null,
-          undoDrop && writeUndo ? h("span", {},
-            t("skillMuteDropped").replace("{name}", undoDrop.name), " · ",
-            h("button", { type: "button", style: n.muteReset, onClick: undoLastDrop }, t("skillMuteUndo")),
-            h("br", null)) : null,
-          mutedCount > 0
-            ? h("span", {}, t("skillMuteMuted").replace("{n}", String(mutedCount)), " · ",
-              h("button", { type: "button", style: n.muteReset, onClick: restoreAll }, t("skillMuteReset")))
-            : h("span", {}, t("skillMuteNone")),
-          h("br", null),
-          h("span", {}, t("skillMuteNote")),
-          ledger && ledger.enabled === false ? h("span", {}, h("br", null), t("skillMuteOff")) : null));
+              }, skillLedgerStateLabel(row.state, t))))),
+        // The footer is all claims about a real list (note, the global switch-off and
+        // stand-down lines); an unreachable ledger backs none of them, so it is omitted.
+        !ledger || unknown ? null : h("div", { style: n.ledgerFoot },
+          writeFailed ? h("span", { style: { color: "var(--dsw-alias-state-warn-primary)" } }, t("skillLedgerWriteFailed"), h("br", null)) : null,
+          h("span", {}, t("skillLedgerNote")),
+          ledger && ledger.enabled === false ? h("span", {}, h("br", null), t("skillLedgerOff")) : null,
+          ledger && ledger.standDown === true ? h("span", {}, h("br", null), t("skillLedgerStandDown")) : null));
       // Nowhere to say it, or no Session to open it for. The panel goes with the
       // strip: this Session's ledger has no other door.
       if (!sessionId || !fits) return null;
@@ -4014,15 +3893,15 @@ window.__ModuleLoader__.load({
         // The hover title says what the click does; the panel itself carries the
         // numbers a reader came for. A bare caret has no words to name it, so the
         // same sentence is its accessible name until the words are there.
-        title: t("skillMuteStrip"),
-        "aria-label": view ? undefined : t("skillMuteStrip"),
-        style: Object.assign({}, n.stat, n.muteTrigger, open ? n.muteTriggerOpen : hover ? { background: ROW_HOVER_BG } : {}),
+        title: t("skillLedgerStrip"),
+        "aria-label": view ? undefined : t("skillLedgerStrip"),
+        style: Object.assign({}, n.stat, n.ledgerTrigger, open ? n.ledgerTriggerOpen : hover ? { background: ROW_HOVER_BG } : {}),
         onMouseEnter: () => setHover(true),
         onMouseLeave: () => setHover(false),
         onClick: (event) => {
           const target = event && event.target;
-          // A click that came out of the card is the card's (a checkbox, the reset,
-          // the filter) and must not also close the thing it lives in.
+          // A click that came out of the card is the card's (a checkbox, the filter)
+          // and must not also close the thing it lives in.
           if (card.current && target && typeof card.current.contains === "function" && card.current.contains(target)) return;
           if (open) setOpen(false);
           else openPanel();
@@ -4241,11 +4120,11 @@ window.__ModuleLoader__.load({
       // The session ledger in the composer's statistics row: after the usage pill
       // (order 1), before the context ring the bar appends after this list.
       ctx.effect(
-        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: seats.adgcStats.latest, plan: seats.adgcSkillMute.plan, mute: seats.adgcSkillMute.mute, clear: seats.adgcSkillMute.clear, drop: seats.adgcSkillMute.drop, undrop: seats.adgcSkillMute.undrop }) }, SessionStatsDock))),
+        () => ctx.slots.inject("conversation.composer.dock", track("conversation.composer.dock#adgc-stats", () => ctx.slots.register({ name: "conversation.composer.dock", id: "adgc-stats", order: 2, locale: NS, inject: () => ({ latest: seats.adgcStats.latest, plan: seats.adgcSkillRelease.plan, release: seats.adgcSkillRelease.release }) }, SessionStatsDock))),
         "dsh-adg-compact: session stats dock");
     }
 
     // FIELDS is exported for the tests: the form and the schema must agree.
-    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, REMOTE_SEATS, createRemoteSeat, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, mutePlanOf, skillMuteRows, skillMuteStateLabel, skillMuteSpot, SKILL_MUTE_WIDTH, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, blocklistApply, blocklistImport, blocklistExport, blocklistShortcut, blocklistBandHits, BLOCKLIST_UNDO_MAX, useSkillCatalog };
+    return { NS, apply, inject, FIELDS, REMOTE_CONTRIBUTION, REMOTE_SEATS, createRemoteSeat, describeNews, cacheRate, fmtTokens, fmtSaved, newsTableOf, statsTableOf, statsOf, statsLine, statsRowFits, createNewsState, newsNext, FoldNewsView, FoldNewsDock, KernelBannerView, KernelDock, KERNEL_POLL_MS, KERNEL_DONE_MS, kernelGap, kernelLine, kernelBannerView, coreReasonText, kernelInstallFailure, kernelInstalledText, SessionStatsDock, skillPlanOf, skillLedgerRows, skillLedgerStateLabel, skillLedgerSpot, SKILL_LEDGER_WIDTH, CleanupCard, cleanupResultText, kernelView, shortPath, modelOptions, ModelField, filterRows, catalogSource, HealthCard, HealthDock, HealthAlertView, healthRows, healthAlert, healthAlertView, HEALTH_POLL_MS, rowClickLands, idleTableOf, idleWarningOf, idleWarningView, IdleWarningDock, SkillBlocklistField, splitBlocklistNames, skillBlockRows, orderBlockRows, skillSourceLabel, blocklistKey, blocklistBackspace, blocklistApply, blocklistImport, blocklistExport, blocklistShortcut, blocklistBandHits, BLOCKLIST_UNDO_MAX, useSkillCatalog };
   },
 });

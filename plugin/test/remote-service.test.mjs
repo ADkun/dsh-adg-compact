@@ -8,7 +8,7 @@ import { STATS_SERVICE_KEY, createSessionStats, registerStatsService } from '../
 import { CLEANUP_SERVICE_KEY, registerCleanupService } from '../lib/cleanup-service.mjs'
 import { SKILLS_SERVICE_KEY, registerSkillsService } from '../lib/skills-service.mjs'
 import { IDLE_SERVICE_KEY, createIdleWarnings, registerIdleService } from '../lib/idle-warning.mjs'
-import { SKILL_MUTE_SERVICE_KEY, registerSkillMuteService } from '../lib/skill-mute.mjs'
+import { SKILL_RELEASE_SERVICE_KEY, registerSkillReleaseService } from '../lib/skill-release.mjs'
 import { UPDATE_SERVICE_KEY, registerUpdateService } from '../lib/update-service.mjs'
 import { HEALTH_SERVICE_KEY } from '../lib/health.mjs'
 import { registerHealthService } from '../lib/health-service.mjs'
@@ -82,7 +82,7 @@ test('every converted service registers the wire methods the client mounts', () 
     { name: 'health', register: registerHealthService, key: HEALTH_SERVICE_KEY, methods: ['snapshot', 'refresh'], options: { health: {}, packageDir: process.cwd(), reportPath: '' } },
     { name: 'idle', register: registerIdleService, key: IDLE_SERVICE_KEY, methods: ['latest', 'dismiss'], options: { warnings: createIdleWarnings() } },
     { name: 'skills', register: registerSkillsService, key: SKILLS_SERVICE_KEY, methods: ['list'], options: { read: async () => ({ skills: [] }) } },
-    { name: 'skill-mute', register: registerSkillMuteService, key: SKILL_MUTE_SERVICE_KEY, methods: ['plan', 'mute', 'clear', 'drop', 'undrop'], options: { sessions: new Map(), mutes: { rules: async () => ({ muted: new Set(), dropped: new Map() }), set: async () => {}, clear: async () => {} }, plan: async () => ({ rows: [] }) } },
+    { name: 'skill-release', register: registerSkillReleaseService, key: SKILL_RELEASE_SERVICE_KEY, methods: ['plan', 'release'], options: { sessions: new Map(), releases: { rules: async () => ({ released: new Map() }), set: async () => true }, plan: async () => ({ rows: [] }) } },
   ]
   for (const item of cases) {
     const provided = {}
@@ -110,7 +110,7 @@ test('defineRemoteService reports a throwing or empty build instead of letting i
 test('every Remote service module is written through the one seam', () => {
   const files = [
     'health-service.mjs', 'update-service.mjs', 'news-service.mjs', 'stats-service.mjs',
-    'cleanup-service.mjs', 'skills-service.mjs', 'idle-warning.mjs', 'skill-mute.mjs',
+  'cleanup-service.mjs', 'skills-service.mjs', 'idle-warning.mjs', 'skill-release.mjs',
   ]
   for (const file of files) {
     const source = readFileSync(new URL('../lib/' + file, import.meta.url), 'utf8')

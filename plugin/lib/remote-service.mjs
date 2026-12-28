@@ -20,7 +20,7 @@ function messageOf(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** adgcSkillMute -> "skill mute", adgcHealth -> "health"; only for the log line. */
+/** adgcSkillRelease -> "skill release", adgcHealth -> "health"; only for the log line. */
 function labelOf(key) {
   return String(key).replace(/^adgc/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
 }

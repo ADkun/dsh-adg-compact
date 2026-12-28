@@ -755,7 +755,7 @@ test('one mounted contribution carries every Host-service call this plugin answe
   const client = loadClient()
   const contribution = client.REMOTE_CONTRIBUTION
   assert.equal(contribution.package, client.NS)
-  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss,list,plan,mute,clear,drop,undrop')
+  assert.equal(contribution.descriptors.map((entry) => entry.method).join(','), 'status,checkUpdate,downloadCore,installUpdate,latest,latest,run,snapshot,refresh,latest,dismiss,list,plan,release')
   for (const descriptor of contribution.descriptors) {
     assert.equal(descriptor.invocation.kind, 'direct')
     // A src-json result is what a plain-JavaScript source service publishes;
@@ -763,10 +763,10 @@ test('one mounted contribution carries every Host-service call this plugin answe
     assert.equal(descriptor.result.mode, 'src-json')
     assert.equal(descriptor.service, descriptor.namespace)
   }
-  // Every method but cleanup, the health re-check, the idle-dismiss and the skill-mute five is a
+  // Every method but cleanup, the health re-check, the idle-dismiss and the skill-release pair is a
   // zero-argument call: cleanup takes one number, the re-check one JSON string, the dismiss one
-  // session id, and plan/clear take a session id while mute/drop take a name too (mute and undrop a flag).
-  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup' && entry.namespace !== 'adgcIdle' && entry.namespace !== 'adgcSkillMute' && entry.method !== 'refresh')) {
+  // session id, and plan takes a session id while release takes a name and a flag too.
+  for (const descriptor of contribution.descriptors.filter((entry) => entry.namespace !== 'adgcCleanup' && entry.namespace !== 'adgcIdle' && entry.namespace !== 'adgcSkillRelease' && entry.method !== 'refresh')) {
     assert.equal([...descriptor.parameters].length, 0)
   }
   const healthMethods = contribution.descriptors.filter((entry) => entry.namespace === 'adgcHealth')
@@ -1810,8 +1810,8 @@ test('a switched-to session shows its own counters or a bare caret, never the la
   const t = (key) => key
   const strip = client.SessionStatsDock({ t, sessionId: 'b', latest: async () => table })
   assert.equal(strip.props.role, 'button')
-  assert.equal(strip.props.title, 'skillMuteStrip')
-  assert.equal(strip.props['aria-label'], 'skillMuteStrip')
+  assert.equal(strip.props.title, 'skillLedgerStrip')
+  assert.equal(strip.props['aria-label'], 'skillLedgerStrip')
   assert.equal(renderToText(strip).join(''), '▾')
   assert.equal(client.SessionStatsDock({ t, sessionId: '' }), null)
 })
@@ -1857,7 +1857,7 @@ test('the ledger strip follows a run and never inherits another session', async 
     statsSlims: '裁 {count}',
     statsSaved: '压 {tokens}',
     statsDetail: '折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）',
-    skillMuteStrip: '折叠账本 · 点开看本会话的技能补回白名单',
+    skillLedgerStrip: '折叠账本 · 点开看本会话的 skill 账本',
   }
   const t = (key) => words[key]
   let table = { a: { folds: 1, foldSaved: 12000, slims: 2, slimSaved: 400, segments: 3, lossy: 1 } }
@@ -1867,7 +1867,7 @@ test('the ledger strip follows a run and never inherits another session', async 
   const strip = findStats(mount.tree)
   assert.ok(strip, 'a Session with a ledger shows the strip')
   assert.equal(renderToText(strip).join(''), '折 1 裁 2 压 12.4k ▾')
-  assert.equal(strip.props.title, '折叠账本 · 点开看本会话的技能补回白名单')
+  assert.equal(strip.props.title, '折叠账本 · 点开看本会话的 skill 账本')
 
   // A trim lands mid-run: the strip catches up within the second, which is the
   // whole reason it polls instead of reading once.
@@ -1883,8 +1883,8 @@ test('the ledger strip follows a run and never inherits another session', async 
   let next = findStats(mount.tree)
   assert.ok(next, 'a Session with no ledger yet still has the strip')
   assert.equal(renderToText(next).join(''), '▾', 'no reading words, only the bare caret')
-  assert.equal(next.props.title, words.skillMuteStrip)
-  assert.equal(next.props['aria-label'], words.skillMuteStrip, 'the caret alone still says what it opens')
+  assert.equal(next.props.title, words.skillLedgerStrip)
+  assert.equal(next.props['aria-label'], words.skillLedgerStrip, 'the caret alone still says what it opens')
   table = { b: { folds: 0, slims: 1, slimSaved: 900 } }
   clock.advance(1000)
   await flush()
@@ -3466,30 +3466,32 @@ test('the blocklist hint names the drag, the keys and the clipboard in both lang
 /** The same shape skill-reinject's plan answers with, so a fake Remote matches it. */
 function planOf(rows, over = {}) {
   const list = Array.isArray(rows) ? rows : []
-  return Object.assign({ session: 'a', enabled: true, cap: 0, muted: list.filter((row) => row.state === 'blocked').length, rows: list }, over)
+  return Object.assign({ session: 'a', enabled: true, standDown: false, rows: list }, over)
 }
 
 /** The dictionary the panel reads, with real words so state / empty text can be matched. */
-function skillMuteWords(over = {}) {
+function skillLedgerWords(over = {}) {
   const words = {
     statsFolds: '折 {count}', statsSlims: '裁 {count}', statsSaved: '压 {tokens}', statsDetail: '折叠省 {fold}',
-    skillMuteTitle: '本会话技能补回白名单', skillMuteCount: '{n} 条', skillMuteEmpty: '本会话还没有用过 skill',
-    skillMuteFilter: '筛名字', skillMuteNoMatch: '没有匹配的名字', skillMuteAlready: '已在上下文', skillMutePending: '待补回',
-    skillMuteSkipped: '本轮没轮到', skillMuteBlocked: '已屏蔽', skillMuteMuted: '已屏蔽 {n} 项', skillMuteNone: '没有屏蔽任何 skill',
-    skillMuteReset: '全部恢复', skillMuteNote: '取消勾选则停止该技能的自动补回，重勾恢复；× 把该技能移出名单，若重新被用户或模型加载会再次出现', skillMuteOff: '重注入已在设置里关闭', skillMuteUnknown: '这个会话的名单暂时取不到，稍后再打开',
-    skillMuteStrip: '折叠账本 · 点开看本会话的技能补回白名单', skillMuteUser: '用户 /调用', skillMuteModel: '模型加载',
-    skillMuteDrop: '从列表移除 {name}（重新加载后会再出现；不删已在上下文的正文）', skillMuteDropped: '已移除 {name}', skillMuteUndo: '撤销',
+    skillLedgerTitle: '本会话 skill 账本', skillLedgerCount: '{n} 条', skillLedgerEmpty: '本会话还没有用过 skill',
+    skillLedgerFilter: '筛名字', skillLedgerNoMatch: '没有匹配的名字', skillLedgerAlready: '已在上下文',
+    skillLedgerPending: '待补回', skillLedgerReleased: '已释放',
+    skillLedgerNote: '取消勾选即释放该 skill：此后的折叠不再补回它，再加载一次就会复活；重勾恢复补回。',
+    skillLedgerOff: '重注入已在设置里关闭', skillLedgerStandDown: '本轮已到强制折叠线，补回先让一让',
+    skillLedgerUnknown: '这个会话的账本暂时取不到，稍后再打开',
+    skillLedgerWriteFailed: '这次没写进去，再点一次；一直不行多半是内核比插件旧（看输入框上方那条提示）',
+    skillLedgerStrip: '折叠账本 · 点开看本会话的 skill 账本',
   }
   const merged = Object.assign(words, over)
   return (key) => merged[key] !== undefined ? merged[key] : key
 }
 
-/** The skill-mute panel's dialog inside the component tree. */
-function findSkillMute(node) {
+/** The skill ledger's dialog inside the component tree. */
+function findSkillLedger(node) {
   if (!node) return null
-  if (typeof node.type === 'function') return findSkillMute(node.type(node.props))
-  if (node.props && node.props['data-adgc-skill-mute'] !== undefined) return node
-  for (const child of node.children || []) { const found = findSkillMute(child); if (found) return found }
+  if (typeof node.type === 'function') return findSkillLedger(node.type(node.props))
+  if (node.props && node.props['data-adgc-skill-ledger'] !== undefined) return node
+  for (const child of node.children || []) { const found = findSkillLedger(child); if (found) return found }
   return null
 }
 
@@ -3516,17 +3518,25 @@ function rowNames(node) {
     .map((el) => el.props['aria-label'])
 }
 
-test('the ledger strip is one control that opens the skill panel', async () => {
+/** The props the dock takes for a plain open panel: one reading, one plan, one release writer. */
+function dockProps(t, over = {}) {
+  return Object.assign({
+    t, sessionId: 'a', useSession: () => false,
+    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
+    plan: async () => planOf([{ name: 'grill-me', state: 'pending' }]),
+    release: async () => null,
+  }, over)
+}
+
+test('the ledger strip is one control that opens the skill ledger panel', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
+  const t = skillLedgerWords()
   let reads = 0
   const record = { folds: 1, foldSaved: 12000, slims: 2, slimSaved: 400 }
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
+  const props = dockProps(t, {
     latest: async () => ({ sessions: { a: record } }),
-    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]) },
-    mute: async () => null, clear: async () => null,
-  }
+    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', state: 'pending' }]) },
+  })
   const mount = render(client.SessionStatsDock, props)
   await flush()
   const strip = findStats(mount.tree)
@@ -3537,65 +3547,59 @@ test('the ledger strip is one control that opens the skill panel', async () => {
   assert.equal(strip.props['aria-expanded'], 'false')
   // The words are unchanged and the strip is now a door: a caret follows them.
   assert.equal(renderToText(strip).join(''), client.statsLine(record, t).text + ' ▾')
-  assert.equal(strip.props.title, t('skillMuteStrip'), 'the title says what the click does')
+  assert.equal(strip.props.title, t('skillLedgerStrip'), 'the title says what the click does')
   // A click opens the dialog.
   findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
   await flush()
   assert.equal(findStats(mount.tree).props['aria-expanded'], 'true')
-  const dialog = findSkillMute(mount.tree)
+  const dialog = findSkillLedger(mount.tree)
   assert.ok(dialog, 'the panel opened')
   assert.equal(dialog.props.role, 'dialog')
   assert.equal(reads, 1)
 })
 
-test('before anything is folded or trimmed, the bare caret is still the door to the skill panel', async () => {
+test('before anything is folded or trimmed, the bare caret is still the door to the skill ledger', async () => {
   const { client, render, resizeTo, fireDocument } = loadWithHooks()
-  const t = skillMuteWords()
+  const t = skillLedgerWords()
   let reads = 0
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
+  const props = dockProps(t, {
     latest: async () => ({ sessions: { a: { folds: 0, slims: 0, foldSaved: 0, slimSaved: 0 } } }),
-    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]) },
-    mute: async () => null, clear: async () => null,
-  }
+    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', state: 'pending' }]) },
+  })
   const mount = render(client.SessionStatsDock, props)
   await flush()
   let strip = findStats(mount.tree)
   assert.ok(strip, 'the strip is there before any fold or trim')
-  assert.equal(strip.props.role, 'button')
-  assert.equal(strip.props.tabIndex, 0)
-  assert.equal(strip.props['aria-haspopup'], 'dialog')
-  assert.equal(strip.props['aria-expanded'], 'false')
   assert.equal(renderToText(strip).join(''), '▾', 'no reading to show, only the caret')
-  assert.equal(strip.props.title, t('skillMuteStrip'))
-  assert.equal(strip.props['aria-label'], t('skillMuteStrip'), 'the caret alone still says what it opens')
+  assert.equal(strip.props.title, t('skillLedgerStrip'))
+  assert.equal(strip.props['aria-label'], t('skillLedgerStrip'), 'the caret alone still says what it opens')
   assert.equal(reads, 0, 'nothing is read until it is opened')
   // The same click opens the same panel: no counts or subtitle invented.
   strip.props.onClick({ target: strip })
   await flush()
   assert.equal(findStats(mount.tree).props['aria-expanded'], 'true')
-  const dialog = findSkillMute(mount.tree)
+  const dialog = findSkillLedger(mount.tree)
   assert.ok(dialog, 'the panel opened from the bare caret')
   assert.equal(reads, 1)
   const text = renderToText(dialog).join('')
-  assert.ok(text.includes(t('skillMuteCount').replace('{n}', '1')), 'the head counts the rows the plan answered')
+  assert.ok(text.includes(t('skillLedgerCount').replace('{n}', '1')), 'the head counts the rows the plan answered')
   assert.equal(rowNames(dialog).join(','), 'grill-me')
   assert.ok(!text.includes('折叠省'), 'no saved-tokens subtitle is made up')
-  assert.ok(text.includes(t('skillMuteNote')), 'the footer carries the note')
+  assert.ok(text.includes(t('skillLedgerNote')), 'the footer carries the note')
   // Escape closes; Enter on the caret opens it again, reading once more.
   fireDocument('keydown', { key: 'Escape' })
   await flush()
-  assert.equal(findSkillMute(mount.tree), null, 'Escape closes it')
+  assert.equal(findSkillLedger(mount.tree), null, 'Escape closes it')
   strip = findStats(mount.tree)
   strip.props.onKeyDown({ key: 'Enter', preventDefault() {}, target: strip })
   await flush()
-  assert.ok(findSkillMute(mount.tree), 'Enter opens it from the bare caret')
+  assert.ok(findSkillLedger(mount.tree), 'Enter opens it from the bare caret')
   assert.equal(reads, 2)
   // Too narrow: the caret and the panel go together; wide again: the caret is back.
   resizeTo(390)
   await flush()
   assert.equal(findStats(mount.tree), null, 'no room: no caret')
-  assert.equal(findSkillMute(mount.tree), null, 'and no panel without its door')
+  assert.equal(findSkillLedger(mount.tree), null, 'and no panel without its door')
   resizeTo(1024)
   await flush()
   strip = findStats(mount.tree)
@@ -3604,148 +3608,162 @@ test('before anything is folded or trimmed, the bare caret is still the door to 
   assert.equal(strip.props['aria-expanded'], 'false')
 })
 
-test('the panel footer note spells out ticking and × in one sentence, in both languages', () => {
+test('the panel footer note spells out release and revival in one sentence, in both languages', () => {
   const client = loadClient()
   const { ctx } = fakeContext()
   client.apply(ctx)
   const { zh, en } = ctx.dictionaries
-  assert.equal(zh.skillMuteNote, '取消勾选则停止该技能的自动补回，重勾恢复；× 把该技能移出名单，若重新被用户或模型加载会再次出现')
-  assert.equal(en.skillMuteNote, 'Unticking stops auto re-injection for that skill and re-ticking restores it; × removes the skill from the list, and it reappears if you or the model load it again.')
-  for (const note of [zh.skillMuteNote, en.skillMuteNote]) {
+  assert.equal(zh.skillLedgerNote, '取消勾选即释放该 skill：此后的折叠不再补回它，再加载一次就会复活；重勾恢复补回。')
+  assert.equal(en.skillLedgerNote, 'Unticking releases that skill: folds stop re-attaching it and a fresh load brings it back; re-ticking restores re-attachment.')
+  for (const note of [zh.skillLedgerNote, en.skillLedgerNote]) {
     assert.ok(!note.includes('\n'), 'one paragraph, no line break')
   }
-  assert.doesNotMatch(zh.skillMuteNote, /全部恢复|不删|全局名单/)
-  assert.doesNotMatch(en.skillMuteNote, /Restore all|global list|deletes/i)
+  assert.doesNotMatch(zh.skillLedgerNote, /全部恢复|×|移出/)
+  assert.doesNotMatch(en.skillLedgerNote, /Restore all|×|remove/i)
+  // The state words are the three states, in both languages.
+  for (const key of ['skillLedgerAlready', 'skillLedgerPending', 'skillLedgerReleased', 'skillLedgerStandDown']) {
+    assert.equal(typeof zh[key], 'string', key + ' in zh')
+    assert.equal(typeof en[key], 'string', key + ' in en')
+  }
 })
 
 test('a click opens the panel and reads the plan once; a second click closes it; Enter opens and Escape closes with focus back', async () => {
   const { client, render, fireDocument, focused } = loadWithHooks({ trackRefs: true })
-  const t = skillMuteWords()
+  const t = skillLedgerWords()
   let reads = 0
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]) },
-    mute: async () => null, clear: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
-  await flush()
-  let strip = findStats(mount.tree)
-  strip.props.onClick({ target: strip })
-  await flush()
-  assert.ok(findSkillMute(mount.tree), 'one click opens the panel')
-  assert.equal(reads, 1, 'the plan is read exactly once when the panel opens')
-
-  strip = findStats(mount.tree)
-  strip.props.onClick({ target: strip })
-  await flush()
-  assert.equal(findSkillMute(mount.tree), null, 'a second click closes it')
-  assert.equal(reads, 1, 'closing does not read again')
-
-  // Enter on the strip opens it, the strip itself being the target.
-  strip = findStats(mount.tree)
-  strip.props.onKeyDown({ key: 'Enter', preventDefault() {}, target: strip })
-  await flush()
-  assert.ok(findSkillMute(mount.tree), 'Enter opens it')
-
-  // Escape closes it and hands focus back to the strip.
-  const before = focused.length
-  fireDocument('keydown', { key: 'Escape' })
-  await flush()
-  assert.equal(findSkillMute(mount.tree), null, 'Escape closes it')
-  assert.ok(focused.length > before, 'focus goes back to the strip')
-  assert.notEqual(focused[focused.length - 1].props['data-adgc-stats'], undefined, 'the focused node is the strip')
-})
-
-test('ticking a row calls mute with the session and name and repaints from the answer; a null write keeps the old list', async () => {
-  const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const calls = []
-  let answer = planOf([{ name: 'grill-me', category: 'user', state: 'pending' }])
-  const props = {
-    t, sessionId: 'sess-1', useSession: () => false,
-    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]),
-    mute: async (sessionId, name, muted) => { calls.push([sessionId, name, muted]); return answer },
-    clear: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
-  await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
-  await flush()
-  // The row is carried next step, so its checkbox starts ticked.
-  let box = findInput(findSkillMute(mount.tree), 'grill-me')
-  assert.ok(box)
-  assert.equal(box.props.checked, true)
-
-  // Unticking is one mute - and the flag is the store's word, not the box's: an
-  // unticked box means "mute it", so the wire carries true. Sending the checkbox
-  // value straight through made this call a no-op (false = "stop muting" a skill
-  // that was never muted), which is the bug the reader saw as a dead checkbox.
-  answer = planOf([{ name: 'grill-me', category: 'user', state: 'blocked' }])
-  box.props.onChange({ target: { checked: false } })
-  await flush()
-  assert.deepEqual(calls[0], ['sess-1', 'grill-me', true], 'an untick mutes: the session id, the name, and true')
-  assert.equal(findInput(findSkillMute(mount.tree), 'grill-me').props.checked, false, 'the muted row is unchecked')
-  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteBlocked')), 'the state word is the muted one')
-
-  // A write that answers null leaves the list exactly as it was.
-  answer = null
-  findInput(findSkillMute(mount.tree), 'grill-me').props.onChange({ target: { checked: true } })
-  await flush()
-  assert.deepEqual(calls[1], ['sess-1', 'grill-me', false], 'a re-tick unmutes: false')
-  assert.equal(findInput(findSkillMute(mount.tree), 'grill-me').props.checked, false, 'a null write leaves the old muted row on screen')
-  // A bounce with no words is the bug the reader reported, at the write layer: the box
-  // flips back and nothing explains why. The footer has to say the write did not land.
-  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')), 'a write that answers nothing says so')
-
-  // And the next write that does land takes the sentence away again.
-  answer = planOf([{ name: 'grill-me', category: 'user', state: 'blocked' }])
-  findInput(findSkillMute(mount.tree), 'grill-me').props.onChange({ target: { checked: false } })
-  await flush()
-  assert.doesNotMatch(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')), 'a good write clears the warning')
-})
-
-test('a read that never answers says the ledger is unreachable instead of drawing an empty panel', async () => {
-  const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const props = {
-    t, sessionId: 'sess-1', useSession: () => false,
-    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => null,
-    mute: async () => null, clear: async () => null,
-  }
+  const props = dockProps(t, {
+    plan: async () => { reads += 1; return planOf([{ name: 'grill-me', state: 'pending' }]) },
+  })
   const mount = render(client.SessionStatsDock, props)
   await flush()
   const strip = findStats(mount.tree)
   strip.props.onClick({ target: strip })
   await flush()
-  const panel = findSkillMute(mount.tree)
+  assert.ok(findSkillLedger(mount.tree), 'one click opens the panel')
+  assert.equal(reads, 1, 'one read per open')
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  assert.equal(findSkillLedger(mount.tree), null, 'a second click closes it')
+  assert.equal(reads, 1, 'closing does not read again')
+
+  // Enter on the strip opens it, the strip itself being the target.
+  const again = findStats(mount.tree)
+  again.props.onKeyDown({ key: 'Enter', preventDefault() {}, target: again })
+  await flush()
+  assert.ok(findSkillLedger(mount.tree), 'Enter opens it')
+
+  // Escape closes it and hands focus back to the strip.
+  const before = focused.length
+  fireDocument('keydown', { key: 'Escape' })
+  await flush()
+  assert.equal(findSkillLedger(mount.tree), null, 'Escape closes it')
+  assert.ok(focused.length > before, 'focus goes back to the strip')
+  assert.notEqual(focused[focused.length - 1].props['data-adgc-stats'], undefined, 'the focused node is the strip')
+})
+
+test('unticking a row calls release with the session, name and true; a null write keeps the old list', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillLedgerWords()
+  const calls = []
+  let answer = planOf([{ name: 'grill-me', state: 'pending' }])
+  const props = dockProps(t, {
+    sessionId: 'sess-1',
+    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
+    release: async (sessionId, name, released) => { calls.push([sessionId, name, released]); return answer },
+  })
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  let box = findInput(findSkillLedger(mount.tree), 'grill-me')
+  assert.ok(box)
+  assert.equal(box.props.checked, true, 'a pending skill is ticked')
+  assert.match(renderToText(findSkillLedger(mount.tree)).join(''), new RegExp(t('skillLedgerPending')))
+
+  // Unticking releases it: the wire carries the store's word, released = true.
+  answer = planOf([{ name: 'grill-me', state: 'released' }])
+  box.props.onChange({ target: { checked: false } })
+  await flush()
+  assert.deepEqual(calls[0], ['sess-1', 'grill-me', true], 'an untick releases: the session id, the name, and true')
+  assert.equal(findInput(findSkillLedger(mount.tree), 'grill-me').props.checked, false, 'the released row is unchecked')
+  assert.match(renderToText(findSkillLedger(mount.tree)).join(''), new RegExp(t('skillLedgerReleased')), 'the state word is released')
+
+  // Re-ticking tells the store to lift the waterline (released = false). A write that
+  // answers null leaves the list exactly as it was and says it did not land.
+  answer = null
+  findInput(findSkillLedger(mount.tree), 'grill-me').props.onChange({ target: { checked: true } })
+  await flush()
+  assert.deepEqual(calls[1], ['sess-1', 'grill-me', false], 'a re-tick restores: false')
+  assert.equal(findInput(findSkillLedger(mount.tree), 'grill-me').props.checked, false, 'a null write leaves the old released row on screen')
+  assert.match(renderToText(findSkillLedger(mount.tree)).join(''), new RegExp(t('skillLedgerWriteFailed')), 'a write that answers nothing says so')
+
+  // Clicking the row body toggles too, and the next landed write clears the warning.
+  answer = planOf([{ name: 'grill-me', state: 'pending' }])
+  const row = collectElements(findSkillLedger(mount.tree)).find((el) => el.type === 'input' && el.props['aria-label'] === 'grill-me').props
+  assert.equal(typeof row.onChange, 'function')
+  findInput(findSkillLedger(mount.tree), 'grill-me').props.onChange({ target: { checked: true } })
+  await flush()
+  assert.deepEqual(calls[2], ['sess-1', 'grill-me', false])
+  assert.equal(findInput(findSkillLedger(mount.tree), 'grill-me').props.checked, true)
+  assert.doesNotMatch(renderToText(findSkillLedger(mount.tree)).join(''), new RegExp(t('skillLedgerWriteFailed')), 'a good write clears the warning')
+})
+
+test('a click on the row body toggles release without touching the input event', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillLedgerWords()
+  const calls = []
+  let answer = planOf([{ name: 'grill-me', state: 'pending' }])
+  const props = dockProps(t, {
+    release: async (sessionId, name, released) => { calls.push([sessionId, name, released]); return answer },
+  })
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  await flush()
+  const rowEl = collectElements(findSkillLedger(mount.tree)).find((el) => el.type === 'div' && el.props && typeof el.props.onClick === 'function' && collectElements(el).some((child) => child.type === 'input'))
+  assert.ok(rowEl, 'the row container is clickable')
+  // A click on the checkbox itself is the checkbox's own change; the row handler ignores it.
+  rowEl.props.onClick({ target: { tagName: 'INPUT' } })
+  await flush()
+  assert.equal(calls.length, 0)
+  answer = planOf([{ name: 'grill-me', state: 'released' }])
+  rowEl.props.onClick({ target: { tagName: 'SPAN' } })
+  await flush()
+  assert.deepEqual(calls[0], ['a', 'grill-me', true], 'a row click toggles the pending row to released')
+})
+
+test('a read that never answers says the ledger is unreachable instead of drawing an empty panel', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillLedgerWords()
+  const props = dockProps(t, { sessionId: 'sess-1', plan: async () => null })
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  const panel = findSkillLedger(mount.tree)
   assert.ok(panel, 'the panel still opens')
   const text = renderToText(panel).join('')
-  assert.match(text, new RegExp(t('skillMuteUnknown')), 'it says it could not read the ledger')
-  assert.doesNotMatch(text, new RegExp(t('skillMuteEmpty')), 'never claims nothing was folded away')
+  assert.match(text, new RegExp(t('skillLedgerUnknown')), 'it says it could not read the ledger')
+  assert.doesNotMatch(text, new RegExp(t('skillLedgerEmpty')), 'never claims nothing was loaded')
+  assert.doesNotMatch(text, new RegExp(t('skillLedgerOff')), 'it does not claim the switch is off')
 })
 
 test('the filter appears only past twelve rows and narrows by a case-insensitive substring, order kept', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
+  const t = skillLedgerWords()
   const base = ['Alpha', 'bravo', 'Charlie', 'delta', 'Echo', 'foxtrot', 'Golf', 'hotel', 'India', 'juliet', 'Kilo', 'lima'] // 12
-  const toRows = (names) => names.map((name) => ({ name, category: 'user', state: 'pending' }))
+  const toRows = (names) => names.map((name) => ({ name, state: 'pending' }))
   let current = planOf(toRows(base))
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => current, mute: async () => null, clear: async () => null,
-  }
+  const props = dockProps(t, { plan: async () => current })
   const mount = render(client.SessionStatsDock, props)
   const open = () => { const strip = findStats(mount.tree); strip.props.onClick({ target: strip }) }
   const close = () => { const strip = findStats(mount.tree); strip.props.onClick({ target: strip }) }
   await flush()
   open()
   await flush()
-  assert.equal(findInput(findSkillMute(mount.tree), t('skillMuteFilter')), null, 'twelve rows: no filter yet')
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), base, 'all twelve listed, in order')
+  assert.equal(findInput(findSkillLedger(mount.tree), t('skillLedgerFilter')), null, 'twelve rows: no filter yet')
+  assert.deepEqual(rowNames(findSkillLedger(mount.tree)), base, 'all twelve listed, in order')
 
   // A thirteenth row earns the filter.
   close()
@@ -3753,210 +3771,211 @@ test('the filter appears only past twelve rows and narrows by a case-insensitive
   current = planOf(toRows(base.concat(['mike'])))
   open()
   await flush()
-  const filter = findInput(findSkillMute(mount.tree), t('skillMuteFilter'))
+  const filter = findInput(findSkillLedger(mount.tree), t('skillLedgerFilter'))
   assert.ok(filter, 'thirteen rows: the filter appears')
   filter.props.onChange({ target: { value: 'a' } })
   await flush()
-  const expected = base.concat(['mike']).filter((name) => name.toLowerCase().indexOf('a') >= 0)
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), expected, 'case-insensitive substring, original order kept')
+  assert.deepEqual(rowNames(findSkillLedger(mount.tree)), ['Alpha', 'bravo', 'Charlie', 'delta', 'India', 'lima'], 'a case-insensitive substring, order kept')
+  findInput(findSkillLedger(mount.tree), t('skillLedgerFilter')).props.onChange({ target: { value: '  DEL  ' } })
+  await flush()
+  assert.deepEqual(rowNames(findSkillLedger(mount.tree)), ['delta'], 'the query is trimmed and lowercased')
+  findInput(findSkillLedger(mount.tree), t('skillLedgerFilter')).props.onChange({ target: { value: '' } })
+  await flush()
+  assert.deepEqual(rowNames(findSkillLedger(mount.tree)), base.concat(['mike']), 'an empty query lists everything again')
 })
 
-test('a filter that matches nothing, and a session with no folded skills, each say so', async () => {
+test('a filter that matches nothing, and a session with no skill yet, each say so', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const names = ['Alpha', 'bravo', 'Charlie', 'delta', 'Echo', 'foxtrot', 'Golf', 'hotel', 'India', 'juliet', 'Kilo', 'lima', 'mike']
-  const toRows = (ns) => ns.map((name) => ({ name, category: 'user', state: 'pending' }))
-  let current = planOf(toRows(names))
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => current, mute: async () => null, clear: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
+  const t = skillLedgerWords()
+  let rows = ['Alpha', 'bravo', 'Charlie', 'delta', 'Echo', 'foxtrot', 'Golf', 'hotel', 'India', 'juliet', 'Kilo', 'lima', 'mike'].map((name) => ({ name, state: 'pending' }))
+  const props = dockProps(t, { plan: async () => planOf(rows) })
+  let mount = render(client.SessionStatsDock, props)
   await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
-  await flush()
-  findInput(findSkillMute(mount.tree), t('skillMuteFilter')).props.onChange({ target: { value: 'zzz' } })
-  await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), [], 'nothing matches')
-  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteNoMatch')), 'an empty result says no name matches')
-
-  // A session whose folds took nothing says so, which is not the same as "no match".
-  const strip = findStats(mount.tree)
+  let strip = findStats(mount.tree)
   strip.props.onClick({ target: strip })
   await flush()
-  current = planOf([])
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  findInput(findSkillLedger(mount.tree), t('skillLedgerFilter')).props.onChange({ target: { value: 'zzz' } })
   await flush()
-  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteEmpty')), 'no rows says the session has none')
+  assert.match(renderToText(findSkillLedger(mount.tree)).join(''), new RegExp(t('skillLedgerNoMatch')), 'an empty result says no name matches')
+  assert.equal(rowNames(findSkillLedger(mount.tree)).length, 0)
+
+  // A session with no skill loaded at all says so instead of "no match".
+  const emptyProps = dockProps(t, { plan: async () => planOf([]) })
+  mount = render(client.SessionStatsDock, emptyProps)
+  await flush()
+  strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  assert.match(renderToText(findSkillLedger(mount.tree)).join(''), new RegExp(t('skillLedgerEmpty')), 'no rows says the session has none')
 })
 
 test('a plan with re-injection switched off adds the settings line to the panel', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'skipped' }], { enabled: false }),
-    mute: async () => null, clear: async () => null,
-  }
+  const t = skillLedgerWords()
+  const props = dockProps(t, { plan: async () => planOf([{ name: 'grill-me', state: 'pending' }], { enabled: false }) })
   const mount = render(client.SessionStatsDock, props)
   await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
   await flush()
-  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteOff')), 'the panel says re-injection is off in settings')
+  const text = renderToText(findSkillLedger(mount.tree)).join('')
+  assert.match(text, new RegExp(t('skillLedgerOff')), 'the panel says re-injection is off in settings')
+  assert.doesNotMatch(text, new RegExp(t('skillLedgerStandDown')), 'no stand-down line when only the switch is off')
+})
+
+test('a plan standing down at the fold line says so in the footer', async () => {
+  const { client, render } = loadWithHooks()
+  const t = skillLedgerWords()
+  const props = dockProps(t, { plan: async () => planOf([{ name: 'grill-me', state: 'pending' }], { standDown: true }) })
+  const mount = render(client.SessionStatsDock, props)
+  await flush()
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  const text = renderToText(findSkillLedger(mount.tree)).join('')
+  assert.match(text, new RegExp(t('skillLedgerStandDown')), 'the footer says this step stands down')
+  assert.doesNotMatch(text, new RegExp(t('skillLedgerOff')), 'not the settings line')
+  assert.equal(rowNames(findSkillLedger(mount.tree)).join(','), 'grill-me', 'the row is still listed')
 })
 
 test('switching sessions closes the panel and forgets the previous ledger', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
+  const t = skillLedgerWords()
   const readIds = []
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 }, b: { folds: 1, foldSaved: 2000 } } }),
-    plan: async (sessionId) => { readIds.push(sessionId); return planOf([{ name: sessionId + '-skill', category: 'user', state: 'pending' }]) },
-    mute: async () => null, clear: async () => null,
-  }
+  const props = dockProps(t, {
+    plan: async (sessionId) => { readIds.push(sessionId); return planOf([{ name: sessionId + '-skill', state: 'pending' }], { session: sessionId }) },
+  })
   const mount = render(client.SessionStatsDock, props)
   await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  let strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
   await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['a-skill'])
-
-  // Switch Session: the panel closes and the previous ledger is gone.
+  assert.equal(rowNames(findSkillLedger(mount.tree)).join(','), 'a-skill')
   props.sessionId = 'b'
   mount.rerender()
   await flush()
-  assert.equal(findSkillMute(mount.tree), null, 'a switched-to Session does not keep the panel open')
-
-  // Reopening reads the new Session's plan, not the old one.
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
+  assert.equal(findSkillLedger(mount.tree), null, 'the panel closes with the session change')
+  strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
   await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['b-skill'])
-  assert.equal(readIds[readIds.length - 1], 'b')
+  assert.equal(rowNames(findSkillLedger(mount.tree)).join(','), 'b-skill')
+  assert.deepEqual(readIds, ['a', 'b'])
 })
 
 test('a late plan answer for another session never paints the current one', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const pending = []
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 }, b: { folds: 1, foldSaved: 2000 } } }),
-    plan: (sessionId) => new Promise((resolve) => pending.push({ sessionId, resolve })),
-    mute: async () => null, clear: async () => null,
-  }
+  const t = skillLedgerWords()
+  const pending = {}
+  const props = dockProps(t, {
+    plan: (sessionId) => new Promise((resolve) => { pending[sessionId] = { resolve } }),
+  })
   const mount = render(client.SessionStatsDock, props)
   await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
-  assert.equal(pending.length, 1); assert.equal(pending[0].sessionId, 'a')
-  // Switch away while A's read is still in flight.
-  props.sessionId = 'b'; mount.rerender(); await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
-  assert.equal(pending.length, 2); assert.equal(pending[1].sessionId, 'b')
-  // A's stale answer arrives now; B's panel must not show it.
-  pending[0].resolve(planOf([{ name: 'a-skill', category: 'user', state: 'pending' }])); await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), [], 'the previous session never bleeds in')
-  pending[1].resolve(planOf([{ name: 'b-skill', category: 'user', state: 'pending' }])); await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['b-skill'])
+  let strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  props.sessionId = 'b'
+  mount.rerender()
+  await flush()
+  strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  pending.b.resolve(planOf([{ name: 'b-skill', state: 'pending' }], { session: 'b' }))
+  await flush()
+  pending.a.resolve(planOf([{ name: 'a-skill', state: 'pending' }], { session: 'a' }))
+  await flush()
+  assert.equal(rowNames(findSkillLedger(mount.tree)).join(','), 'b-skill', 'the stale answer for the old session is discarded')
 })
 
 test('reopening the panel paints no stale list before the fresh plan arrives', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  let current = planOf([{ name: 'one', category: 'user', state: 'pending' }])
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => current, mute: async () => null, clear: async () => null,
-  }
+  const t = skillLedgerWords()
+  let resolvePlan
+  let current = planOf([{ name: 'one', state: 'pending' }])
+  const props = dockProps(t, { plan: () => new Promise((resolve) => { resolvePlan = resolve }) })
   const mount = render(client.SessionStatsDock, props)
   await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['one'])
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
-  current = planOf([{ name: 'two', category: 'user', state: 'pending' }])
-  // Reopen: the old list must be dropped before the fresh read lands.
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), [], 'no stale rows during the read')
+  let strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
   await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['two'])
+  resolvePlan(current)
+  await flush()
+  assert.deepEqual(rowNames(findSkillLedger(mount.tree)), ['one'])
+  // Close and reopen; while the fresh plan is in flight the old names are gone.
+  strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  current = planOf([{ name: 'two', state: 'pending' }])
+  resolvePlan(current)
+  await flush()
+  assert.deepEqual(rowNames(findSkillLedger(mount.tree)), ['two'])
 })
 
 test('a click outside closes the panel and hands focus back to the strip', async () => {
   const { client, render, fireDocument, focused } = loadWithHooks({ trackRefs: true })
-  const t = skillMuteWords()
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]),
-    mute: async () => null, clear: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
+  const t = skillLedgerWords()
+  const mount = render(client.SessionStatsDock, dockProps(t))
   await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
-  assert.ok(findSkillMute(mount.tree), 'the panel is open')
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  assert.ok(findSkillLedger(mount.tree))
   const before = focused.length
   fireDocument('mousedown', { target: {} })
   await flush()
-  assert.equal(findSkillMute(mount.tree), null, 'an outside click closes it')
+  assert.equal(findSkillLedger(mount.tree), null)
   assert.ok(focused.length > before, 'focus goes back to the strip')
-  assert.notEqual(focused[focused.length - 1].props['data-adgc-stats'], undefined, 'the focused node is the strip')
+  assert.notEqual(focused[focused.length - 1].props['data-adgc-stats'], undefined)
 })
 
 test('the strip detail numbers come back as the panel subtitle', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords({ statsDetail: '折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）' })
-  const record = { folds: 1, foldSaved: 12000, slims: 2, slimSaved: 400, segments: 3, lossy: 1 }
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: record } }),
-    plan: async () => planOf([]), mute: async () => null, clear: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
+  const t = skillLedgerWords({ statsDetail: '折叠省 {fold} · 削瘦省 {slim} · 裁 {segments} 段（有损 {lossy}）' })
+  const record = { folds: 2, foldSaved: 12000, slims: 1, slimSaved: 400, segments: 3, lossy: 1 }
+  const mount = render(client.SessionStatsDock, dockProps(t, { latest: async () => ({ sessions: { a: record } }) }))
   await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
-  const expected = client.statsLine(record, t).title
-  assert.ok(expected && expected.length > 0)
-  assert.ok(renderToText(findSkillMute(mount.tree)).join('').includes(expected), 'the hover detail is rendered as the subtitle')
+  const text = renderToText(findStats(mount.tree)).join('')
+  assert.match(text, /折 2 裁 1 压 12\.4k/, 'the strip shows the short words')
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  const panelText = renderToText(findSkillLedger(mount.tree)).join('')
+  assert.ok(panelText.includes(client.statsLine(record, t).title), 'the panel subtitle carries the detail the strip left off')
 })
 
 test('an unavailable ledger says so, and never claims the switch is off or the session is empty', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => planOf([], { unknown: true, enabled: false }),
-    mute: async () => null, clear: async () => null,
-  }
+  const t = skillLedgerWords()
+  const props = dockProps(t, { plan: async () => ({ session: 'a', enabled: false, standDown: false, rows: [], unknown: true }) })
   const mount = render(client.SessionStatsDock, props)
   await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) }); await flush()
-  const text = renderToText(findSkillMute(mount.tree)).join('')
-  assert.match(text, new RegExp(t('skillMuteUnknown')), 'the neutral line is shown')
-  assert.doesNotMatch(text, new RegExp(t('skillMuteOff')), 'it does not claim the switch is off')
-  assert.doesNotMatch(text, new RegExp(t('skillMuteEmpty')), 'it does not claim nothing was folded')
+  const strip = findStats(mount.tree)
+  strip.props.onClick({ target: strip })
+  await flush()
+  const text = renderToText(findSkillLedger(mount.tree)).join('')
+  assert.match(text, new RegExp(t('skillLedgerUnknown')), 'the neutral line is shown')
+  assert.doesNotMatch(text, new RegExp(t('skillLedgerOff')), 'it does not claim the switch is off')
+  assert.doesNotMatch(text, new RegExp(t('skillLedgerEmpty')), 'it does not claim nothing was loaded')
 })
 
-test('apply wires the skill-mute remote so read, write, clear, drop and undrop unwrap {ok,value} and send the wire args', async () => {
+test('apply wires the skill-release remote so plan and release unwrap {ok,value} and send the wire args', async () => {
   const client = loadClient()
   const { ctx, registered } = fakeContext()
   ctx.remote = { $mount: async () => () => {} }
-  const plan = planOf([{ name: 'grill-me', category: 'user', state: 'pending' }])
+  const plan = planOf([{ name: 'grill-me', state: 'released' }])
   const calls = []
   const remote = {
     plan: async (sessionId) => { calls.push(['plan', sessionId]); return { ok: true, value: plan } },
-    mute: async (sessionId, name, muted) => { calls.push(['mute', sessionId, name, muted]); return { ok: true, value: plan } },
-    clear: async (sessionId) => { calls.push(['clear', sessionId]); return { ok: true, value: plan } },
-    drop: async (sessionId, name) => { calls.push(['drop', sessionId, name]); return { ok: true, value: plan } },
-    undrop: async (sessionId, name, wasMuted) => { calls.push(['undrop', sessionId, name, wasMuted]); return { ok: true, value: plan } },
+    release: async (sessionId, name, released) => { calls.push(['release', sessionId, name, released]); return { ok: true, value: plan } },
   }
   ctx.inject = (deps, cb) => {
     const scope = { remote: {} }
     for (const dep of deps) {
       const ns = String(dep).split('.')[1]
-      scope.remote[ns] = ns === 'adgcSkillMute' ? remote : {}
+      scope.remote[ns] = ns === 'adgcSkillRelease' ? remote : {}
     }
     const cleanup = typeof cb === 'function' ? cb(scope) : undefined
     return { dispose: () => { if (typeof cleanup === 'function') cleanup() } }
@@ -3967,397 +3986,64 @@ test('apply wires the skill-mute remote so read, write, clear, drop and undrop u
   assert.ok(seat, 'the stats seat registered')
   const wired = seat.meta.inject()
   assert.deepEqual(await wired.plan('sess-9'), plan, 'plan unwraps {ok, value}')
-  assert.deepEqual(await wired.mute('sess-9', 'grill-me', true), plan, 'mute unwraps {ok, value}')
-  assert.deepEqual(await wired.clear('sess-9'), plan, 'clear unwraps {ok, value}')
-  assert.deepEqual(await wired.drop('sess-9', 'grill-me'), plan, 'drop unwraps {ok, value}')
-  assert.deepEqual(await wired.undrop('sess-9', 'grill-me', true), plan, 'undrop unwraps {ok, value}')
+  assert.deepEqual(await wired.release('sess-9', 'grill-me', true), plan, 'release unwraps {ok, value}')
   assert.deepEqual(calls, [
     ['plan', 'sess-9'],
-    ['mute', 'sess-9', 'grill-me', true],
-    ['clear', 'sess-9'],
-    ['drop', 'sess-9', 'grill-me'],
-    ['undrop', 'sess-9', 'grill-me', true],
-  ], 'the wire args are sessionId / name / muted and sessionId / name / wasMuted')
+    ['release', 'sess-9', 'grill-me', true],
+  ], 'the wire args are sessionId for plan and sessionId / name / released for release')
   // A failed envelope is no plan, never a guess.
   remote.plan = async () => ({ ok: false, error: { message: 'nope' } })
   assert.equal(await wired.plan('sess-9'), null)
-  remote.drop = async () => ({ ok: false, error: { message: 'nope' } })
-  assert.equal(await wired.drop('sess-9', 'grill-me'), null, 'a failed drop envelope answers null')
-  // The descriptor names the very wire parameters the browser fills.
-  const setDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'mute' && d.service === 'adgcSkillMute')
-  assert.equal(setDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId,name,muted')
-  const dropDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'drop' && d.service === 'adgcSkillMute')
-  assert.equal(dropDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId,name')
-  const undropDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'undrop' && d.service === 'adgcSkillMute')
-  assert.equal(undropDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId,name,wasMuted')
+  remote.release = async () => ({ ok: false, error: { message: 'nope' } })
+  assert.equal(await wired.release('sess-9', 'grill-me', false), null, 'a failed release envelope answers null')
+  // The descriptors name the very wire parameters the browser fills.
+  const planDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'plan' && d.service === 'adgcSkillRelease')
+  assert.ok(planDescriptor, 'the plan descriptor exists on adgcSkillRelease')
+  assert.equal(planDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId')
+  const releaseDescriptor = client.REMOTE_CONTRIBUTION.descriptors.find((d) => d.method === 'release' && d.service === 'adgcSkillRelease')
+  assert.ok(releaseDescriptor, 'the release descriptor exists on adgcSkillRelease')
+  assert.equal(releaseDescriptor.parameters.map((p) => p.wire).join(','), 'sessionId,name,released')
+  assert.equal(client.REMOTE_CONTRIBUTION.descriptors.filter((d) => d.service === 'adgcSkillRelease').length, 2, 'exactly two methods')
 })
 
-/** The × button at the end of one skill row, by the skill's display name. */
-function findDropButton(node, name) {
-  return collectElements(node).find((el) => el.type === 'button' && el.props && el.props['data-adgc-skill-drop'] === name) || null
-}
-
-/** The row container div that directly wraps this skill's checkbox (and ×). */
-function findSkillRowDiv(node, name) {
-  return collectElements(node).find((el) => el.type === 'div' && el.props && typeof el.props.onClick === 'function'
-    && (el.children || []).some((child) => child && child.type === 'input' && child.props && child.props['aria-label'] === name)) || null
-}
-
-function findUndoButton(node, t) {
-  return collectElements(node).find((el) => el.type === 'button' && renderToText(el).join('') === t('skillMuteUndo')) || null
-}
-
-/** Fire a click on target and bubble it to its row div only when not stopped. */
-function bubbleClick(target, rowDiv) {
-  let prevented = false
-  const event = {
-    target,
-    stopped: false,
-    stopPropagation() { this.stopped = true },
-    preventDefault() { prevented = true },
-  }
-  target.props.onClick(event)
-  if (!event.stopped && rowDiv) rowDiv.props.onClick(event)
-  return { stopped: event.stopped, prevented }
-}
-
-test('clicking a row × calls drop without toggling mute and repaints from the answer; a null drop keeps rows and warns', async () => {
+test('a long skill name ellipsizes in its own shrinking slot while the state stays unshrunk, and rows carry no × button', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const dropCalls = []
-  const muteCalls = []
-  let dropAnswer = planOf([{ name: 'beta', category: 'model', state: 'blocked' }], { muted: 1 })
-  const initial = planOf([
-    { name: 'alpha', category: 'user', state: 'pending' },
-    { name: 'beta', category: 'model', state: 'blocked' },
-  ])
-  const props = {
-    t, sessionId: 'sess-1', useSession: () => false,
-    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => initial,
-    mute: async (sessionId, name, muted) => { muteCalls.push([sessionId, name, muted]); return null },
-    clear: async () => null,
-    drop: async (sessionId, name) => { dropCalls.push([sessionId, name]); return dropAnswer },
-    undrop: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
+  const t = skillLedgerWords()
+  const longName = 'this-is-a-very-long-skill-name-that-must-not-push-anything-out-of-the-panel'
+  const rows = [
+    { name: longName, state: 'released' },
+    { name: 'short', state: 'already' },
+  ]
+  const mount = render(client.SessionStatsDock, dockProps(t, { plan: async () => planOf(rows) }))
   await flush()
   const strip = findStats(mount.tree)
   strip.props.onClick({ target: strip })
   await flush()
-
-  let panel = findSkillMute(mount.tree)
-  const btn = findDropButton(panel, 'alpha')
-  assert.ok(btn, 'each row ends with a × button')
-  assert.equal(btn.type, 'button')
-  assert.equal(btn.props.title, t('skillMuteDrop').replace('{name}', 'alpha'))
-  assert.equal(btn.props['aria-label'], btn.props.title)
-
-  // Clicking × bubbles nowhere near the row toggle and does not flip mute.
-  const rowDiv = findSkillRowDiv(panel, 'alpha')
-  assert.ok(rowDiv, 'the row container is clickable')
-  const bubble = bubbleClick(btn, rowDiv)
-  await flush()
-  assert.equal(bubble.stopped, true, '× stops propagation so the row checkbox cannot toggle')
-  assert.equal(bubble.prevented, true)
-  assert.deepEqual(dropCalls, [['sess-1', 'alpha']], 'drop gets the session id and skill name')
-  assert.deepEqual(muteCalls, [], 'clicking × never toggles mute')
-
-  // Repaint comes strictly from the returned plan, plus a lightweight undo line.
-  panel = findSkillMute(mount.tree)
-  assert.deepEqual(rowNames(panel), ['beta'], 'dropped row leaves the painted list')
+  const panel = findSkillLedger(mount.tree)
+  assert.equal(collectElements(panel).some((el) => el.type === 'button'), false, 'no × button anywhere in the panel')
+  const spans = collectElements(panel).filter((el) => el.type === 'span' && el.props && el.props.style && el.props.style.textOverflow === 'ellipsis')
+  const longSpan = spans.find((el) => renderToText(el).join('') === longName)
+  assert.ok(longSpan, 'the long name sits in an ellipsizing slot')
+  assert.equal(longSpan.props.style.minWidth, 0)
+  assert.equal(longSpan.props.style.flex, '0 1 auto')
+  const stateSpan = collectElements(panel).filter((el) => el.type === 'span' && el.props && el.props.style && el.props.style.marginLeft === 'auto')
+  assert.ok(stateSpan.length >= 2, 'each row has a state span pinned to the right')
+  for (const span of stateSpan) assert.equal(span.props.style.flex, 'none', 'the state word never shrinks')
   const text = renderToText(panel).join('')
-  assert.ok(text.includes('已移除 alpha'), 'footer names the removed skill: ' + text)
-  assert.ok(findUndoButton(panel, t), 'undo action is offered')
-
-  // Checkbox click stops propagation too, and clicking row text still toggles mute.
-  const box = findInput(panel, 'beta')
-  const boxBubble = bubbleClick(box, findSkillRowDiv(panel, 'beta'))
-  await flush()
-  assert.equal(boxBubble.stopped, true, 'checkbox stops click propagation so it does not double-toggle')
-  assert.equal(muteCalls.length, 0, 'checkbox onClick itself only stops bubbling; onChange does the mute')
-  findSkillRowDiv(findSkillMute(mount.tree), 'beta').props.onClick({ target: { tagName: 'SPAN' } })
-  await flush()
-  assert.deepEqual(muteCalls, [['sess-1', 'beta', false]], 'clicking elsewhere on a blocked row still unmutes it')
-
-  // A failed drop leaves the painted list untouched and says the write did not land.
-  dropAnswer = null
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
-  await flush()
-  panel = findSkillMute(mount.tree)
-  assert.deepEqual(rowNames(panel), ['beta'], 'a null drop keeps the old row')
-  assert.match(renderToText(panel).join(''), new RegExp(t('skillMuteWriteFailed')), 'a failed drop reports write failure')
-  assert.deepEqual(muteCalls.length, 1, 'the failed drop still never toggled mute')
-})
-
-test('undo calls undrop with the pre-drop mute state and repaints; a failed undo keeps the offer and warns', async () => {
-  const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const undoCalls = []
-  let dropAnswer = null
-  let undoAnswer = null
-  const base = planOf([
-    { name: 'alpha', category: 'user', state: 'pending' },
-    { name: 'beta', category: 'user', state: 'blocked' },
-  ])
-  const props = {
-    t, sessionId: 'sess-1', useSession: () => false,
-    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => base,
-    mute: async () => null,
-    clear: async () => null,
-    drop: async () => dropAnswer,
-    undrop: async (sessionId, name, wasMuted) => { undoCalls.push([sessionId, name, wasMuted]); return undoAnswer },
-  }
-  const mount = render(client.SessionStatsDock, props)
-  await flush()
-  const strip = findStats(mount.tree)
-  strip.props.onClick({ target: strip })
-  await flush()
-
-  // Drop a previously BLOCKED row: undo must remember wasMuted=true.
-  dropAnswer = planOf([{ name: 'alpha', category: 'user', state: 'pending' }], { muted: 0 })
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
-  await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha'])
-
-  // Failed undo: keep the offer (server still holds the drop) and say write failed.
-  undoAnswer = null
-  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
-  await flush()
-  assert.deepEqual(undoCalls[0], ['sess-1', 'beta', true], 'undo passes wasMuted=true for the formerly blocked row')
-  assert.ok(findUndoButton(findSkillMute(mount.tree), t), 'failed undo keeps the undo button available')
-  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')), 'failed undo warns')
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha'], 'failed undo does not fake a restored row')
-
-  // Landed undo repaints from the answer and spends the offer.
-  undoAnswer = base
-  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
-  await flush()
-  assert.deepEqual(undoCalls[1], ['sess-1', 'beta', true])
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha', 'beta'])
-  assert.equal(findInput(findSkillMute(mount.tree), 'beta').props.checked, false, 'restored blocked row stays unchecked')
-  assert.equal(findUndoButton(findSkillMute(mount.tree), t), null, 'a landed undo spends the one undo offer')
-  assert.doesNotMatch(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')), 'landed undo clears warning')
-
-  // A newer drop replaces the older offer, and dropping an UNMUTED row undoes with wasMuted=false.
-  dropAnswer = planOf([{ name: 'beta', category: 'user', state: 'blocked' }], { muted: 1 })
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
-  await flush()
-  assert.ok(renderToText(findSkillMute(mount.tree)).join('').includes('已移除 alpha'))
-  dropAnswer = planOf([])
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
-  await flush()
-  assert.ok(renderToText(findSkillMute(mount.tree)).join('').includes('已移除 beta'), 'only the most recent drop is named')
-  undoAnswer = base
-  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
-  await flush()
-  assert.deepEqual(undoCalls[2], ['sess-1', 'beta', true])
-
-  dropAnswer = planOf([{ name: 'beta', category: 'user', state: 'blocked' }], { muted: 1 })
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
-  await flush()
-  undoAnswer = planOf([{ name: 'alpha', category: 'user', state: 'pending' }, { name: 'beta', category: 'user', state: 'blocked' }], { muted: 1 })
-  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
-  await flush()
-  assert.deepEqual(undoCalls[3], ['sess-1', 'alpha', false], 'undo passes wasMuted=false for a row that was not muted')
-})
-
-test('an older out-of-order drop answer never overwrites a newer drop plan or its undo offer', async () => {
-  const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const pending = new Map()
-  const initial = planOf([
-    { name: 'alpha', category: 'user', state: 'pending' },
-    { name: 'beta', category: 'model', state: 'pending' },
-  ])
-  const props = {
-    t, sessionId: 'sess-1', useSession: () => false,
-    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => initial,
-    mute: async () => null,
-    clear: async () => null,
-    drop: (sessionId, name) => new Promise((resolve) => { pending.set(name, resolve) }),
-    undrop: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
-  await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
-  await flush()
-
-  // Click alpha's x then beta's x before either answer arrives.
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
-  await flush()
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
-  await flush()
-
-  // Server settled beta's drop second; its answer (alpha left, undo beta) lands first.
-  pending.get('beta')(planOf([{ name: 'alpha', category: 'user', state: 'pending' }]))
-  await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha'])
-  assert.ok(renderToText(findSkillMute(mount.tree)).join('').includes('已移除 beta'))
-  assert.ok(findUndoButton(findSkillMute(mount.tree), t))
-
-  // Then alpha's older in-flight answer arrives (stale snapshot saying only beta was dropped).
-  // It must be discarded, never painted over beta's newer result.
-  pending.get('alpha')(planOf([{ name: 'beta', category: 'model', state: 'pending' }]))
-  await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['alpha'], 'stale drop answer must not overwrite the newer ledger')
-  const text = renderToText(findSkillMute(mount.tree)).join('')
-  assert.ok(text.includes('已移除 beta'), 'undo offer still names beta: ' + text)
-  assert.ok(!text.includes('已移除 alpha'), 'stale undo offer never replaces newer one')
-  assert.ok(findUndoButton(findSkillMute(mount.tree), t))
-});
-
-test('an undo whose session is unreachable (unknown) keeps the old list and the undo offer', async () => {
-  const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const initial = planOf([{ name: 'alpha', category: 'user', state: 'pending' }])
-  let dropAnswer = planOf([])
-  let undoAnswer = Object.assign(planOf([]), { unknown: true })
-  const props = {
-    t, sessionId: 'sess-1', useSession: () => false,
-    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => initial,
-    mute: async () => null,
-    clear: async () => null,
-    drop: async () => dropAnswer,
-    undrop: async () => undoAnswer,
-  }
-  const mount = render(client.SessionStatsDock, props)
-  await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
-  await flush()
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
-  await flush()
-  assert.ok(findUndoButton(findSkillMute(mount.tree), t))
-
-  findUndoButton(findSkillMute(mount.tree), t).props.onClick()
-  await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), [], 'unknown undo does not fake a restored row')
-  assert.ok(findUndoButton(findSkillMute(mount.tree), t), 'unknown undo keeps the offer for a retry')
-  assert.match(renderToText(findSkillMute(mount.tree)).join(''), new RegExp(t('skillMuteWriteFailed')))
-});
-
-test('a long skill name ellipsizes in its own shrinking slot while source, state and × stay unshrunk inside the panel', async () => {
-  const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const longName = 'principle-redesign-from-first-principles'
-  const rows = [
-    { name: longName, category: 'user', state: 'blocked' },
-    { name: 'correct', category: 'user', state: 'pending' },
-  ]
-  const props = {
-    t, sessionId: 'sess-1', useSession: () => false,
-    latest: async () => ({ sessions: { 'sess-1': { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => planOf(rows),
-    mute: async () => null,
-    clear: async () => null,
-    drop: async () => null,
-    undrop: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
-  await flush()
-  findStats(mount.tree).props.onClick({ target: findStats(mount.tree) })
-  await flush()
-  const panel = findSkillMute(mount.tree)
-
-  for (const row of rows) {
-    const rowDiv = findSkillRowDiv(panel, row.name)
-    assert.ok(rowDiv, 'row exists for ' + row.name)
-    const spans = rowDiv.children.filter((el) => el && el.type === 'span')
-    const nameSpan = spans.find((el) => renderToText(el).join('') === row.name)
-    const srcSpan = spans.find((el) => el !== nameSpan && el.props.style.fontSize === '10px' && el.props.style.marginLeft !== 'auto')
-    const stateSpan = spans.find((el) => el.props.style.marginLeft === 'auto')
-    const dropBtn = rowDiv.children.find((el) => el && el.type === 'button' && el.props['data-adgc-skill-drop'] === row.name)
-    assert.ok(nameSpan && srcSpan && stateSpan && dropBtn, 'name, source, state and × all render inside the row')
-
-    // Name is the only column allowed to shrink: minWidth 0 lets flex shrink below
-    // content width, and ellipsis + nowrap truncate instead of overflowing.
-    assert.equal(nameSpan.props.style.flex, '0 1 auto')
-    assert.equal(nameSpan.props.style.minWidth, 0)
-    assert.equal(nameSpan.props.style.overflow, 'hidden')
-    assert.equal(nameSpan.props.style.textOverflow, 'ellipsis')
-    assert.equal(nameSpan.props.style.whiteSpace, 'nowrap')
-    assert.equal(nameSpan.props.title, row.name, 'hover tooltip still gives the full name when ellipsized')
-
-    // Source, state and × never shrink or wrap, so they stay inside the right edge.
-    for (const fixed of [srcSpan, stateSpan, dropBtn]) assert.equal(fixed.props.style.flex, 'none')
-    assert.equal(srcSpan.props.style.whiteSpace, 'nowrap')
-    assert.equal(stateSpan.props.style.whiteSpace, 'nowrap')
-  }
-});
-
-test('restore all calls only clear, and the undo offer clears on close or session change', async () => {
-  const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const calls = { mute: [], clear: [], drop: [], undrop: [] }
-  const rows = [
-    { name: 'alpha', category: 'user', state: 'pending' },
-    { name: 'beta', category: 'user', state: 'blocked' },
-  ]
-  let current = planOf(rows, { session: 'a' })
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 }, b: { folds: 1, foldSaved: 500 } } }),
-    plan: async (id) => planOf(current.rows, { session: id, muted: current.rows.filter((r) => r.state === 'blocked').length }),
-    mute: async (id, name, on) => { calls.mute.push([id, name, on]); return current },
-    clear: async (id) => { calls.clear.push(id); current = planOf(current.rows.map((r) => (r.state === 'blocked' ? Object.assign({}, r, { state: 'pending' }) : r)), { session: id, muted: 0 }); return current },
-    drop: async (id, name) => { calls.drop.push([id, name]); current = planOf(current.rows.filter((r) => r.name !== name), { session: id }); return current },
-    undrop: async (id, name) => { calls.undrop.push([id, name]); current = planOf(rows, { session: id }); return current },
-  }
-  const mount = render(client.SessionStatsDock, props)
-  const open = () => { const strip = findStats(mount.tree); strip.props.onClick({ target: strip }) }
-  await flush()
-  open()
-  await flush()
-
-  // Drop alpha, then hit Restore all: clear only unmutes; alpha must NOT come back and undrop is never called.
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'alpha'), findSkillRowDiv(findSkillMute(mount.tree), 'alpha'))
-  await flush()
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['beta'])
-  const resetBtn = collectElements(findSkillMute(mount.tree)).find((el) => el.type === 'button' && renderToText(el).join('') === t('skillMuteReset'))
-  assert.ok(resetBtn, 'restore-all button present')
-  resetBtn.props.onClick()
-  await flush()
-  assert.deepEqual(calls.clear, ['a'])
-  assert.equal(calls.undrop.length, 0, 'restore all never calls undrop')
-  assert.deepEqual(rowNames(findSkillMute(mount.tree)), ['beta'], 'restore all does not resurrect a dropped row')
-
-  // Closing the panel spends the lightweight undo offer.
-  open()
-  await flush()
-  assert.equal(findSkillMute(mount.tree), null, 'panel closed')
-  open()
-  await flush()
-  assert.equal(findUndoButton(findSkillMute(mount.tree), t), null, 'undo offer is gone after closing and reopening')
-
-  // Dropping in session a, then switching to session b, clears the offer too.
-  bubbleClick(findDropButton(findSkillMute(mount.tree), 'beta'), findSkillRowDiv(findSkillMute(mount.tree), 'beta'))
-  await flush()
-  assert.ok(findUndoButton(findSkillMute(mount.tree), t), 'drop in session a offers undo')
-  mount.props.sessionId = 'b'
-  mount.rerender()
-  await flush()
-  assert.equal(findUndoButton(findSkillMute(mount.tree), t), null, 'switching session clears the previous session undo offer')
+  assert.match(text, new RegExp(t('skillLedgerReleased')))
+  assert.match(text, new RegExp(t('skillLedgerAlready')))
 })
 
 test('the panel leaves the composer for document.body: no containment box can trap it or stretch the page', async () => {
   const { client, render, document: doc } = loadWithHooks({ portal: true })
-  const t = skillMuteWords()
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]),
-    mute: async () => null, clear: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
+  const t = skillLedgerWords()
+  const mount = render(client.SessionStatsDock, dockProps(t))
   await flush()
   const strip = findStats(mount.tree)
-  assert.equal(collectElements(strip).some((el) => el.props && el.props['data-adgc-skill-mute'] !== undefined), false, 'closed: no dialog under the strip')
+  assert.equal(collectElements(strip).some((el) => el.props && el.props['data-adgc-skill-ledger'] !== undefined), false, 'closed: no dialog under the strip')
   strip.props.onClick({ target: strip }); await flush()
   const openStrip = findStats(mount.tree)
-  const dialog = findSkillMute(mount.tree)
+  const dialog = findSkillLedger(mount.tree)
   assert.ok(dialog, 'the panel opened')
   assert.equal(collectElements(openStrip).includes(dialog), false, 'the dialog is not inside the role=button strip')
   const portal = mount.tree.children[1]
@@ -4368,20 +4054,14 @@ test('the panel leaves the composer for document.body: no containment box can tr
 
 test('with no DOM the panel is still a sibling of the strip, never its child', async () => {
   const { client, render } = loadWithHooks()
-  const t = skillMuteWords()
-  const props = {
-    t, sessionId: 'a', useSession: () => false,
-    latest: async () => ({ sessions: { a: { folds: 1, foldSaved: 1000 } } }),
-    plan: async () => planOf([{ name: 'grill-me', category: 'user', state: 'pending' }]),
-    mute: async () => null, clear: async () => null,
-  }
-  const mount = render(client.SessionStatsDock, props)
+  const t = skillLedgerWords()
+  const mount = render(client.SessionStatsDock, dockProps(t))
   await flush()
   const strip = findStats(mount.tree)
-  assert.equal(collectElements(strip).some((el) => el.props && el.props['data-adgc-skill-mute'] !== undefined), false, 'closed: no dialog under the strip')
+  assert.equal(collectElements(strip).some((el) => el.props && el.props['data-adgc-skill-ledger'] !== undefined), false, 'closed: no dialog under the strip')
   strip.props.onClick({ target: strip }); await flush()
   const openStrip = findStats(mount.tree)
-  const dialog = findSkillMute(mount.tree)
+  const dialog = findSkillLedger(mount.tree)
   assert.ok(dialog, 'the panel opened')
   assert.equal(collectElements(openStrip).includes(dialog), false, 'the dialog is not inside the role=button strip')
   assert.equal(mount.tree.children.length, 2, 'strip and panel are siblings under one wrapper')

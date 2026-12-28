@@ -15,7 +15,7 @@ updated: 2026-12-23
 - `ctx.provide` 缺失、provide 抛错、build 抛错都只 report 一次；日志仍按服务名（`adgcSkillMute → "skill mute"`）输出 `<label> service not registered: …`。
 
 ## 落地
-- 八个模块：health / update / news / stats / cleanup / skills / idle / skill-mute；每个只留 class 与方法表，末尾是 `export const registerXService = defineRemoteService(...)`。
+- 八个模块：health / update / news / stats / cleanup / skills / idle / skill-release；每个只留 class 与方法表，末尾是 `export const registerXService = defineRemoteService(...)`。
 - `health.mjs` 新增 `onProvide(key)`；index.js 八个服务（含 health）都用它，不再手写 7 段相同闭包。
 - 行为不变：每个服务的 descriptor 仍 version 1、direct；`typertRemote` 仍冻结且 serviceKey = namespace = key；ctx.provide 失败仍是空 disposer + report。
 

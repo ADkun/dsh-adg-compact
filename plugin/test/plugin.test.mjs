@@ -163,7 +163,7 @@ test('a config key the schema dropped is reported, not silently defaulted', asyn
  */
 const TOOL_CONTRACTS = {
   fold: {
-    description: 'Fold a settled span of this conversation into one note, keeping the original in the local archive, retrievable with unfold. The range is chosen for you: the stretch before the newest user message, or - when that is too small - the settled work after it, never across a tool call and its result, never over a note, never over the newest user message. Nothing outside the span changes. Refuses with a reason when nothing is safely foldable, and the reason says what is in the way. The newest messages are off-limits and the window slides forward as work continues, so a refusal now is not a promise about later - but do not retry, do more work and fold again. Pass focus to name something that must survive; call recall instead when you only need one detail.',
+    description: 'Fold a settled span of this conversation into one note, keeping the original in the local archive, retrievable with unfold. The range is chosen for you: the stretch before the newest user message, or - when that is too small - the settled work after it, never across a tool call and its result, never over a note, never over the newest user message. Nothing outside the span changes. Refuses with a reason when nothing is safely foldable, and the reason says what is in the way. The newest messages are off-limits and the window slides forward as work continues, so a refusal now is not a promise about later - but do not retry, do more work and fold again. Pass focus to name something that must survive; call recall instead when you only need one detail. Pass release with the names of skills you no longer need, so the fold stops putting them back.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -171,6 +171,13 @@ const TOOL_CONTRACTS = {
         focus: {
           type: 'string',
           description: 'What the note must not lose, in your own words. Optional.'
+        },
+        release: {
+          type: 'array',
+          items: {
+            type: 'string'
+          },
+          description: 'Skill names this fold should stop re-attaching. Optional.'
         }
       }
     },
@@ -211,6 +218,20 @@ const TOOL_CONTRACTS = {
         detail: {
           type: 'string',
           description: 'One sentence explaining the refusal.'
+        },
+        released: {
+          type: 'array',
+          items: {
+            type: 'string'
+          },
+          description: 'Skill names this fold released.'
+        },
+        ignored: {
+          type: 'array',
+          items: {
+            type: 'string'
+          },
+          description: "Names not released: not in this session's skill ledger, or the write did not save."
         }
       },
       required: [
@@ -452,6 +473,23 @@ const TOOL_CONTRACTS = {
         },
         note: {
           type: 'string'
+        },
+        skills: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              name: {
+                type: 'string'
+              },
+              state: {
+                type: 'string',
+                description: 'already, pending or released'
+              }
+            }
+          },
+          description: 'Skill ledger of this session, one entry per skill loaded. Omitted when empty.'
         }
       },
       required: [

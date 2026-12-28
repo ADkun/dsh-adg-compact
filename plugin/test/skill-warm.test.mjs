@@ -4,7 +4,7 @@ import { warmPrefix, replayMessage } from '../index.js'
 
 const block = (name, body) => '<skill_content name="' + name + '">\n<skill_instructions>\n' + body + '\n</skill_instructions>\n</skill_content>'
 const normal = { id: 'u0', role: 'user', content: [{ type: 'text', text: 'the real task' }], source: { kind: 'user' } }
-const injected = { id: 'i1', role: 'user', content: [{ type: 'text', text: block('grill-me', 'ASK QUESTIONS') }], source: { kind: 'dsh-adg-compact', form: 'skill-reinvoke', name: 'grill-me', category: 'user' } }
+const injected = { id: 'i1', role: 'user', content: [{ type: 'text', text: block('grill-me', 'ASK QUESTIONS') }], source: { kind: 'dsh-adg-compact', form: 'skill-reinvoke', name: 'grill-me' } }
 
 function sessionWith(events) {
   return { surface: { nodes: events.map((_, i) => i) }, eventAt: (i) => events[i], deriveEventMessage: (e) => e.data.message || e.data }

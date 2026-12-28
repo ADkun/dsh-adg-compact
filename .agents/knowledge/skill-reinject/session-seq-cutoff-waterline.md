@@ -4,10 +4,10 @@ status: confirmed
 topic: skill-reinject
 sources:
   - plugin/lib/skill-reinject.mjs（postCutoffLoads / poolRows / absorb）
-  - plugin/lib/skill-mute.mjs（SkillMuteService）
+  - plugin/lib/skill-release.mjs（SkillReleaseService）
   - plugin/client.js（SessionStatsDock writeSeq）
-  - plugin/test/skill-reinject.test.mjs / skill-mute.test.mjs / client.test.mjs（2026-12-27 673/673 通过 + 对抗评审 repro 复跑验证）
-updated: 2026-12-27
+  - plugin/test/skill-reinject.test.mjs / skill-release.test.mjs / client.test.mjs（2026-12-28 663/663 通过）
+updated: 2026-12-28
 ---
 
 **结论**：以 `session.seq` 作移除 cutoff 的水位线必须按半开区间划分——`session.seq` 是**下一事件**的序号（既有事件 `seq` 为 `0..session.seq-1`），因此 `seq < cutoff` 才是移除前的旧加载，drop 后紧接着追加的第一条事件恰好 `seq === cutoff`（用 `seq > cutoff` 会把这条新加载吞掉）。同次评审确认的另外三条边界：

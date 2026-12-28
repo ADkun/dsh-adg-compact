@@ -36,7 +36,7 @@ import { slimRequest, slimDecode } from './lib/slim-protocol.mjs'
 import { createReminder } from './lib/reminder.mjs'
 import { createInstructionDiff } from './lib/instruction-diff.mjs'
 import { createSkillReinject } from './lib/skill-reinject.mjs'
-import { SKILL_MUTE_SERVICE_KEY, createSessionMutes, registerSkillMuteService } from './lib/skill-mute.mjs'
+import { SKILL_RELEASE_SERVICE_KEY, createSkillReleases, registerSkillReleaseService } from './lib/skill-release.mjs'
 import { SKILLS_SERVICE_KEY, collectSkillCatalog, scanFilesystemSkills, mergeSkillCatalog, registerSkillsService } from './lib/skills-service.mjs'
 import { createStashReinject } from './lib/stash-reinject.mjs'
 import { DEFAULTS, buildSchema, buildConfig } from './lib/config.mjs'
@@ -537,36 +537,75 @@ export async function apply(ctx, config) {
     return mergeSkillCatalog(base, scanned)
   }
   ctx.effect(() => registerSkillsService(ctx, { read: readSkills, log, onResult: health.onProvide(SKILLS_SERVICE_KEY) }), NS + ': skills service')
-  // The panel's mute set: which skills THIS session re-injects nothing for. It lives
-  // in its own state slot ('skills'), so a write here can never touch the stash, the
-  // growth baseline or the ledger.
-  const muteSlot = createSlotStore(kernel, 'skills', { clearable: true })
-  const muteStore = {
-    load: muteSlot.load,
+  // The panel's release map: which skills THIS session has released from
+  // re-injection, each behind a waterline. It lives in its own state slot
+  // ('skills'), so a write here can never touch the stash, the growth baseline or
+  // the ledger.
+  const releaseSlot = createSlotStore(kernel, 'skills', { clearable: true })
+  const releaseStore = {
+    load: releaseSlot.load,
     save: async (id, record) => {
       const rec = record && typeof record === 'object' ? record : {}
-      const muted = (Array.isArray(rec.muted) ? rec.muted : []).filter((name) => typeof name === 'string' && name)
-      const dropped = {}
-      const raw = rec.dropped && typeof rec.dropped === 'object' && !Array.isArray(rec.dropped) ? rec.dropped : {}
+      const raw = rec.released && typeof rec.released === 'object' && !Array.isArray(rec.released) ? rec.released : {}
+      const released = {}
       for (const [key, seq] of Object.entries(raw)) {
-        if (key && Number.isFinite(seq) && seq > 0) dropped[key] = seq
+        if (key && Number.isFinite(seq) && seq > 0) released[key] = seq
       }
-      return muted.length === 0 && Object.keys(dropped).length === 0
-        ? muteSlot.clear(id)
-        : muteSlot.save(id, { muted, dropped })
+      return Object.keys(released).length === 0
+        ? releaseSlot.clear(id)
+        : releaseSlot.save(id, { released })
     },
   }
-  const sessionMutes = createSessionMutes({ load: muteStore.load, save: muteStore.save, log })
-  // The panel's one channel: read the plan, switch one name off or on, restore all.
-  // A switch answers with the whole fresh plan, so the browser repaints from one
-  // answer instead of asking again and racing itself.
-  ctx.effect(() => registerSkillMuteService(ctx, {
+  const skillReleases = createSkillReleases({ load: releaseStore.load, save: releaseStore.save, log })
+  // The panel's one channel: read the ledger, release or restore one name. A write
+  // answers with the whole fresh plan, so the browser repaints from one answer
+  // instead of asking again and racing itself.
+  ctx.effect(() => registerSkillReleaseService(ctx, {
     sessions: liveSessions,
-    mutes: sessionMutes,
+    releases: skillReleases,
     plan: (session, options) => skillReinject.plan(session, options),
     log,
-    onResult: health.onProvide(SKILL_MUTE_SERVICE_KEY),
-  }), NS + ': skill mute service')
+    onResult: health.onProvide(SKILL_RELEASE_SERVICE_KEY),
+  }), NS + ': skill release service')
+  // The ledger with this session's release rules applied: the panel and the budget
+  // tool read the same answer.
+  const skillPlanFor = async (session) => {
+    const rules = await skillReleases.rules(sessionIdOf(session), Number(session && session.seq))
+    return skillReinject.plan(session, { released: rules.released })
+  }
+  // Record a fold's release names. Only names in this session's ledger get a
+  // waterline at the session's current seq; anything else comes back as ignored.
+  const releaseSkillNames = async (session, names) => {
+    const id = sessionIdOf(session)
+    const seq = Number(session && session.seq)
+    const ledger = new Map()
+    if (id && Number.isFinite(seq) && seq > 0) {
+      try {
+        for (const name of skillReinject.names(session)) {
+          const key = String(name).toLowerCase()
+          if (!ledger.has(key)) ledger.set(key, name)
+        }
+      } catch (error) {
+        log('skill ledger read skipped: ' + message(error))
+      }
+    }
+    const released = []
+    const ignored = []
+    const seen = new Set()
+    for (const raw of Array.isArray(names) ? names : []) {
+      const text = String(raw == null ? '' : raw).trim()
+      const key = text.toLowerCase()
+      if (!text || seen.has(key)) continue
+      seen.add(key)
+      const canonical = ledger.get(key)
+      if (!canonical) { ignored.push(text); continue }
+      let ok = false
+      try { ok = await skillReleases.set(id, canonical, true, seq) } catch (error) { log('skill release skipped: ' + message(error)) }
+      if (ok) released.push(canonical)
+      else ignored.push(text)
+    }
+    return { released, ignored }
+  }
   // The stash: the model's own saved text, carried back verbatim after the fold that
   // took it. It lives in its own durable state slot ('stash') so it survives a restart
   // and a warm fold; the tool and the per-step splice share one store.
@@ -643,10 +682,10 @@ export async function apply(ctx, config) {
       throw error
     }
   }
-  ctx.effect(() => registerTracked(foldTool({ door, idleFold })), NS + ': register fold')
+  ctx.effect(() => registerTracked(foldTool({ door, idleFold, releaseSkills: releaseSkillNames })), NS + ': register fold')
   ctx.effect(() => registerTracked(unfoldTool({ cfg, kernel })), NS + ': register unfold')
   ctx.effect(() => registerTracked(recallTool({ cfg, kernel })), NS + ': register recall')
-  ctx.effect(() => registerTracked(budgetTool({ cfg, kernel, meter })), NS + ': register budget')
+  ctx.effect(() => registerTracked(budgetTool({ cfg, kernel, meter, skillsPlan: skillPlanFor })), NS + ': register budget')
   ctx.effect(() => registerTracked(delayTool({ reminder })), NS + ': register delay')
   ctx.effect(() => registerTracked(stashTool({ stash: stashReinject })), NS + ': register stash')
   // The human-driven doors onto the same fold: `/hotfold` (warm prefix) and `/coldfold`
@@ -724,15 +763,15 @@ export async function apply(ctx, config) {
     // does not lose a procedure it was following two folds later. Silence on failure:
     // a broken re-injection must never refuse the step.
     try {
-      // This session's own mutes and drop waterlines, read from the archive: a read
+      // This session's own release waterlines, read from the archive: a read
       // that fails is "no rules", so the step goes on rather than being refused over a preference.
       let rules = null
       try {
-        rules = await sessionMutes.rules(sessionIdOf(session))
+        rules = await skillReleases.rules(sessionIdOf(session), Number(session && session.seq))
       } catch (error) {
-        log('skill mute read skipped: ' + message(error))
+        log('skill release read skipped: ' + message(error))
       }
-      extra.push(...skillReinject.messagesFor(session, decision, rules && rules.muted, rules && rules.dropped))
+      extra.push(...skillReinject.messagesFor(session, decision, rules && rules.released))
     } catch (error) {
       log('skill re-injection skipped: ' + message(error))
     }
@@ -762,7 +801,6 @@ export async function apply(ctx, config) {
   ctx.on('session/event', (session, event) => {
     health.touch('session/event')
     idleFold.observe(session, event)
-    skillReinject.observe(session, event)
     return instructions.observe(session, event)
   })
   // Opening a session (resume) is also when its Agent is made: the one-shot
@@ -922,7 +960,7 @@ function registerTool(ctx, tool) {
  */
 const FOLD_BUSY = 'A fold is already running in this session.'
 
-function foldTool({ door, idleFold }) {
+function foldTool({ door, idleFold, releaseSkills }) {
   return {
     name: 'fold',
     description:
@@ -934,12 +972,18 @@ function foldTool({ door, idleFold }) {
       'safely foldable, and the reason says what is in the way. The newest messages are ' +
       'off-limits and the window slides forward as work continues, so a refusal now is not a ' +
       'promise about later - but do not retry, do more work and fold again. ' +
-      'Pass focus to name something that must survive; call recall instead when you only need one detail.',
+      'Pass focus to name something that must survive; call recall instead when you only need one detail. ' +
+      'Pass release with the names of skills you no longer need, so the fold stops putting them back.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         focus: { type: 'string', description: 'What the note must not lose, in your own words. Optional.' },
+        release: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Skill names this fold should stop re-attaching. Optional.',
+        },
       },
     },
     output: {
@@ -956,17 +1000,35 @@ function foldTool({ door, idleFold }) {
           after: { type: 'integer', description: 'Tokens the note costs.' },
           reason: { type: 'string', description: 'Why nothing was folded.' },
           detail: { type: 'string', description: 'One sentence explaining the refusal.' },
+          released: { type: 'array', items: { type: 'string' }, description: 'Skill names this fold released.' },
+          ignored: { type: 'array', items: { type: 'string' }, description: 'Names not released: not in this session' + "'s skill ledger, or the write did not save." },
         },
         required: ['status'],
       },
       render(_args, value) {
-        return [{ type: 'text', text: foldText(value) }]
+        const parts = [foldText(value)]
+        if (Array.isArray(value.released) && value.released.length > 0) {
+          parts.push('Stopped re-attaching: ' + value.released.join(', ') + '.')
+        }
+        if (Array.isArray(value.ignored) && value.ignored.length > 0) {
+          parts.push('Not released, ignored: ' + value.ignored.join(', ') + '.')
+        }
+        return [{ type: 'text', text: parts.join('\n') }]
       },
     },
     isConcurrencySafe: () => false,
     async execute(args, exec) {
       const session = sessionOf(exec)
       const focus = args && typeof args.focus === 'string' ? args.focus : undefined
+      // Release first: a fold that ends deferred, busy or failed still recorded what
+      // the caller no longer needs, and repeating the same names costs no write.
+      const asked = args && Array.isArray(args.release)
+        ? args.release.map((name) => (typeof name === 'string' ? name.trim() : '')).filter(Boolean)
+        : []
+      let rel
+      if (asked.length > 0 && typeof releaseSkills === 'function') {
+        try { rel = await releaseSkills(session, asked) } catch (error) { rel = undefined }
+      }
       // The boundary (registerTool → projectDeclared) keeps the internal transaction
       // record foldSpan returns for the compaction engine out of the tool's value.
       const result = await door.fold(session, { focus, signal: exec.signal })
@@ -975,7 +1037,7 @@ function foldTool({ door, idleFold }) {
       // this result is committed: the Host's data bit ends the turn here (no next
       // model call) instead of asking a prompt to talk the model out of working).
       if (idleFold && idleFold.isPreheatTurn(session) && typeof exec.concludeTurn === 'function') exec.concludeTurn()
-      return result
+      return rel ? { ...result, ...rel } : result
     },
   }
 }
@@ -2188,7 +2250,7 @@ function recallTool({ cfg, kernel }) {
 
 // --------------------------------------------------------------- budget tool
 
-function budgetTool({ cfg, kernel, meter }) {
+function budgetTool({ cfg, kernel, meter, skillsPlan }) {
   return {
     name: 'budget',
     description:
@@ -2211,6 +2273,18 @@ function budgetTool({ cfg, kernel, meter }) {
           foldable_messages: { type: 'integer' },
           foldable_reason: { type: 'string', description: 'Why a fold would take nothing, when it would take nothing.' },
           note: { type: 'string' },
+          skills: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                name: { type: 'string' },
+                state: { type: 'string', description: 'already, pending or released' },
+              },
+            },
+            description: 'Skill ledger of this session, one entry per skill loaded. Omitted when empty.',
+          },
         },
         required: ['tokens'],
       },
@@ -2223,11 +2297,12 @@ function budgetTool({ cfg, kernel, meter }) {
         const foldable = value.foldable_tokens
           ? 'a fold now would take ' + compactNumber(value.foldable_tokens) + ' tokens (' + value.foldable_messages + ' messages)'
           : 'a fold now would take nothing: ' + (value.foldable_reason || 'nothing to fold')
-        return [{
-          type: 'text',
-          text: compactNumber(value.tokens) + ' tokens in context' + share + '; ' + archive + '; ' +
-            protectedTail + '; ' + foldable,
-        }]
+        let text = compactNumber(value.tokens) + ' tokens in context' + share + '; ' + archive + '; ' +
+          protectedTail + '; ' + foldable
+        if (Array.isArray(value.skills) && value.skills.length > 0) {
+          text += '\nskills: ' + value.skills.map((skill) => skill.name + ' (' + skill.state + ')').join(', ')
+        }
+        return [{ type: 'text', text }]
       },
     },
     isConcurrencySafe: () => true,
@@ -2244,6 +2319,18 @@ function budgetTool({ cfg, kernel, meter }) {
       const nodes = readSurface(session, service)
       const plan = await askPlan({ kernel, cfg, session, nodes, signal: exec.signal })
       const verdict = foldVerdict(plan, cfg)
+      let skills
+      if (typeof skillsPlan === 'function') {
+        try {
+          const ledger = await skillsPlan(session)
+          const rows = ledger && Array.isArray(ledger.rows)
+            ? ledger.rows.map((row) => ({ name: row.name, state: row.state }))
+            : []
+          if (rows.length > 0) skills = rows
+        } catch {
+          skills = undefined
+        }
+      }
       return {
         tokens,
         ...(window ? { window, percent: Math.round((tokens / window) * 100) } : {}),
@@ -2255,6 +2342,7 @@ function budgetTool({ cfg, kernel, meter }) {
         foldable_messages: verdict.ok ? verdict.messages : 0,
         ...(verdict.ok ? {} : { foldable_reason: verdict.detail }),
         note: window && tokens / window > 0.5 ? 'over half full' : 'there is room',
+        ...(skills ? { skills } : {}),
       }
     },
   }

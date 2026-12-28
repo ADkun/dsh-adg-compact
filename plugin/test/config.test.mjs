@@ -23,7 +23,7 @@ test('the client form block is generated from the descriptor (no hand drift)', (
 })
 
 test('DEFAULTS is derived one value per key', () => {
-  assert.equal(CONFIG_KEYS.length, 33)
+  assert.equal(CONFIG_KEYS.length, 30)
   assert.deepEqual(Object.keys(DEFAULTS).sort(), CONFIG_KEYS.map((k) => k.key).sort())
   assert.equal(DEFAULTS.softGrowthRatio, 0.3)
   assert.equal(DEFAULTS.softGrowthCeiling, 80000)
@@ -39,9 +39,6 @@ test('DEFAULTS is derived one value per key', () => {
   assert.equal(DEFAULTS.idleFoldIncludeSubagents, false)
   assert.equal(DEFAULTS.summaryEffort, 'minimal')
   assert.equal(DEFAULTS.reinjectSkills, true)
-  assert.equal(DEFAULTS.reinjectUserSkills, true)
-  assert.equal(DEFAULTS.reinjectModelSkills, true)
-  assert.equal(DEFAULTS.reinjectSkillsMax, 0)
   assert.equal(DEFAULTS.reinjectSkillsBlocklist, '')
 })
 
@@ -56,8 +53,8 @@ test('the knobs nobody touches by default live in the advanced group', () => {
   assert.ok(!groups.folding.includes('thresholdRatio'), 'the compaction-engine threshold moved to advanced')
   // The two exemption lists sit together, and the wider one comes first.
   assert.deepEqual(groups.slimming, ['slimThresholdTokens', 'slimSkipTools', 'slimSpillSkipTools', 'contextLines'])
-  // The re-injection block: a master switch, the two categories, and the cap.
-  assert.deepEqual(groups.skill, ['reinjectSkills', 'reinjectUserSkills', 'reinjectModelSkills', 'reinjectSkillsMax', 'reinjectSkillsBlocklist'])
+  // The re-injection block: the master switch and the global never-re-attach list.
+  assert.deepEqual(groups.skill, ['reinjectSkills', 'reinjectSkillsBlocklist'])
 })
 
 test('the settings groups read in the order the form shows them', () => {

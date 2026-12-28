@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { apply } from '../index.js'
+import { REINJECT_FRAMING } from '../lib/skill-reinject.mjs'
 
 const pkg = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(pkg, '_tmp')
@@ -42,25 +43,25 @@ const userSkillEvent = (name, body, seq) => ({ type: 'user/message', seq, data: 
 const ptcEvent = (name, body, seq) => ({ type: 'tool/ptc-dispatch', seq, data: { name: 'skill', arguments: { name }, isError: false, content: [{ type: 'text', text: block(name, body) }] } })
 const summaryEvent = (cid, start, end, seq) => ({ type: 'compaction/summary', seq, data: { compactionId: cid, shadowedRange: { start, end }, shadowedSeqs: [] } })
 const step = (handlers, session) => handlers.get('agent/pre-step')({ agent: { session }, step: 1, turn: 1, messages: [], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
+const injectedOf = (decision) => decision.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke')
 
 test('a folded user skill is spliced back after the fold event', async (t) => {
   const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
   const session = sessionOf([userSkillEvent('grill-me', 'ASK QUESTIONS', 0), summaryEvent('c1', 0, 0, 1)], [1])
   const decision = await step(handlers, session)
-  const injected = decision.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke')
+  const injected = injectedOf(decision)
   assert.equal(injected.length, 1)
   assert.equal(injected[0].source.name, 'grill-me')
-  assert.equal(injected[0].source.category, 'user')
   assert.equal(injected[0].role, 'user')
   assert.match(injected[0].content[0].text, /ASK QUESTIONS/)
+  assert.ok(injected[0].content[0].text.startsWith(REINJECT_FRAMING + '\n\n'), 'the body carries the framing line')
 })
 
 test('a folded model (PTC) skill is spliced back too', async (t) => {
   const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
   const session = sessionOf([ptcEvent('research', 'FIND SOURCES', 0), summaryEvent('c1', 0, 0, 1)], [1])
   const decision = await step(handlers, session)
-  const injected = decision.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke')
-  assert.deepEqual(injected.map((m) => [m.source.name, m.source.category]), [['research', 'model']])
+  assert.deepEqual(injectedOf(decision).map((m) => m.source.name), ['research'])
 })
 
 test('the master switch off leaves the step untouched', async (t) => {
@@ -70,88 +71,57 @@ test('the master switch off leaves the step untouched', async (t) => {
   assert.equal(decision.messages.length, 0)
 })
 
-test('the model switch off drops a model skill but keeps a user one', async (t) => {
-  const handlers = mountOn(t, { reinjectModelSkills: false }, { tokenMeter: lowMeter })
-  const session = sessionOf([ptcEvent('research', 'M', 0), summaryEvent('c1', 0, 0, 1)], [1])
-  assert.equal((await step(handlers, session)).messages.length, 0)
-  const s2 = sessionOf([userSkillEvent('grill-me', 'U', 0), summaryEvent('c1', 0, 0, 1)], [1])
-  const d2 = await step(handlers, s2)
-  assert.equal(d2.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke').length, 1)
-})
-
-test('the cap keeps only the first N after ordering', async (t) => {
-  const handlers = mountOn(t, { reinjectSkillsMax: 1 }, { tokenMeter: lowMeter })
-  const session = sessionOf([userSkillEvent('a', 'A', 0), userSkillEvent('b', 'B', 1), summaryEvent('c1', 0, 1, 2)], [2])
-  const decision = await step(handlers, session)
-  assert.deepEqual(decision.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke').map((m) => m.source.name), ['a'])
-})
-
 test('a body already on the surface is not injected again', async (t) => {
   const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
-  const already = { type: 'user/message', seq: 1, data: { role: 'user', id: 'i1', content: [{ type: 'text', text: block('grill-me', 'ASK') }], source: { kind: 'dsh-adg-compact', form: 'skill-reinvoke', name: 'grill-me', category: 'user' } } }
+  const already = { type: 'user/message', seq: 1, data: { role: 'user', id: 'i1', content: [{ type: 'text', text: block('grill-me', 'ASK') }], source: { kind: 'dsh-adg-compact', form: 'skill-reinvoke', name: 'grill-me' } } }
   const session = sessionOf([userSkillEvent('grill-me', 'ASK', 0), already, summaryEvent('c1', 0, 0, 2)], [1, 2])
   const decision = await step(handlers, session)
-  assert.equal(decision.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke').length, 0)
+  assert.equal(injectedOf(decision).length, 0)
 })
 
-test('no fold yet means nothing is injected', async (t) => {
+test('a skill whose body left the surface is attached even without any fold', async (t) => {
   const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
-  const session = sessionOf([userSkillEvent('grill-me', 'ASK', 0)], [0])
+  const session = sessionOf([userSkillEvent('grill-me', 'ASK', 0)], [])
   const decision = await step(handlers, session)
-  assert.equal(decision.messages.length, 0)
+  assert.deepEqual(injectedOf(decision).map((m) => m.source.name), ['grill-me'])
 })
 
-test('the live Remote drops a row from the pre-step splice, survives clear, and undrop restores it', async (t) => {
+test('the live Remote releases a skill from the pre-step splice, a fresh load revives it, and re-ticking restores it', async (t) => {
   const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
   const events = [
-    userSkillEvent('drop-me', 'OLD DROP', 0),
-    userSkillEvent('keep', 'KEEP', 1),
+    userSkillEvent('release-me', 'OLD BODY', 0),
+    userSkillEvent('keep', 'KEEP BODY', 1),
     summaryEvent('c1', 0, 1, 2),
   ]
   const session = sessionOf(events, [2])
-  const namesOf = (decision) => decision.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke').map((m) => m.source.name)
-  const first = await step(handlers, session)
-  assert.deepEqual(namesOf(first).sort(), ['drop-me', 'keep'])
+  const namesOf = (decision) => injectedOf(decision).map((m) => m.source.name)
+  assert.deepEqual(namesOf(await step(handlers, session)).sort(), ['keep', 'release-me'])
 
-  const remote = handlers.provided.adgcSkillMute
-  assert.ok(remote, 'the skill-mute Remote was provided')
+  const remote = handlers.provided.adgcSkillRelease
+  assert.ok(remote, 'the skill-release Remote was provided')
+  const released = await remote.release('skill-int', 'release-me', true)
+  assert.deepEqual(released.rows, [
+    { name: 'release-me', state: 'released' },
+    { name: 'keep', state: 'pending' },
+  ])
+  assert.deepEqual(namesOf(await step(handlers, session)), ['keep'], 'a released skill leaves the step')
 
-  // Mute it, then drop it: the row leaves the plan and the pre-step stops carrying it,
-  // even though its old body only existed before the cutoff.
-  await remote.mute('skill-int', 'drop-me', true)
-  const droppedPlan = await remote.drop('skill-int', 'drop-me')
-  assert.deepEqual(droppedPlan.rows.map((r) => r.name), ['keep'])
-  assert.deepEqual(namesOf(await step(handlers, session)), ['keep'])
-
-  // Restore all only restores mutes: the dropped row stays gone.
-  const cleared = await remote.clear('skill-int')
-  assert.deepEqual(cleared.rows.map((r) => r.name), ['keep'])
-
-  // cutoff was session.seq (3) at drop time, so the very first event appended after
-  // the drop is seq 3 (=== cutoff). It resurrects the row unmuted and the step splices
-  // the new body once the fold shadows it.
-  events.push(userSkillEvent('drop-me', 'BRAND NEW DROP', 3))
-  events.push(summaryEvent('c2', 3, 3, 4))
+  // A real load at seq === cutoff (3) brings it back with the new body.
+  events.push(userSkillEvent('release-me', 'BRAND NEW BODY', 3), summaryEvent('c2', 3, 3, 4))
   session.surface.nodes = [4]
-  const resurrected = await remote.plan('skill-int')
-  const row = resurrected.rows.find((r) => r.name === 'drop-me')
-  assert.ok(row, 'the load at seq === cutoff brought the row back')
-  assert.notEqual(row.state, 'blocked')
-  assert.equal(row.state, 'pending')
-  const carriedAgain = (await step(handlers, session)).messages.filter((m) => m.source && m.source.form === 'skill-reinvoke' && m.source.name === 'drop-me')
-  assert.equal(carriedAgain.length, 1)
-  assert.match(carriedAgain[0].content[0].text, /BRAND NEW DROP/)
+  const revived = await remote.plan('skill-int')
+  assert.equal(revived.rows.find((row) => row.name === 'release-me').state, 'pending')
+  const carried = injectedOf(await step(handlers, session))
+  const fresh = carried.find((m) => m.source.name === 'release-me')
+  assert.ok(fresh)
+  assert.match(fresh.content[0].text, /BRAND NEW BODY/)
+  assert.doesNotMatch(fresh.content[0].text, /OLD BODY/)
 
-  // Dropping it again cuts off that reload too (cutoff now 5), and undrop restores it.
-  const droppedAgain = await remote.drop('skill-int', 'drop-me')
-  assert.deepEqual(droppedAgain.rows.map((r) => r.name), ['keep'])
-  assert.equal(namesOf(await step(handlers, session)).includes('drop-me'), false)
-
-  const undone = await remote.undrop('skill-int', 'drop-me', false)
-  const back = undone.rows.find((r) => r.name === 'drop-me')
-  assert.ok(back, 'undrop brings the row back into plan')
-  assert.notEqual(back.state, 'blocked')
-  const restoredStep = await step(handlers, session)
-  assert.deepEqual(namesOf(restoredStep), ['drop-me'])
-  assert.match(restoredStep.messages.find((m) => m.source && m.source.form === 'skill-reinvoke').content[0].text, /BRAND NEW DROP/)
+  // Release again at the current seq (5), then re-tick: release lifts the waterline.
+  const again = await remote.release('skill-int', 'release-me', true)
+  assert.equal(again.rows.find((row) => row.name === 'release-me').state, 'released')
+  assert.deepEqual(namesOf(await step(handlers, session)), ['keep'])
+  const restored = await remote.release('skill-int', 'release-me', false)
+  assert.equal(restored.rows.find((row) => row.name === 'release-me').state, 'pending')
+  assert.deepEqual(namesOf(await step(handlers, session)).sort(), ['keep', 'release-me'])
 })
