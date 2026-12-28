@@ -17,7 +17,7 @@
 | `plugin-cli` | 1 | 2026-12-16 | `knowledge/dsh-plugin-cli-order.md` |
 | `prompt-cost` | 1 | 2026-12-16 | `knowledge/instruction-diff-cost-threshold.md` |
 | `prompt-wording` | 1 | 2026-12-25 | `knowledge/fold-prompt-wording.md` |
-| `release` | 3 | 2026-12-16 | `knowledge/release/` |
+| `release` | 4 | 2026-12-28 | `knowledge/release/` |
 | `reminders` | 2 | 2026-12-22 | `knowledge/reminders/` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |
 | `skill-reinject` | 10 | 2026-12-28 | `knowledge/skill-reinject/` |
