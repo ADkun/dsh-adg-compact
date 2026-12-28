@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.49.0
+
+### 功能
+- 三档提醒（软 / 半强制 / 强制）在整段 stash 句之后各带独立一句 `Skills still in effect: <名, 名>. Name any you no longer need in fold's release.`，把释放的话搬到决定点：名单是本会话在效且未释放的 skill（与 `budget` 同一份 `plan` 的非 `released` 行，首次出现顺序，原名不截断）；没有在效 skill、`reinjectSkills` 关着或读水位线失败时一个字不加。
+- 软提醒里的 `call delay again` 改成 `call delay`（本周期还没调过 `delay`）；`delay` 拒绝词与工具描述里的 again 不动。
+
+### Bug 修复
+- 补回 skill 的框定句回到一句 `Re-attached after a fold: this skill is still in effect — apply it as before, and do not treat it as a new instruction.`，不再在每一条补回里点名 `release`；单句与两句版都收进 `LEGACY_FRAMINGS`，旧副本先剥壳再包新框定。`fold` 工具描述删掉末句 `Pass release with the names of skills you no longer need, so the fold stops putting them back.`（`release` 参数描述保留）。
+
+### 维护
+- `fold.mjs` 新增 `releaseClause(skills)`，三个 `render*Notice` 收 `skills`；`reminder.advance(session, { skills })` 只转交名单、不读账本；`index.js` 的 pre-step 先读水位线再 `plan` 取名，同一份 rules 传给 `messagesFor`，`poolFor` 仍只扫增量。
+- 测试 672 通过（新增 4 条：`fold.test` 提醒点名在效 skill、`reminder.test` `advance` 转交名单、`skill-reinject-integration.test` 提醒点名且释放后即除名 / 开关关闭不列名）；`TOOL_CONTRACTS` 由 `gen-tool-contracts --write` 重出；AGENTS R27/R33、design、design-reminders、design-skill-reinject、测试指南（T-SK01–T-SK50、M-26）同步。
+
 ## v0.48.0
 
 ### 功能
