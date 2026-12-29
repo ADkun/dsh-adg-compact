@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.49.3
+
+### Bug 修复
+- PTC 的 `run_code` 结果减重恢复。宿主 `renderRunOutput` 把 `logs` 的 text 块用 `join('')` 首尾相接（每个 console.log 条目自带结尾换行），`slimRunCode` 却拿 `logs.join('\n')` 做 `contentText.startsWith(joined)` 的哨兵，永远不命中而静默返回 null；0.4.1-alpha.1 把 Web、桌面端、sdk-preset、headless 的默认工具模式改成 PTC 后，所有 `run_code` 结果都不再减重。现按宿主帧比对并保留旧 '\n' 帧兼容，`runCodeLogs` 也接受多个 text 块，details 块（sandbox 提示 / outputTruncated 说明）原样留在尾部。
+
+### 维护
+- `TESTED_DSH` 0.4.0-alpha.2 → 0.4.1-alpha.1；`health.test` 的 newer 夹具改 `0.4.1-rc.1`；`docs/design-slimming.md` 的 PTC 帧描述与 `docs/testing-guide-slimming.md` T-S22 同步；新增 2 条 host 帧回归用例，插件用例 678 → 680。
+
 ## v0.49.2
 
 ### Bug 修复
