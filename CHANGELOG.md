@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.49.2
+
+### Bug 修复
+- skill 重注入只在 fold 真正带走正文后补回。PTC 模式经 `run_code` 调用 `tools.skill` 时，宿主把调用记成内层 `tool/ptc-dispatch`，外层 `run_code` 的结果可能只含程序打印的裸正文。旧判定只认 surface 上的 `<skill_content>` 包装，误判正文不在场，下一步立刻再注入一份完整副本。插件现按 `rootCallId` 把 PTC 加载对到外层 `tool/result`，结合 `compaction/summary` 的 `shadowedSeqs`（缺失时 `shadowedRange`）判断最新真实加载是否被 fold 盖住且载体已离开 surface；没有 fold 带走正文就不补，fold 后仍按原规则补回。真实回放中问题会话从下一步补回 3 份变为 0 份，已折叠会话仍补回 5 份。
+
+### 维护
+- 设置页「技能重注入」提示与设计文档同步为「折叠带走正文后才补回」；`skill-reinject.mjs` 的 JSDoc、注释与治理文档同步。
+- 新增覆盖：无 fold 不补、PTC 裸正文不立即补、载体仍在 surface 时嵌套 fold 不补、补回副本再次被折走后会再补、设置页提示不再承诺每步补回；插件用例 678（+6），内核 102、自检 14 不变。
+
 ## v0.49.1
 
 ### Bug 修复
