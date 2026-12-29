@@ -41,7 +41,7 @@ function sessionOf(events, surfaceSeqs) {
 }
 const userSkillEvent = (name, body, seq) => ({ type: 'user/message', seq, data: { role: 'user', id: 'u' + seq, content: [{ type: 'text', text: block(name, body) }], source: { kind: 'skill-invocation', name, form: 'instructions' } } })
 const ptcEvent = (name, body, seq) => ({ type: 'tool/ptc-dispatch', seq, data: { name: 'skill', arguments: { name }, isError: false, content: [{ type: 'text', text: block(name, body) }] } })
-const summaryEvent = (cid, start, end, seq) => ({ type: 'compaction/summary', seq, data: { compactionId: cid, shadowedRange: { start, end }, shadowedSeqs: [] } })
+const summaryEvent = (cid, start, end, seq, seqs = []) => ({ type: 'compaction/summary', seq, data: { compactionId: cid, shadowedRange: { start, end }, shadowedSeqs: seqs } })
 const step = (handlers, session) => handlers.get('agent/pre-step')({ agent: { session }, step: 1, turn: 1, messages: [], signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [] }))
 const injectedOf = (decision) => decision.messages.filter((m) => m.source && m.source.form === 'skill-reinvoke')
 
@@ -79,11 +79,44 @@ test('a body already on the surface is not injected again', async (t) => {
   assert.equal(injectedOf(decision).length, 0)
 })
 
-test('a skill whose body left the surface is attached even without any fold', async (t) => {
+test('a skill whose body left the surface stays alone until a fold shadows it', async (t) => {
   const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
-  const session = sessionOf([userSkillEvent('grill-me', 'ASK', 0)], [])
-  const decision = await step(handlers, session)
-  assert.deepEqual(injectedOf(decision).map((m) => m.source.name), ['grill-me'])
+  const events = [userSkillEvent('grill-me', 'ASK', 0)]
+  const session = sessionOf(events, [])
+  assert.equal(injectedOf(await step(handlers, session)).length, 0, 'no fold has taken the body, so the step leaves it alone')
+  events.push(summaryEvent('c1', 0, 0, 1))
+  session.surface.nodes = [1]
+  assert.deepEqual(injectedOf(await step(handlers, session)).map((m) => m.source.name), ['grill-me'])
+})
+
+test('a PTC skill whose run_code result still carries the body is not re-attached before a fold', async (t) => {
+  const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
+  const events = [
+    { type: 'tool/call', seq: 0, data: { name: 'run_code', callId: 'rc1', arguments: '{}' } },
+    { type: 'tool/ptc-dispatch', seq: 1, data: { name: 'skill', arguments: { name: 'bugzilla-resolve' }, isError: false, content: [{ type: 'text', text: block('bugzilla-resolve', 'FILL THE BUG') }], rootCallId: 'rc1' } },
+    { type: 'tool/result', seq: 2, data: { message: { role: 'tool', toolCallId: 'rc1', source: { kind: 'tool', callId: 'rc1' }, content: [{ type: 'text', text: 'FILL THE BUG raw body' }] } } },
+  ]
+  const session = sessionOf(events, [2])
+  assert.equal(injectedOf(await step(handlers, session)).length, 0, 'the run_code result is still on the surface: nothing was folded away')
+  events.push(summaryEvent('c1', 1, 2, 3))
+  session.surface.nodes = [3]
+  assert.deepEqual(injectedOf(await step(handlers, session)).map((m) => m.source.name), ['bugzilla-resolve'])
+})
+
+test('a PTC skill stays put through a fold that spares its run_code result, and returns once that result is folded too', async (t) => {
+  const handlers = mountOn(t, {}, { tokenMeter: lowMeter })
+  const events = [
+    { type: 'tool/call', seq: 0, data: { name: 'run_code', callId: 'rc1', arguments: '{}' } },
+    { type: 'tool/ptc-dispatch', seq: 1, data: { name: 'skill', arguments: { name: 'bugzilla-resolve' }, isError: false, content: [{ type: 'text', text: block('bugzilla-resolve', 'FILL THE BUG') }], rootCallId: 'rc1' } },
+    { type: 'tool/result', seq: 2, data: { message: { role: 'tool', toolCallId: 'rc1', source: { kind: 'tool', callId: 'rc1' }, content: [{ type: 'text', text: 'FILL THE BUG raw body' }] } } },
+  ]
+  const session = sessionOf(events, [2])
+  events.push(summaryEvent('c1', 0, 1, 3, [0, 1]))
+  session.surface.nodes = [2, 3]
+  assert.equal(injectedOf(await step(handlers, session)).length, 0, 'the fold hull reaches the dispatch, but the run_code result that carries the body is still on the surface')
+  events.push(summaryEvent('c2', 2, 3, 4, [2, 3]))
+  session.surface.nodes = [4]
+  assert.deepEqual(injectedOf(await step(handlers, session)).map((m) => m.source.name), ['bugzilla-resolve'], 'once the carrier is folded away too, the body comes back')
 })
 
 test('the live Remote releases a skill from the pre-step splice, a fresh load revives it, and re-ticking restores it', async (t) => {

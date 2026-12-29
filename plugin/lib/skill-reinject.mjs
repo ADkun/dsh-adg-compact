@@ -13,9 +13,11 @@
  *      session's release waterline for that name. A copy this plugin re-injected is
  *      not a load, so it never revives a released skill. The global settings list
  *      `reinjectSkillsBlocklist` removes a name entirely.
- *   2. Reconcile every step. At each `agent/pre-step`, every in-effect skill whose
- *      body is not on the surface is appended as one plain user message: a fixed
- *      framing line, a blank line, then the body verbatim.
+ *   2. After a fold. At each `agent/pre-step`, an in-effect skill whose latest
+ *      real load a fold has shadowed - and whose body is no longer on the surface
+ *      - is appended as one plain user message: a fixed framing line, a blank
+ *      line, then the body verbatim. A load no fold has taken away is never
+ *      duplicated; the model still has it (or chose not to read it).
  *   3. Release. A model names a skill in `fold`'s `release`, or a reader unticks its
  *      row in the panel; either writes a waterline `{ released: { name: seq } }`
  *      where seq is the session's seq at release time. A load at or after that seq
@@ -27,7 +29,7 @@
  */
 import { randomUUID } from 'node:crypto'
 
-import { SELF_KIND, eventAt, kindOf, messageOfEvent, readEvent } from './session-log.mjs'
+import { SELF_KIND, eventAt, kindOf, messageOfEvent, readEvent, shadowedSeqsOf } from './session-log.mjs'
 
 /** The source.form that marks a re-injected skill message (distinct from reminders). */
 export const SKILL_SOURCE_FORM = 'skill-reinvoke'
@@ -97,10 +99,12 @@ export function nameFromContent(text) {
 }
 
 /**
- * The skill loads one event records, as `{ name, text, seq }`. Only real loads
- * count: a user invocation, a model `skill` tool result, or a PTC `skill`
- * dispatch. A copy this plugin re-injected (source.kind SELF_KIND, form
- * skill-reinvoke) is not a load and is deliberately ignored here.
+ * The skill loads one event records, as `{ name, text, seq, rootCallId? }`. Only
+ * real loads count: a user invocation, a model `skill` tool result, or a PTC
+ * `skill` dispatch. A PTC load carries the `rootCallId` of the enclosing run_code
+ * call, whose tool/result is its surface carrier; absent it, the carrier is unknown.
+ * A copy this plugin re-injected (source.kind SELF_KIND, form skill-reinvoke) is
+ * not a load and is deliberately ignored here.
  *
  * `callNames` is threaded across a scan so a classic `skill` tool result can be
  * matched to the tool/call that named it (tool/result carries only a callId).
@@ -121,7 +125,9 @@ export function loadsOfEvent(event, callNames) {
     if (String(data.name) === 'skill' && !data.isError) {
       const text = textOf(data.content)
       const name = (data.arguments && data.arguments.name) || nameFromContent(text)
-      if (name) return [{ name: String(name), text, seq }]
+      // The enclosing run_code tool/result is this load's carrier on the surface.
+      const rootCallId = data.rootCallId != null ? String(data.rootCallId) : undefined
+      if (name) return [{ name: String(name), text, seq, rootCallId }]
     }
     return []
   }
@@ -171,12 +177,12 @@ export function activeSkills(loads) {
     const seq = Number(load.seq) || 0
     let a = byName.get(load.name)
     if (!a) {
-      a = { name: load.name, text: load.text, firstSeq: seq, lastSeq: seq, textSeq: seq }
+      a = { name: load.name, text: load.text, firstSeq: seq, lastSeq: seq, textSeq: seq, rootCallId: load.rootCallId }
       byName.set(load.name, a)
     } else {
       // The latest version wins by seq, not by input order: a caller that hands the
       // events out of order still keeps the newest body.
-      if (seq >= a.textSeq) { a.text = load.text; a.textSeq = seq }
+      if (seq >= a.textSeq) { a.text = load.text; a.textSeq = seq; a.rootCallId = load.rootCallId }
       a.firstSeq = Math.min(a.firstSeq, seq)
       a.lastSeq = Math.max(a.lastSeq, seq)
     }
@@ -245,13 +251,46 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
       const seq = Number.isFinite(skill.textSeq) ? skill.textSeq : Number(skill.lastSeq) || 0
       const seen = pool.byName.get(key)
       if (!seen) {
-        pool.byName.set(key, { name: skill.name, text: skill.text, firstSeq: skill.firstSeq, lastSeq: skill.lastSeq, textSeq: seq })
+        pool.byName.set(key, { name: skill.name, text: skill.text, firstSeq: skill.firstSeq, lastSeq: skill.lastSeq, textSeq: seq, rootCallId: skill.rootCallId })
         continue
       }
       // Take the newest body by seq, the same rule activeSkills uses.
-      if (seq >= seen.textSeq) { seen.text = skill.text; seen.textSeq = seq }
+      if (seq >= seen.textSeq) { seen.text = skill.text; seen.textSeq = seq; seen.rootCallId = skill.rootCallId }
       seen.firstSeq = Math.min(seen.firstSeq, skill.firstSeq)
       seen.lastSeq = Math.max(seen.lastSeq, skill.lastSeq)
+    }
+  }
+
+  /**
+   * What a fold and a tool result say to the fold gate: the numeric span each
+   * summary shadowed (the same hull shadowedEvents uses, so nested PTC dispatches
+   * inside the span are covered), and where each root call's tool/result landed.
+   */
+  function notice(pool, event, at) {
+    const data = event.data || {}
+    if (event.type === 'compaction/summary') {
+      const seqs = shadowedSeqsOf(data)
+      let lo
+      let hi
+      if (seqs) {
+        lo = Math.min(...seqs)
+        hi = Math.max(...seqs)
+      } else if (data.shadowedRange) {
+        const start = Number(data.shadowedRange.start)
+        const end = Number(data.shadowedRange.end)
+        if (Number.isFinite(start) && Number.isFinite(end)) {
+          lo = Math.min(start, end)
+          hi = Math.max(start, end)
+        }
+      }
+      if (Number.isFinite(lo) && Number.isFinite(hi) && lo <= hi) pool.folds.push({ lo, hi })
+      return
+    }
+    if (event.type === 'tool/result') {
+      const msg = data.message || {}
+      const src = msg.source || {}
+      const callId = msg.toolCallId != null ? msg.toolCallId : src.callId
+      if (callId != null) pool.callResults.set(String(callId), at)
     }
   }
 
@@ -260,7 +299,7 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
     if (!session || typeof session !== 'object') return []
     let pool = pools.get(session)
     if (!pool) {
-      pool = { scannedTo: 0, byName: new Map(), callNames: new Map() }
+      pool = { scannedTo: 0, byName: new Map(), callNames: new Map(), callResults: new Map(), folds: [] }
       pools.set(session, pool)
     }
     const end = Number(session.seq)
@@ -274,10 +313,43 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
         log('skill pool skipped seq ' + seq + ': ' + message(error))
         return [...pool.byName.values()]
       }
-      if (event) absorb(pool, activeSkills(loadsOfEvent(event.seq === undefined ? { ...event, seq } : event, pool.callNames)))
+      if (event) {
+        const at = event.seq === undefined ? seq : Number(event.seq)
+        notice(pool, event, at)
+        absorb(pool, activeSkills(loadsOfEvent(event.seq === undefined ? { ...event, seq } : event, pool.callNames)))
+      }
       pool.scannedTo = seq + 1
     }
     return [...pool.byName.values()]
+  }
+
+  /**
+   * Whether a fold has shadowed the latest real load that gave this skill its
+   * body. A user invocation and a classic tool result are their own surface
+   * carrier; a PTC dispatch rides the enclosing run_code tool/result, which the
+   * scan resolves through rootCallId. Before any fold takes that carrier away,
+   * the model still has the skill (or chose not to read it): never re-attach.
+   */
+  function foldedAway(session, skill) {
+    const pool = pools.get(session)
+    if (!pool || pool.folds.length === 0) return false
+    const at = [Number(skill.textSeq)]
+    if (skill.rootCallId !== undefined) {
+      const carrier = pool.callResults.get(String(skill.rootCallId))
+      if (carrier !== undefined) at.push(carrier)
+    }
+    return pool.folds.some((fold) => at.some((seq) => Number.isFinite(seq) && seq >= fold.lo && seq <= fold.hi))
+  }
+
+  /** Whether the latest load's carrier is still a node on the session surface. */
+  function delivered(session, skill) {
+    const pool = pools.get(session)
+    if (!pool) return false
+    const nodes = session && session.surface && Array.isArray(session.surface.nodes) ? session.surface.nodes : []
+    const carrier = skill.rootCallId !== undefined
+      ? pool.callResults.get(String(skill.rootCallId))
+      : Number(skill.textSeq)
+    return carrier !== undefined && nodes.includes(carrier)
   }
 
   /** Whether the window already stands where a fold fires anyway, so a re-injection yields to it. */
@@ -296,9 +368,12 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
    * The one decision chain, shared by messagesFor and plan.
    *
    * States: `released` when the name has a waterline newer than its latest real
-   * load; `already` when a body sits on the surface; `pending` otherwise. A name the
-   * global blocklist holds, or one with no body, is not a row. `carrying` is the
-   * pending set, unless the master switch is off or the window is at the fold line.
+   * load; `already` when a body sits on the surface or the latest load's carrier is
+   * still a surface node (a PTC skill printed without its <skill_content> wrapper is
+   * still delivered by the run_code result it rode in); `pending` otherwise. A name
+   * the global blocklist holds, or one with no body, is not a row. `carrying` is
+   * the pending set whose latest load a fold has shadowed, unless the master
+   * switch is off or the window is at the fold line.
    */
   function judge(session, decision, pool, options = {}) {
     // `want` is the pool minus blocklisted names and empty bodies, so presence stops early on names that can be rows.
@@ -313,9 +388,9 @@ export function createSkillReinject({ cfg, measure = () => null, log = () => {} 
       const key = String(skill.name).toLowerCase()
       const cutoff = cutoffs.get(key)
       const released = cutoff !== undefined && Number(skill.lastSeq) < cutoff
-      const state = released ? 'released' : present.has(key) ? 'already' : 'pending'
+      const state = released ? 'released' : present.has(key) || delivered(session, skill) ? 'already' : 'pending'
       rows.push({ name: skill.name, state })
-      if (state === 'pending') candidates.push(skill)
+      if (state === 'pending' && foldedAway(session, skill)) candidates.push(skill)
     }
     const standDown = enabled && candidates.length > 0 && standsDown(session)
     const carrying = enabled && !standDown ? candidates : []

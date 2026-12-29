@@ -17,7 +17,8 @@ function classicSkill(name, body, seqCall = 0, seqResult = 1, callId = 'c1') {
     { type: 'tool/result', seq: seqResult, data: { message: { role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, content: [{ type: 'text', text: block(name, body) }] } } },
   ]
 }
-const ptcSkill = (name, body, seq = 0, isError = false) => ({ type: 'tool/ptc-dispatch', seq, data: { name: 'skill', arguments: { name }, isError, content: [{ type: 'text', text: block(name, body) }] } })
+const ptcSkill = (name, body, seq = 0, isError = false, rootCallId) => ({ type: 'tool/ptc-dispatch', seq, data: { name: 'skill', arguments: { name }, isError, content: [{ type: 'text', text: block(name, body) }], ...(rootCallId ? { rootCallId } : {}) } })
+const summary = (seq, seqs) => ({ type: 'compaction/summary', seq, data: { compactionId: 'c' + seq, shadowedRange: { start: Math.min(...seqs), end: Math.max(...seqs) }, shadowedSeqs: seqs } })
 
 function mkSession(events, surfaceSeqs) {
   return {
@@ -110,8 +111,8 @@ test('parseBlocklist trims, lowercases, and drops empties', () => {
 })
 
 test('every re-attached body carries the framing once, verbatim ahead of the body', () => {
-  const events = [userSkill('a', 'BODY', 0)]
-  const out = svcOf().messagesFor(mkSession(events, []), { messages: [] })
+  const events = [userSkill('a', 'BODY', 0), summary(1, [0])]
+  const out = svcOf().messagesFor(mkSession(events, [1]), { messages: [] })
   assert.equal(out.length, 1)
   assert.equal(out[0].role, 'user')
   assert.equal(out[0].source.kind, SELF_KIND)
@@ -146,10 +147,68 @@ test('a skill whose body is on the surface is not attached again', () => {
   assert.deepEqual(svcOf().messagesFor(mkSession(events, [0]), { messages: [] }), [])
 })
 
-test('a skill whose body is not on the surface is attached without any fold', () => {
-  const events = [userSkill('a', 'A', 0), injected('a', 'A', 1)]
-  const out = svcOf().messagesFor(mkSession(events, []), { messages: [] })
-  assert.deepEqual(out.map((m) => m.source.name), ['a'], 'the pool comes from the whole log, folded or not')
+test('a skill whose body is not on the surface is not attached until a fold has shadowed it', () => {
+  const events = [userSkill('a', 'A', 0)]
+  const svc = svcOf()
+  const session = mkSession(events, [])
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }), [], 'no fold has taken the body, so the step leaves it alone')
+  events.push(summary(1, [0]))
+  session.surface.nodes = [1]
+  const out = svc.messagesFor(session, { messages: [] })
+  assert.deepEqual(out.map((m) => m.source.name), ['a'], 'once a fold takes the body away, the next step puts it back')
+})
+
+test('a PTC skill printed without its <skill_content> wrapper is not attached again before a fold', () => {
+  const events = [
+    { type: 'user/message', seq: 0, data: { role: 'user', id: 'u0', content: [{ type: 'text', text: 'task' }] } },
+    { type: 'tool/call', seq: 1, data: { name: 'run_code', callId: 'rc1', arguments: '{}' } },
+    ptcSkill('bugzilla-resolve', 'FILL THE BUG', 2, false, 'rc1'),
+    { type: 'tool/result', seq: 3, data: { message: { role: 'tool', toolCallId: 'rc1', source: { kind: 'tool', callId: 'rc1' }, content: [{ type: 'text', text: '# 填 Bugzilla 解决信息\nFILL THE BUG raw body' }] } } },
+  ]
+  const svc = svcOf()
+  const session = mkSession(events, [0, 3])
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }), [], 'the run_code result is still on the surface: nothing was folded away')
+  events.push(summary(4, [0]))
+  session.surface.nodes = [3, 4]
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }), [], 'a fold that did not shadow the carrier leaves it alone')
+  events.push(summary(5, [3, 4]))
+  session.surface.nodes = [5]
+  const out = svc.messagesFor(session, { messages: [] })
+  assert.deepEqual(out.map((m) => m.source.name), ['bugzilla-resolve'], 'the fold that shadowed the run_code result brings it back')
+  assert.equal(out[0].content[0].text, REINJECT_FRAMING + '\n\n' + block('bugzilla-resolve', 'FILL THE BUG'))
+})
+
+test('a PTC skill stays already while its run_code result is on the surface, even if a fold hull reaches the dispatch', async () => {
+  const events = [
+    { type: 'user/message', seq: 0, data: { role: 'user', id: 'u0', content: [{ type: 'text', text: 'task' }] } },
+    { type: 'tool/call', seq: 1, data: { name: 'run_code', callId: 'rc1', arguments: '{}' } },
+    ptcSkill('bug', 'FILL THE BUG', 2, false, 'rc1'),
+    summary(3, [1]),
+    { type: 'user/message', seq: 4, data: { role: 'user', id: 'u4', content: [{ type: 'text', text: '[note]' }] } },
+    { type: 'tool/result', seq: 5, data: { message: { role: 'tool', toolCallId: 'rc1', source: { kind: 'tool', callId: 'rc1' }, content: [{ type: 'text', text: 'FILL THE BUG raw body' }] } } },
+    summary(6, [0, 4]),
+  ]
+  const svc = svcOf()
+  const session = mkSession(events, [5, 6])
+  const plan = await svc.plan(session, {})
+  assert.deepEqual(plan.rows, [{ name: 'bug', state: 'already' }], 'the run_code result is still a surface node: the model has the skill')
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }), [], 'a hull that reaches the dispatch seq does not outweigh the carrier still on the surface')
+  events.push(summary(7, [5, 6]))
+  session.surface.nodes = [7]
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }).map((m) => m.source.name), ['bug'], 'once a fold shadows the carrier too, the skill comes back')
+})
+
+test('a re-attached copy that a later fold takes away is put back again', () => {
+  const events = [userSkill('a', 'BODY', 0), summary(1, [0])]
+  const svc = svcOf()
+  const session = mkSession(events, [1])
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }).map((m) => m.source.name), ['a'])
+  events.push(injected('a', 'BODY', 2), summary(3, [1, 2]))
+  session.surface.nodes = [3]
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }).map((m) => m.source.name), ['a'], 'the later fold took the restored copy: put it back once more')
+  events.push(injected('a', 'BODY', 4))
+  session.surface.nodes = [3, 4]
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }), [], 'the fresh copy on the surface is not doubled')
 })
 
 test('the master switch off injects nothing and plan reports enabled false', async () => {
@@ -161,25 +220,26 @@ test('the master switch off injects nothing and plan reports enabled false', asy
 })
 
 test('over the force-fold threshold the re-attachment stands down and plan says so', async () => {
-  const events = [userSkill('a', 'A', 0)]
+  const events = [userSkill('a', 'A', 0), summary(1, [0])]
   const high = createSkillReinject({ cfg: cfg(), measure: () => ({ tokens: 90000, window: 100000 }) })
-  assert.deepEqual(high.messagesFor(mkSession(events, []), { messages: [] }), [])
-  const plan = await high.plan(mkSession(events, []), {})
+  assert.deepEqual(high.messagesFor(mkSession(events, [1]), { messages: [] }), [])
+  const plan = await high.plan(mkSession(events, [1]), {})
   assert.equal(plan.standDown, true)
   assert.deepEqual(plan.rows, [{ name: 'a', state: 'pending' }], 'the row still says what the next step would carry')
   const low = createSkillReinject({ cfg: cfg(), measure: () => ({ tokens: 10000, window: 100000 }) })
-  assert.equal(low.messagesFor(mkSession(events, []), { messages: [] }).length, 1)
-  assert.equal((await low.plan(mkSession(events, []), {})).standDown, false)
+  assert.equal(low.messagesFor(mkSession(events, [1]), { messages: [] }).length, 1)
+  assert.equal((await low.plan(mkSession(events, [1]), {})).standDown, false)
 })
 
 test('a blocklisted skill is never attached again and is not a row, matched case-insensitively', async () => {
-  const events = [userSkill('DrawAI-Video', 'X', 0), userSkill('keep', 'KEEP', 1)]
+  const events = [userSkill('DrawAI-Video', 'X', 0), userSkill('keep', 'KEEP', 1), summary(2, [0, 1])]
   const svc = svcOf({ reinjectSkillsBlocklist: ' drawai-video ' })
-  const out = svc.messagesFor(mkSession(events, []), { messages: [] })
+  const session = mkSession(events, [2])
+  const out = svc.messagesFor(session, { messages: [] })
   assert.deepEqual(out.map((m) => m.source.name), ['keep'])
-  const plan = await svc.plan(mkSession(events, []), {})
+  const plan = await svc.plan(session, {})
   assert.deepEqual(plan.rows.map((row) => row.name), ['keep'])
-  assert.deepEqual(svc.names(mkSession(events, [])), ['keep'])
+  assert.deepEqual(svc.names(session), ['keep'])
 })
 
 test('a load with an empty body is not a row and is never attached', async () => {
@@ -218,18 +278,18 @@ test('a skill loaded before any fold is already a row, so it can be released bef
 })
 
 test('a release waterline newer than the latest real load marks the name released and stops attachment', async () => {
-  const events = [userSkill('a', 'A', 0)]
+  const events = [userSkill('a', 'A', 0), summary(1, [0])]
   const svc = svcOf()
-  const session = mkSession(events, [])
+  const session = mkSession(events, [1])
   assert.deepEqual(svc.messagesFor(session, { messages: [] }, { a: 2 }).map((m) => m.source.name), [])
   const plan = await svc.plan(session, { released: { a: 2 } })
   assert.deepEqual(plan.rows, [{ name: 'a', state: 'released' }])
 })
 
 test('a real load at or after the cutoff revives a released skill with its newest body', async () => {
-  const events = [userSkill('a', 'OLD', 0), ptcSkill('a', 'AT CUTOFF', 2)]
+  const events = [userSkill('a', 'OLD', 0), ptcSkill('a', 'AT CUTOFF', 2), summary(3, [0, 2])]
   const svc = svcOf()
-  const session = mkSession(events, [])
+  const session = mkSession(events, [3])
   const atCutoff = await svc.plan(session, { released: { a: 2 } })
   assert.deepEqual(atCutoff.rows, [{ name: 'a', state: 'pending' }], 'seq === cutoff is the first event after release')
   const out = svc.messagesFor(session, { messages: [] }, { a: 2 })
@@ -237,22 +297,23 @@ test('a real load at or after the cutoff revives a released skill with its newes
   assert.match(out[0].content[0].text, /AT CUTOFF/)
   assert.doesNotMatch(out[0].content[0].text, /OLD/)
   // A load still before the cutoff stays released.
-  events.push(ptcSkill('a', 'LATER', 3))
-  assert.deepEqual((await svc.plan(session, { released: { a: 4 } })).rows, [{ name: 'a', state: 'released' }])
+  events.push(ptcSkill('a', 'LATER', 4))
+  assert.deepEqual((await svc.plan(session, { released: { a: 5 } })).rows, [{ name: 'a', state: 'released' }])
 })
 
 test('a re-tick (lifted waterline) restores the pending state with no write to the log', async () => {
-  const events = [userSkill('a', 'A', 0)]
+  const events = [userSkill('a', 'A', 0), summary(1, [0])]
   const svc = svcOf()
-  const session = mkSession(events, [])
+  const session = mkSession(events, [1])
   assert.equal((await svc.plan(session, { released: { a: 2 } })).rows[0].state, 'released')
   assert.equal((await svc.plan(session, { released: {} })).rows[0].state, 'pending')
+  assert.deepEqual(svc.messagesFor(session, { messages: [] }, {}).map((m) => m.source.name), ['a'])
 })
 
 test('non-positive or non-finite release cutoffs are ignored in both plan and messagesFor', async () => {
-  const events = [userSkill('a', 'A', 0)]
+  const events = [userSkill('a', 'A', 0), summary(1, [0])]
   const svc = svcOf()
-  const session = mkSession(events, [])
+  const session = mkSession(events, [1])
   const released = { a: 0, b: 'bad', c: -1 }
   assert.deepEqual((await svc.plan(session, { released })).rows, [{ name: 'a', state: 'pending' }])
   assert.deepEqual(svc.messagesFor(session, { messages: [] }, released).map((m) => m.source.name), ['a'])

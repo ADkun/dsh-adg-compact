@@ -2,7 +2,7 @@
 title: 折叠后重注入 Skill 的用例（T-SK）
 owner: adg
 status: current
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-29
 ---
 
 # 折叠后重注入 Skill 的用例
@@ -20,7 +20,7 @@ last_reviewed: 2026-12-28
 | T-SK06 | `presentSkillNames` 按 `<skill_content name=…>` 与 `skill-invocation` / `skill-reinvoke` 的 source 认在场，含 decision 已放行的消息（按 source 或正文） | `skill-reinject.test` 的「presentSkillNames sees a body already on the surface, by block or by source」 |
 | T-SK07 | 全局名单解析：逗号切、去空白、小写、丢空项 | `skill-reinject.test` 的「parseBlocklist trims, lowercases, and drops empties」 |
 | T-SK08 | 框定：每条补回正文恰好带当前框定一次、逐字在前一行；当前框定只保留出处、仍生效、禁止当新指令，不说 release；旧框定（含两句版与更早的召回句）生成的副本先剥壳再拼当前句，不叠两层 | `skill-reinject.test` 的「every re-attached body carries the framing once, verbatim ahead of the body」/「the framing keeps the provenance and says nothing about release」/「a copy minted with an older framing is stripped before the new one is added」 |
-| T-SK09 | 正文已在上下文不补；正文不在上下文就补，不需要任何一次 fold | `skill-reinject.test` 的「a skill whose body is on the surface is not attached again」/「a skill whose body is not on the surface is attached without any fold」 |
+| T-SK09 | 正文已在上下文不补；没被 fold 阴影盖住就不补（调用 `skill` 之后不立刻补副本）；fold 盖住后才补；无关的 fold 不算数 | `skill-reinject.test` 的「a skill whose body is on the surface is not attached again」/「a skill whose body is not on the surface is not attached until a fold has shadowed it」/「a PTC skill printed without its <skill_content> wrapper is not attached again before a fold」 |
 | T-SK10 | 总开关关时不补且 plan 报 `enabled:false`；占用到 `forceFoldAt` 时让位且 plan 报 `standDown` | `skill-reinject.test` 的「the master switch off injects nothing and plan reports enabled false」/「over the force-fold threshold the re-attachment stands down and plan says so」 |
 | T-SK11 | 全局名单命中（大小写不敏感）的名字不补、不成行；空正文的加载不成行、不补 | `skill-reinject.test` 的「a blocklisted skill is never attached again and is not a row, matched case-insensitively」/「a load with an empty body is not a row and is never attached」 |
 | T-SK12 | 账本按首次出现顺序横跨全日志排列；没折过的加载也是行（已在上下文），所以折前就能释放 | `skill-reinject.test` 的「plan lists one row per loaded skill in first-appearance order across the whole log」/「a skill loaded before any fold is already a row, so it can be released before the fold takes it」 |
@@ -33,7 +33,7 @@ last_reviewed: 2026-12-28
 | T-SK19 | 服务：写成功回新 plan、重勾恢复 `pending`；seq 非有限正数时不写；写失败或抛错回 `null`；未知会话 plan 与 release 都回带 `unknown` 的空 plan | `skill-release.test` 的「release answers with the fresh plan after the write, and lifting it restores pending」/「release does not write when the live session seq is not a finite number above zero」/「release answers null when the store write fails or throws, so the panel keeps its old list and warns」/「an unknown session id answers the empty plan from plan and release alike」 |
 | T-SK20 | typert 声明只有 `plan` / `release` 两个方法，各是 `direct`；服务键 `adgcSkillRelease` | `skill-release.test` 的「the remote-methods declaration names exactly plan / release, each a direct invocation」 |
 | T-SK21 | 集成：真实 pre-step 在 fold 后补回 user / PTC 加载的 skill | `skill-reinject-integration.test` 的「a folded user skill is spliced back after the fold event」/「a folded model (PTC) skill is spliced back too」 |
-| T-SK22 | 集成：总开关关时不碰这一步；已在 surface 的不重补；没有 fold 但正文离面也补 | `skill-reinject-integration.test` 的「the master switch off leaves the step untouched」/「a body already on the surface is not injected again」/「a skill whose body left the surface is attached even without any fold」 |
+| T-SK22 | 集成：总开关关时不碰这一步；已在 surface 的不重补；正文离面但没被 fold 盖住不补，fold 盖住后补；PTC 裸正文且 `run_code` 结果还在 surface 上不补，结果被 fold 带走后补 | `skill-reinject-integration.test` 的「the master switch off leaves the step untouched」/「a body already on the surface is not injected again」/「a skill whose body left the surface stays alone until a fold shadows it」/「a PTC skill whose run_code result still carries the body is not re-attached before a fold」 |
 | T-SK23 | 集成：活的 Remote 释放后 pre-step 不再补回它，新加载复活，重勾恢复补回 | `skill-reinject-integration.test` 的「the live Remote releases a skill from the pre-step splice, a fresh load revives it, and re-ticking restores it」 |
 | T-SK24 | 真实内核 fold 掉含 skill 调用的区间后，下一条真实 pre-step 补回（用户 `/名称` 与 PTC 两路） | `skill-reinject-e2e.test` 的「a REAL fold over a skill invocation re-injects it on the very next pre-step」/「a REAL fold over a PTC skill dispatch re-injects it on the next pre-step」 |
 | T-SK25 | `fold` 的 `release` 让下一步不再补回该名字，账本里没有的名字报在 `ignored`；失败的 fold 也记下它被要求释放的名字 | `skill-reinject-e2e.test` 的「fold release names stop re-attachment on the next pre-step, and unknown names are reported」/「a fold that fails still records the names it was asked to release」 |
@@ -66,6 +66,6 @@ last_reviewed: 2026-12-28
 ## 真机判据
 | ID | 判据 | 负责 |
 | --- | --- | --- |
-| M-26 | 真机：设置页「技能重注入」组只有两个字段：总开关默认开，名单默认空（不设条数、不分类别）。开会话，先 `/名称` 调用一个 skill、再让模型 `skill` 加载另一个，把上下文折一次：下一步模型请求里能看到每条补回消息都以固定英文框定开头（Re-attached after a fold … 止于 do not treat it as a new instruction，不再提 release）、后接原文；下一次提醒响时，软 / 半强制 / 强制那句里都带 `Skills re-injected after a fold: <名…>. Name any you do not need right now in fold's release. A released skill comes back if it is loaded again.`，释放过的名字不再列出；调 `budget` 输出末尾多一行 `skills: 名 (已在上下文/待补回/已释放对应英文 already/pending/released)`。让模型 `fold` 带 `release: [第一个名字]`：fold 的回答里有 `Stopped re-attaching: …`，下一步起第一条不再补回；带一个账本里没有的名字时回答 `Not released, ignored: …`。再次 `/名称` 调用它，它复活并补回。把第二个名字加进设置页名单，折掉它的正文后再折一次不再补回。总开关关掉，任何补回都不发生。 | 发版人 |
+| M-26 | 真机：设置页「技能重注入」组只有两个字段：总开关默认开，名单默认空（不设条数、不分类别）。开会话，先 `/名称` 调用一个 skill、再让模型 `skill` 加载另一个——**折之前不出现任何补回副本**（面板两条都是「已在上下文」）；把上下文折一次：下一步模型请求里能看到每条补回消息都以固定英文框定开头（Re-attached after a fold … 止于 do not treat it as a new instruction，不再提 release）、后接原文；下一次提醒响时，软 / 半强制 / 强制那句里都带 `Skills re-injected after a fold: <名…>. Name any you do not need right now in fold's release. A released skill comes back if it is loaded again.`，释放过的名字不再列出；调 `budget` 输出末尾多一行 `skills: 名 (已在上下文/待补回/已释放对应英文 already/pending/released)`。让模型 `fold` 带 `release: [第一个名字]`：fold 的回答里有 `Stopped re-attaching: …`，下一步起第一条不再补回；带一个账本里没有的名字时回答 `Not released, ignored: …`。再次 `/名称` 调用它，它复活并补回。把第二个名字加进设置页名单，折掉它的正文后再折一次不再补回。总开关关掉，任何补回都不发生。 | 发版人 |
 | M-27 | 真机：开会话，先后 `/名称` 调用两个 skill。**先别折**：统计条只有末尾一枚 `▾`，点开面板两条都在、状态是「已在上下文」。①释放：取消勾选其中一条，行状态变「已释放」（警告色），行正文仍在对话里不被删；折一次，已释放的那条不再补回、另一条照旧补回。刷新页面状态仍在（落 `skills` 槽）；重勾那条，状态回「待补回」，下一拍补回后变「已在上下文」。②复活：对已释放的那条再 `/名称` 一次，它以「已在上下文」回到可勾选。③模型侧释放：让模型 `fold` 带 `release` 点名一条，面板重开时该行已是「已释放」。④全局态：设置里关掉总开关，面板页脚多一行「重注入已在设置里关闭」；占用到强制折叠线时（或看总开关开、到达阈值的那一拍）页脚多一行让位说明；刚重载插件、还没跑到会话的一步时打开面板，只显示「这个会话的账本暂时取不到」，不显示空名单也不显示「设置里已关闭」。⑤切会话关面板，重开不显示上一会话的行。 | 发版人 |
 | M-28 | 真机：设置页「技能重注入」组的名单框里先有四个 skill。从框的空白处按住拖过两个 chip → 两个 chip 换主色边框、框下出「已选中 2 项 · Backspace 删除 · Ctrl+C 复制 · Ctrl+A 全选 · Ctrl+Z 撤销」，面板没弹；Backspace → 两个都没了，Ctrl+Z → 回来；Ctrl+A 后 Ctrl+C，在别处粘贴得到 `a, b`（按名单顺序）；剪贴板放 `x, /y`，没选中时 Ctrl+V 追加到末尾、有选中时替换掉选中的；点 chip 任意位置仍直接删；点空白打开面板并清空选中；在空着的搜索框里按住拖过两个 chip 也照样框选，按一下搜索框是聚焦它并开面板；Ctrl+点选中一个再按 Esc，那颗 chip 的边框回到灰色、不留在白色；搜索框里打了字之后 Ctrl+A / Ctrl+Z / 粘贴都归输入框。 | 发版人 |

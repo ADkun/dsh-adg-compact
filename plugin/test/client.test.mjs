@@ -165,6 +165,19 @@ test('the hints that changed with the behaviour say so in both languages', () =>
   }
 })
 
+test('the re-injection hint says a copy comes only after a fold, never before every step', () => {
+  const client = loadClient()
+  const { ctx } = fakeContext()
+  client.apply(ctx)
+  const { zh, en } = ctx.dictionaries
+  assert.match(zh.reinjectSkillsHint, /只在某次折叠把.*带走之后/)
+  assert.match(zh.reinjectSkillsHint, /刚加载完、还没被折叠带走时不重复补副本/)
+  assert.doesNotMatch(zh.reinjectSkillsHint, /每个模型步骤开始前/)
+  assert.match(en.reinjectSkillsHint, /Only after a fold has taken/)
+  assert.match(en.reinjectSkillsHint, /never duplicated before a fold/)
+  assert.doesNotMatch(en.reinjectSkillsHint, /Before every model step/)
+})
+
 test('it lands in every place the UI can show it', () => {
   const client = loadClient()
   const { ctx, registered } = fakeContext()

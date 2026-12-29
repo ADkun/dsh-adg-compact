@@ -2,13 +2,13 @@
 title: 折叠后重注入 Skill（SkillReinject）
 owner: adg
 status: current
-last_reviewed: 2026-12-28
+last_reviewed: 2026-12-29
 ---
 
 # 折叠后重注入 Skill（SkillReinject）
 
 ## 要解决的问题与为谁服务
-折叠把一段消息换成一条笔记、原文归档：模型下一次请求拿到的是摘要，不再有那段里的 skill 正文。长任务里，一个在开头 `/名称` 调用的 skill（或模型用 `skill` 工具加载的），折过一次后就看不见了，模型于是拿一份自己已经读不到的流程继续干活。本模块在**每个模型步骤前**把仍在效、但正文已不在上下文里的 skill 原样补回请求。服务两类人：干活的长会话模型不丢已加载的流程；在面板里决定「这个 skill 以后别再自动补回」的人有地方关。
+折叠把一段消息换成一条笔记、原文归档：模型下一次请求拿到的是摘要，不再有那段里的 skill 正文。长任务里，一个在开头 `/名称` 调用的 skill（或模型用 `skill` 工具加载的），折过一次后就看不见了，模型于是拿一份自己已经读不到的流程继续干活。本模块在**每个模型步骤前**只把被 fold 带走、仍在效的 skill 原样补回请求；没有 fold 带走它的正文就不补，不在调用 `skill` 后立刻多补一份重复副本。服务两类人：干活的长会话模型不丢已加载的流程；在面板里决定「这个 skill 以后别再自动补回」的人有地方关。
 
 ## 三条规则
 
@@ -19,21 +19,23 @@ last_reviewed: 2026-12-28
 
 真实加载只有三种（`loadsOfEvent`）：`user/message` 且 `source.kind=skill-invocation`；顶层 `skill` 工具的 `tool/result`（用 `tool/call` 的 callId 回连名字，正文须含 `<skill_content`）；PTC 的 `tool/ptc-dispatch`（`name=skill`、未报错）。插件自己的补回副本（`source.form=skill-reinvoke`）不算加载，所以补回一次不会让已释放的名字复活。同名多次加载取 seq 最新的一份正文（`activeSkills`）；加载过但正文为空的不成行、不补回。
 
-### 2. 每步对账
-每个 `agent/pre-step`（`await next()` 之后），在效的技能里正文不在本步 surface（也不在 decision 已放行的消息）中的，按**首次出现顺序**逐条补一条普通 `user` 消息：`skillMessage` 生成 `框定行 + 空行 + 原文逐字`，`source = { kind: SELF_KIND, form: skill-reinvoke, name }`。已在上下文里的、已释放的都不动。
+### 2. 折叠才补
+每个 `agent/pre-step`（`await next()` 之后），在效的技能里**最新真实加载被某次 fold 的阴影盖住**（`foldedAway`）且正文不在本步 surface（也不在 decision 已放行的消息）中的，按**首次出现顺序**逐条补一条普通 `user` 消息：`skillMessage` 生成 `框定行 + 空行 + 原文逐字`，`source = { kind: SELF_KIND, form: skill-reinvoke, name }`。已在上下文里的、已释放的、没被 fold 带走的都不动 —— 调用 `skill` 后立刻又补一份重复副本是不允许的。
 
-判定不依赖某一次折叠的区间：`poolFor` 从全日志前向扫一遍本会话加载过的全部技能（`scannedTo` 只前进，读错停在原 seq，下一拍重扫），水位线与在场检查都在读取时套上。所以没有缓存要失效：释放后的下一拍、重勾后的下一拍、新加载后的下一拍都即时生效。没有 fold 也补：只要在效且正文不在面，就补回。
+`foldedAway` 的判据来自会话日志：`poolFor` 扫到 `compaction/summary` 时记下它的阴影区间（有 `shadowedSeqs` 取最小..最大值为数值包络，与 `shadowedEvents` 同一手法，包住嵌套的 PTC dispatch；没有就退回 `shadowedRange`）。一个技能被判被带走，当它的最新真实加载 seq 落进任一区间；PTC dispatch 另按 `rootCallId` 找回外层 `run_code` 的 `tool/result` seq（`pool.callResults`）一并比对，因为 dispatch 自己从不在 surface 上。已补回的副本（`skill-reinvoke`）被后续 fold 带走时，原加载 seq 仍在旧区间里，正文不在面即再次补回。
+
+判定每次都从日志现推，不缓存某一次折叠的结论：`poolFor` 从全日志前向扫一遍本会话加载过的全部技能与 fold 阴影（`scannedTo` 只前进，读错停在原 seq，下一拍重扫），水位线、在场与折叠门槛都在读取时套上。所以没有缓存要失效：释放后的下一拍、重勾后的下一拍、新加载后的下一拍都即时生效；新加载要等 fold 真的把它带走后才补回。
 
 ### 3. 释放
-模型在 `fold` 的 `release: string[]` 点名，或人在面板取消勾选该行，写同一条水位线。同名再被真实加载一次（`seq >= 水位线`，含恰好等于水位线的下一条事件）即复活，带最新正文；重勾（`release=false`）清掉水位线，下一拍补回。永久不要它 → 设置页全局名单（`parseBlocklist`：逗号分隔、小写、大小写不敏感）。
+模型在 `fold` 的 `release: string[]` 点名，或人在面板取消勾选该行，写同一条水位线。同名再被真实加载一次（`seq >= 水位线`，含恰好等于水位线的下一条事件）即复活，带最新正文（要等这份新正文被 fold 带走才再补回）；重勾（`release=false`）清掉水位线，正文已被 fold 带走时下一拍补回，还在 surface 上就是 `already`。永久不要它 → 设置页全局名单（`parseBlocklist`：逗号分隔、小写、大小写不敏感）。
 
 ## 判定与三态
 `judge` 是 `messagesFor` 与 `plan` 共用的唯一判定。`plan(session, { released, decision })` 返回 `{ session, enabled, standDown, rows }`，`row = { name, state }`，按首次出现顺序（最近加载的在最底），全局名单命中的名字与空正文不成行：
 - `released`：有水位线，且最近一次真实加载 `seq < 水位线`。压过 `already`。
-- `already`：正文在 surface 上（`presentSkillNames` 认 `<skill_content name="…">` 或 `skill-invocation` / `skill-reinvoke` 的 source）。
-- `pending`：其余。步内会补回，除非总开关关着或 `standDown`。
+- `already`：正文在 surface 上（`presentSkillNames` 认 `<skill_content name="…">` 或 `skill-invocation` / `skill-reinvoke` 的 source），或最新真实加载的载体仍是 surface 节点（用户调用与标准 `skill` 工具结果就是它自己；PTC 是 `rootCallId` 指向的 `run_code` 结果 —— 模型只 `inspect(x.content)` 打出裸正文、没有 `<skill_content>` 包装时靠这条认出已在上下文）。
+- `pending`：其余（在效而正文不在面）。其中**最新真实加载被 fold 阴影盖住**的才在本步补回；没被 fold 带走的只记在账上，不补。
 
-`standDown = enabled && 有 pending && 本步占用 / 窗口 >= forceFoldAt`：窗口已到强制折叠线时补回让位给折叠，避免「折→补→又涨→再折」的抖动。总开关 `reinjectSkills` 关着时 `messagesFor` 返回空数组，`plan` 报 `enabled:false`。
+`standDown = enabled && 有可补回的 pending && 本步占用 / 窗口 >= forceFoldAt`：窗口已到强制折叠线时补回让位给折叠，避免「折→补→又涨→再折」的抖动。总开关 `reinjectSkills` 关着时 `messagesFor` 返回空数组，`plan` 报 `enabled:false`。
 
 ## 不变量与框定
 注入消息是普通 surface 节点：暖折叠前缀原样带它（`warmPrefix` 不过滤不改写，删一条或改一字前缀缓存就断），冷请求丢弃无妨；折叠四件套（R1/I15）与 skill 原文不削（R4/R11）都不碰。
@@ -79,11 +81,11 @@ last_reviewed: 2026-12-28
 - **形状**：编辑器的全部状态迁移是一个纯 reducer `blocklistApply({ names, sel, undo, redo }, action)`（动作：add / remove / deleteSelection / paste / select / selectAll / toggleSelect / clearSelect / undo / redo）；导入导出（`blocklistImport` / `blocklistExport`）、键位判定（`blocklistShortcut`）与框选命中（`blocklistBandHits`）各是独立纯函数，组件只把 DOM 事件译成动作，规则不在第二个 handler 里再写一遍。
 
 ## 红线与边界
-- **R33**（见 `AGENTS.md`）：技能一旦加载就在效，直到被释放或会话结束；每步把不在面的在效技能原样补回；注入是普通 surface 节点，暖折叠原样带上护缓存、冷折叠丢弃；不改折叠四件套（R1/I15）、skill 原文不削（R4/R11）。
+- **R33**（见 `AGENTS.md`）：技能一旦加载就在效，直到被释放或会话结束；只有某次 fold 把最新真实加载的正文带走（`foldedAway`；PTC 另认 `rootCallId` 指向的 `run_code` 结果）且正文不在面时，才在下一步原样补回——刚加载、还没被折走不补副本；注入是普通 surface 节点，暖折叠原样带上护缓存、冷折叠丢弃；不改折叠四件套（R1/I15）、skill 原文不削（R4/R11）。
 - 不改工具的规范 `value`，注入只是模型读到的一段 user 文本。
-- 首次折叠前、`deferred` / `nothing_foldable`、仍在 protected 尾里的技能：都不触发额外动作；本步照常在效对账。
+- 首次折叠前、`deferred` / `nothing_foldable`、仍在 protected 尾里的技能（没被 fold 阴影盖住）：都不触发额外动作，也不提前补回；它们仍在账本里，折到它们的那次 fold 之后才补。
 - 释放水位线按半开区间判：`lastSeq < cutoff` 是释放前的加载，`seq >= cutoff` 是释放后的新加载（释放后紧接着追加的第一条事件恰好 `seq === cutoff`）。
 - 旧 `muted` 迁移成水位线 `nowSeq`：迁移前的加载不再补回，再加载一次即复活。这是「本会话永久屏蔽」在新模型下的落点，永久不要的去设置页全局名单。
-- 成本：每步代价约 O(新增事件数) + O(surface 里未找到的名字)；一旦技能在面，扫描即收敛。补回的副本每次被归档、再被折走再补回，占用随「在效且不在面的技能数」走，不随折叠次数无限膨胀。
-- `presentSkillNames` 以正文里的 `<skill_content name="X">` 或注入源认在场：若某条旧笔记或工具回显含字面 `<skill_content name="X">`，会把 X 误判在场而跳过补回。保守漏补，低概率。
+- 成本：每步代价约 O(新增事件数) + O(surface 里未找到的名字)；一旦技能在面，扫描即收敛。补回的副本每次被归档、再被折走再补回，占用随「在效且被 fold 带走的技能数」走，不随折叠次数无限膨胀。
+- `presentSkillNames` 以正文里的 `<skill_content name="X">` 或注入源认在场；载体仍在 surface 上的 PTC 技能另由 `delivered` 认作 `already`（`rootCallId` 指向的 `run_code` 结果还是 surface 节点）。若某条旧笔记或工具回显含字面 `<skill_content name="X">`，会把 X 误判在场而跳过补回。保守漏补，低概率。
 - plan.rs 只有三个具名任务谓词（real-user / delivered-task / task-message）不含 `dsh-adg-compact`，故注入不被当作「任务目标」；其 `Tail::Unknown` 兜底按「非 checkpoint 的 user 角色」认尾，理论上若某 turn 唯一的 user 消息恰是注入、真实任务已被折走，会把它当尾。后果良性（更保守、不漏），不影响本功能。

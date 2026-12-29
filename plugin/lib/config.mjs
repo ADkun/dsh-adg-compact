@@ -69,11 +69,12 @@ export const CONFIG_KEYS = [
   // rung lower so a cold summary is cheap whether or not a model was picked.
   { key: 'summaryEffort', kind: 'effort', default: 'minimal', group: 'idle' },
   { key: 'coldCompactAfterMinutes', kind: 'number', default: 0, min: 0, group: 'idle', legacy: true },
-  // Keep a loaded skill body in effect across folds: at every step, a skill whose
-  // latest real load (user /name, model skill result, PTC dispatch) is newer than its
-  // release waterline and whose body is not on the surface is appended back as one
-  // user message. A skill is released from the panel or by naming it in fold's
-  // release argument; a fresh load revives it. No row cap and no category split. See
+  // Keep a loaded skill body in effect across folds: only once a fold has shadowed
+  // the latest real load (user /name, model skill result, PTC dispatch via its
+  // run_code carrier) and the body is no longer on the surface does the next step
+  // append it back as one user message; a load no fold took away is never duplicated.
+  // A skill is released from the panel or by naming it in fold's release argument;
+  // a fresh load revives it. No row cap and no category split. See
   // lib/skill-reinject.mjs and lib/skill-release.mjs.
   { key: 'reinjectSkills', kind: 'bool', default: true, group: 'skill' },
   // Skills whose bodies must never be spliced back after a fold - a one-shot skill
