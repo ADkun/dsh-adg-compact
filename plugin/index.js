@@ -2652,14 +2652,15 @@ function createSlimmer({ cfg, kernel, log, stats, store, meter }) {
     const content = decision.kind === 'accept' && Array.isArray(decision.content) ? decision.content : result.content
     if (!allText(content)) return decision
 
-    // PTC mode: a run_code result is `{ logs, result?, sandbox? }`, rendered as one text
-    // block: logs.join('\n') + the rendered return (+ any sandbox notice). Every channel
-    // is its own unit - each console.log, and the rendered return value - trimmed to the
-    // threshold independently; the sandbox notice (if present) rides the tail verbatim.
-    // Nothing is cut as one whole blob: if every unit fits, the result is left untouched.
+    // PTC mode: a run_code result is `{ logs, sandbox?, outputTruncated? }`, rendered as
+    // text blocks the host joins with '' (each console.log entry already ends in its own
+    // newline) plus an optional details block. Every channel - each console.log, and any
+    // trailing text - is its own unit, trimmed to the threshold independently; details
+    // (sandbox notice, truncation note) ride the tail verbatim. Nothing is cut as one
+    // whole blob: if every unit fits, the result is left untouched.
     const rcLogs = String(exec.name || '') === 'run_code' ? runCodeLogs(result, content) : null
     if (rcLogs) {
-      const out = await slimRunCode({ cfg, kernel, log, meter, exec, result, contentText: content[0].text, logs: rcLogs })
+      const out = await slimRunCode({ cfg, kernel, log, meter, exec, result, contentText: content.map((block) => block.text).join(''), logs: rcLogs })
       if (!out) return decision
       await recordSlimRun({ kernel, store, stats, log }, exec, out.res)
       return { kind: 'accept', content: [{ type: 'text', text: out.text }] }
@@ -2804,53 +2805,71 @@ async function slimUnits({ cfg, kernel, log, meter, exec, units, skipThis, exitC
 /**
  * The log chunks of a PTC run_code result, or null when this is not one.
  *
- * A run_code result is `{ logs: string[], result?, sandbox? }`, rendered as one text
- * block: the joined logs, then the rendered return and any sandbox notice. `logs` (one
- * entry per console.log) is the per-channel boundary the output carries.
+ * A run_code result carries `logs: string[]`; the host renders their text blocks
+ * concatenated with no separator added (a console.log entry already ends in its own
+ * newline), followed by an optional details text block (sandbox notice, truncation
+ * note). `logs` (one entry per console.log) is the per-channel boundary the output
+ * carries.
  */
 function runCodeLogs(result, content) {
   const value = result && result.value
   if (!value || !Array.isArray(value.logs)) return null
   if (!value.logs.every((entry) => typeof entry === 'string')) return null
-  if (!Array.isArray(content) || content.length !== 1 || typeof content[0].text !== 'string') return null
+  if (!Array.isArray(content) || content.length === 0) return null
+  if (!content.every((block) => block && block.type === 'text' && typeof block.text === 'string')) return null
   return value.logs
 }
 
 /**
- * Slim a run_code result channel by channel: each console.log chunk and the rendered
- * return value are independent units trimmed to the threshold, each spilled so `unfold`
- * hands its own original back; the file sandbox notice (if the tail still carries one)
- * is split off and kept verbatim. Only the model-visible content is rewritten - the
- * program's `value` is never touched (R4). Returns the new text and the ledger, or null
- * when nothing needed shortening (the whole result then passes through untouched).
+ * Slim a run_code result channel by channel: each console.log chunk and any trailing
+ * text are independent units trimmed to the threshold, each spilled so `unfold` hands
+ * its own original back; the details block (sandbox notice, truncation note, if the
+ * host appended one) is split off and kept verbatim. Only the model-visible content is
+ * rewritten - the program's `value` is never touched (R4). Returns the new text and the
+ * ledger, or null when nothing needed shortening (the whole result then passes through
+ * untouched).
  */
 async function slimRunCode({ cfg, kernel, log, meter, exec, result, contentText, logs }) {
-  const joined = logs.join('\n')
-  if (!contentText.startsWith(joined)) return null
+  // The host concatenates the log text blocks with no separator (console.log already
+  // ends its entry with a newline); older fixtures joined them with '\n'. Accept both
+  // frames and remember which one built the text so the rebuilt text matches it.
+  const direct = logs.join('')
+  const newlined = logs.join('\n')
+  let joined = direct
+  let separator = ''
+  if (!contentText.startsWith(direct)) {
+    if (!contentText.startsWith(newlined)) return null
+    joined = newlined
+    separator = '\n'
+  }
   let rest = contentText.slice(joined.length)
-  // Peel the sandbox notice off the tail so trimming the rendered return cannot eat it.
+  // Peel the details block off the tail so trimming the rest cannot eat it.
   let protectedSuffix = ''
-  const sandbox = result && result.value && result.value.sandbox
+  const markers = []
+  const value = result && result.value
+  const sandbox = value && value.sandbox
   if (sandbox) {
-    const markers = []
     if (sandbox.enforcement === 'partial') markers.push('File sandbox enforcement is partial on this host.')
     if (sandbox.denied) markers.push('The ' + sandbox.mode + ' file sandbox denied an operation.')
-    let at = -1
-    for (const marker of markers) {
-      const index = rest.indexOf('\n' + marker)
-      if (index >= 0 && (at < 0 || index < at)) at = index
-    }
-    if (at >= 0) {
-      protectedSuffix = rest.slice(at)
-      rest = rest.slice(0, at)
-    }
+  }
+  if (value && value.outputTruncated) markers.push('Program completed. Output was truncated; read current state for missing information without repeating completed actions.')
+  markers.push("Note: this nested program ran in a temporary environment without the enclosing program's retained variables.")
+  let at = -1
+  for (const marker of markers) {
+    let index = rest.indexOf(marker)
+    if (index > 0 && rest[index - 1] === '\n') index -= 1
+    if (index >= 0 && (at < 0 || index < at)) at = index
+  }
+  if (at >= 0) {
+    protectedSuffix = rest.slice(at)
+    rest = rest.slice(0, at)
   }
   let lead = ''
   if (rest.startsWith('\n')) { lead = '\n'; rest = rest.slice(1) }
   const units = rest.length > 0 ? logs.concat([rest]) : logs.slice()
   const res = await slimUnits({ cfg, kernel, log, meter, exec, units, skipThis: false, alwaysSpill: true })
   if (!res) return null
-  const trimmedLogs = res.rebuilt.slice(0, logs.length).join('\n')
+  const trimmedLogs = res.rebuilt.slice(0, logs.length).join(separator)
   const trimmedRest = rest.length > 0 ? res.rebuilt[logs.length] : ''
   return { text: trimmedLogs + lead + trimmedRest + protectedSuffix, res }
 }

@@ -1174,6 +1174,46 @@ test('a run_code result is trimmed chunk by chunk, and its value is left whole',
   assert.equal(result.value.logs[0], bigChunk, 'the program value is untouched')
 })
 
+test('a host-framed run_code result (text blocks concatenated, no separator) is trimmed chunk by chunk', async (t) => {
+  // The host renders a run_code result as its logs' text blocks joined with '' - a
+  // console.log entry already ends with its own newline. A newline-joined fixture is not
+  // what the model sees: a frame that needs an invented separator never matches.
+  const { tools, handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const bigChunk = Array.from({ length: 400 }, (_, i) => 'line ' + i + ' of a long tool output chunk').join('\n') + '\n'
+  const smallChunk = 'a short tail chunk from another tool\n'
+  const logs = [bigChunk, smallChunk]
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-run-code-host-1' } } }
+  const result = { isError: false, value: { logs }, content: [{ type: 'text', text: logs.join('') }] }
+  const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
+  assert.equal(decision.kind, 'accept')
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(~/, 'the fat chunk is cut')
+  assert.ok(shown.includes(smallChunk), 'the small chunk survives whole')
+  const ids = [...shown.matchAll(/unfold (b[0-9a-z]+)/g)].map((m) => m[1])
+  assert.equal(ids.length, 1, 'only the fat chunk earns a recovery hint')
+  const unfold = tools.get('unfold')
+  const sess = { agent: { session: { id: 'sess-run-code-host-1' } }, signal: new AbortController().signal }
+  assert.equal(await readAll(unfold, ids[0], sess), bigChunk, 'paging the block returns that chunk, newline included')
+  assert.equal(result.value.logs.length, 2, 'the program value is untouched')
+})
+
+test('a host-framed run_code details block rides beside the trimmed logs verbatim', async (t) => {
+  // The host appends its details (a sandbox notice, a truncation note) as a second text
+  // block after the logs. It is not part of any log unit and must survive whole.
+  const { handlers } = mount(t, { slimThresholdTokens: 1000 })
+  const slim = handlers.get('tools/post-execute')
+  const bigChunk = Array.from({ length: 400 }, (_, i) => 'line ' + i + ' of a long tool output chunk').join('\n') + '\n'
+  const notice = 'File sandbox enforcement is partial on this host.'
+  const logs = [bigChunk]
+  const exec = { name: 'run_code', signal: new AbortController().signal, agent: { session: { id: 'sess-run-code-host-2' } } }
+  const result = { isError: false, value: { logs, sandbox: { enforcement: 'partial' } }, content: [{ type: 'text', text: logs.join('') }, { type: 'text', text: notice }] }
+  const decision = await slim(exec, result, async () => ({ kind: 'accept' }))
+  const shown = decision.content[0].text
+  assert.match(shown, /lines elided \(~/, 'the fat chunk is cut')
+  assert.ok(shown.endsWith(notice), 'the details block stays at the tail, verbatim')
+})
+
 test('a run_code of many small chunks is left whole, never cut as one blob', async (t) => {
   const { handlers } = mount(t, { slimThresholdTokens: 1000 })
   const slim = handlers.get('tools/post-execute')

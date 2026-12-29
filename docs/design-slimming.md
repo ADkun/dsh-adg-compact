@@ -28,10 +28,10 @@ last_reviewed: 2026-12-18
 - **lossy 仅在 token 超过 `slimThresholdTokens`（默认 `8192`）时进行**，且尽量往门槛保留——保留头尾（错误行尽量保留、过密则转连续头尾），从完整开始按「可剥块大的先剥」直到落到门槛以下（分片最少），单个大块够省就只缩其内部、不整块丢；碎片超过 32 段（含日志保住稀疏错误行时）则退为连续头尾（1 段）；generic 兜底按头尾比例（默认 2:1）缩到门槛。
 
 ## PTC（`run_code`）分块
-- **模式前提**：PTC 是一种**呈现模式**——模型只看到 `run_code` 一个工具（值形如 `{logs, result?, sandbox?}`，模型在程序里写 TypeScript 调 `tools.*`），**不是某个预设的名字**。内置 `ptc` 预设用 `dsh-tool-executor-ptc`（`ptc.patch.yml`）取代 `native` 执行器来得到它；自定义预设则用 `@deepseek-ai/dsh-agent-tool-presentation` 的 `mode: ptc`（=`ctx.tools.presentAs('ptc')`）声明——**任意自定义 PTC 预设都同样生效**（本机默认 `adg-ptc` 及其 `-bili`/`-save-token`/`-weave` 等变体都是自定义 PTC 预设，见 `cordis.patch.yml` 的 `selectedDefault: adg-ptc`）。DSH 四个**内置**预设是 `standard`/`minimal`/`cordis`/`ptc`（`@deepseek-ai/dsh-agent-preset-registry` 的 `BUILT_IN_PRESET_KEYS`）。本节减重只按「工具名 `run_code` + `{logs,…}` 值形状」判定（`plugin/index.js` 的 `runCodeLogs`），与预设名无关。
-- run_code 结果形如 `{ logs: string[], result?, sandbox? }`，模型看到的是一段拼合文本：`logs.join('\n')`、紧随其后渲染后的返回值、（如有）sandbox 提示。
-- **每个 `console.log` 与渲染后的返回值都是独立裁剪单元**，各自按门槛裁、各自 `spill` 成独立块、各自给块号——与标准模式「逐个工具结果各自裁」同一原则；**绝不把整段拼成一块一刀切**。
+- **模式前提**：PTC 是一种**呈现模式**——模型只看到 `run_code` 一个工具（值形如 `{ logs: string[], sandbox?, outputTruncated? }`，模型在程序里写 TypeScript 调 `tools.*`），**不是某个预设的名字**。0.4.1 起 Web、桌面端、sdk-preset 与 headless 默认就用 PTC；自定义预设用 `@deepseek-ai/dsh-tool-registry-ptc` 作为该 scope 的根工具注册表（原生版是同一家的 `…-native`）声明——**任意自定义 PTC 预设都同样生效**（本机默认 `adg-ptc` 及其 `-bili`/`-save-token`/`-weave` 等变体都是自定义 PTC 预设）。本节减重只按「工具名 `run_code` + `{logs,…}` 值形状」判定（`plugin/index.js` 的 `runCodeLogs`），与预设名无关。
+- run_code 的 `value` 形如 `{ logs: string[], sandbox?, outputTruncated? }`。模型看到的文本由宿主 `renderRunOutput` 把 `logs` 的 text 块**首尾相接**（`join('')`，不加分隔符——每个 `console.log` 条目自带结尾换行）拼成，其后可再带一个 details text 块（sandbox 提示 / outputTruncated 说明）。
+- **每个 `console.log` 与 logs 之后的文本都是独立裁剪单元**，各自按门槛裁、各自 `spill` 成独立块、各自给块号——与标准模式「逐个工具结果各自裁」同一原则；**绝不把整段拼成一块一刀切**。
 - 每个单元都不超门槛时整段原样，不退回「整段一刀」。
-- sandbox 提示（若有）位于尾段，裁返回值时**单独切出、原样保留、不裁**（安全提示不被吞）。
-- 程序 `value` 原样不动（R4）——只改 `content`；被裁掉的 log 块或返回值都可 `unfold` 取回。
+- details 块（sandbox 提示 / outputTruncated 说明，若有）位于尾段，裁日志时**单独切出、原样保留、不裁**（安全提示不被吞）。
+- 程序 `value` 原样不动（R4）——只改 `content`；被裁掉的 log 块或后续文本都可 `unfold` 取回。
 - **入口豁免在 PTC 下不生效，补偿是可恢复坐标**：减重入口的「六工具 / `skill` / `slimSkipTools` / 检索类一律放行」按**直接工具名**判定；PTC 下内层工具调用都被揉进 `run_code`、工具名恒为 `run_code`，这些豁免一律不命中，连 `recall` / `unfold` 自己也照样按单元裁。这不是被掩盖的漏洞，而是明说的边界。`L` / `C` 两种切口都给可寻址坐标（原文行范围 / 行内字符区间），`unfold` 又自带单页上限，所以**纯文本的单行超长（`C`）与多行（`L`）在 PTC 下能按页取回、不再陷入死循环**。单行结构化 JSON（`I` / `S` 结构收缩）也已收敛：`unfold` 的整块取回一律受 `unfoldPageChars` 约束，单行按字符页（`next_char`）、多行按行页（`next_line`）逐页给出，一页放回 `run_code` 因低于门槛而不再被削。仍有一类已知限制照实写、不隐藏：**来源不可辨认的第三方工具**（`run_code` 结果不带逐块来源标记，如 `dk_map` / `dk_get` / `tool_find` 的内层结果）无法逐工具豁免。`slimSkipTools` 因此仅对**直接**工具调用生效。

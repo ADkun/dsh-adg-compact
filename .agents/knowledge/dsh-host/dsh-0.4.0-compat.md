@@ -2,11 +2,19 @@
 kind: knowledge
 status: confirmed
 topic: dsh-host
-sources: "npm @deepseek-ai/dsh@0.4.0-alpha.1、0.4.0-alpha.2 包内 docs/upgrade-guide（README.md、v0.4.0-alpha.1、v0.4.0-alpha.2）；@deepseek-ai/dsh-app-boot/lib/index.js evaluatePluginCompatibility；@deepseek-ai/cordis 4.2.2-alpha.4 normalizeServiceName；dsh-agent-loop 0.4.0-alpha.1 与 0.4.0-alpha.2 的 src/index.ts；2026-12-26 本机临时 DSH_HOME（工作区外）起 0.4.0-alpha.2 web（link: 开发树，adgc 0.44.0）的健康检查页面与报告；2026-12-24 0.4.0-alpha.1 真机记录"
-updated: 2026-12-26
+sources: "npm @deepseek-ai/dsh@0.4.0-alpha.1、0.4.0-alpha.2 包内 docs/upgrade-guide（README.md、v0.4.0-alpha.1、v0.4.0-alpha.2）；@deepseek-ai/dsh-app-boot/lib/index.js evaluatePluginCompatibility；@deepseek-ai/cordis 4.2.2-alpha.4 normalizeServiceName；dsh-agent-loop 0.4.0-alpha.1 与 0.4.0-alpha.2 的 src/index.ts；2026-12-26 本机临时 DSH_HOME（工作区外）起 0.4.0-alpha.2 web（link: 开发树，adgc 0.44.0）的健康检查页面与报告；2026-12-24 0.4.0-alpha.1 真机记录；2026-12-30 0.4.1-alpha.1 包内 docs/upgrade-guide（17 条）与逐包 diff、工作区外临时 DSH_HOME 真机健康报告（正常 12 / 尚未验证 1）"
+updated: 2026-12-30
 ---
 
-**结论**：DSH 0.4.0-alpha.2 对本插件没有需要改接口代码的破坏：既有 engines.dsh（`>=0.2.2-rc.1 <0.5.0-0`）在宿主的 includePrerelease 判定下已覆盖它，关联服务键保留点号仍有效，只需把 TESTED_DSH 提到 0.4.0-alpha.2；真实 alpha.2 宿主健康检查正常 12 项、尚未验证 1 项（事件被动计数）、异常 0。0.4.0-alpha.1 当年的唯一阻断是上界 `<0.4.0-0`，已在 v0.39.0 放宽为 `<0.5.0-0`。
+**结论**：DSH 0.4.1-alpha.1 与 0.4.0-alpha.2 一样，对本插件没有要改接口代码的破坏：17 条升级导引逐条不适用，engines.dsh 照旧覆盖，只需把 TESTED_DSH 提到 0.4.1-alpha.1 并重建 0.49.2 内核；真机健康检查 正常 12 / 尚未验证 1 / 异常 0。0.4.1 的隐雷是 session-modes 把默认改成 PTC 后暴露的 run_code slim 帧不匹配（见 findings/ptc-run-code-frame-mismatch）。
+
+## 0.4.1-alpha.1 核对（2026-12-30）
+
+- 17 条导引逐条对照，均不需要改接口：agent-preset-select（不调 agentPresets.recompose）、auto-review-response-review、browser-binary-results（client 不用 Uint8Array）、cordis-bail-result（插件没有 bail/serial 监听器，唯一 serial 的 agent/created 返回 undefined，也没 import isBailed）、cordis-fiber-error（不用 CordisError/INACTIVE_EFFECT）、cordis-fiber-liveness（不用 fiber.uid/assertActive/runtime.fibers）、cordis-fiber-signal（不取 fiber.signal）、cua-preset-tools、deepseek-credential-sources、file-creation-mode（不调 writeText/writeBytes）、inbox-admitting-projection（client 不读 SessionSnapshot.pendingSubmissions / conversation.chat.flow）、local-shell-providers、pi-ai-1-12-model-catalog、schedule-cleanup、sidebar-text-preview、workspace-installation-directory。
+- 逐包 diff：dsh-tools 仅 type import 与 types.ts 新增；dsh-agent 只改 internal fiber.isLive 与类型；dsh-agent-loop 新增 admitting 投影、runtime-context 改类型 import；dsh-session / dsh-llm / dsh-compaction 只把 @deepseek-ai/dsh-llm 的类型导入改到 /types；dsh-token-meter 无改动；dsh-tool-registry-ptc / dsh-ptc-runtime-node 与 alpha.2 相同。
+- **0.4.1 的隐雷**：session-modes 把 Web、桌面端、sdk-preset、headless 默认改成 PTC 之后，`run_code` 的 slim 路径成了默认路径上的静默失效（见 `findings/ptc-run-code-frame-mismatch.md`）。
+- 本次改动：`plugin/lib/health.mjs` 的 TESTED_DSH `0.4.0-alpha.2` → `0.4.1-alpha.1`；`health.test` 的 newer 夹具 0.4.0-beta.1 → 0.4.1-rc.1；docs/design-slimming 的 PTC 帧描述、docs/testing-guide-slimming T-S22 同步；插件用例 678 → 680。
+- 真机（2026-12-30，临时 DSH_HOME 在工作区外，link 开发树）：健康检查 总状态 正常，异常 0 / 正常 12 / 尚未验证 1（事件被动计数）；宿主版本项 正常（tested 0.4.1-alpha.1）。本地 `target/release/adgc.exe` 原为 0.47.0（旧于插件 0.49.2，健康项 失效），`cargo build --release` 重建后 0.49.2、selftest 14/14。
 
 ## 0.4.0-alpha.2 核对要点
 

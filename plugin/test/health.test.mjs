@@ -195,9 +195,9 @@ test('a host inside engines.dsh but past the tested release is unverified, not a
   assert.equal(same.status, 'ok')
   assert.match(same.detail, new RegExp('tested ' + escaped))
 
-  const newer = judgeHostVersion({ host: '0.4.0-beta.1', range })
+  const newer = judgeHostVersion({ host: '0.4.1-rc.1', range })
   assert.equal(newer.status, 'unverified')
-  assert.match(newer.detail, new RegExp('host 0\\.4\\.0-beta\\.1 · tested ' + escaped))
+  assert.match(newer.detail, new RegExp('host 0\\.4\\.1-rc\\.1 · tested ' + escaped))
 
   const outside = judgeHostVersion({ host: '0.5.0', range })
   assert.equal(outside.status, 'degraded')
