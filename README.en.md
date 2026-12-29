@@ -23,6 +23,51 @@
 
 </div>
 
+## The idea and the features
+
+Let the model itself decide when to fold and what to keep, and reuse the prefix cache as much as possible.
+The goal is to keep a long task going and the cache hit rate high — sustained long-horizon work at lower cost.
+
+What it does:
+- Defines the task as a series of "big stages": at the first reminder the model estimates how far the current stage has come, and the fold position is estimated from the tokens grown this round (since the last fold or a new session).
+- A fold keeps only the facts still in force and the history that matters, dropping the laborious process and stale information.
+- A fold turns everything after the un-foldable system prompt up to the latest foldable point (such as the newest user message) into one checkpoint, cutting the context to a minimum so the first post-fold cache miss re-pays less.
+- Besides the fold summary, before a fold the model can hand its important notes on the current work to its post-fold self, so the work stays continuous.
+- Re-attaches loaded skills automatically, and lets the model name, at fold time, which skills it does not want re-attached.
+- Trims tool output to a given budget; the full output is kept locally and the model can recall it.
+- At summary time the summary model may name the images to keep; those images go into the folded block as recallable links.
+- When the upstream model API's cache expiry time is known, optionally turn on one of these (choose one):
+  - Idle pre-warm fold: after the session has been idle for the given time, wake the session and ask for a fold (or start a background fold directly); the fold uses the session model and all the original context, so the prefix cache is reused.
+  - Idle wake cold fold: after the session has been idle for the given time, start a background fold directly; the fold uses the given model and part of the context, and does not reuse the prefix cache. (Not recommended)
+- Disables DSH's basic compaction plugin and DSH's tool-slimming plugin;
+- Takes over DSH's /compact command and provides the two manual fold commands /hotfold and /coldfold.
+
+What it does not do:
+- No fixed limits by parameter: e.g. the number of re-attached skills is not capped by a fixed parameter, and tool results are not re-attached by a fixed parameter.
+
+## Limitations
+
+This plugin is currently maintained by one person; the main use case is long-horizon programming / project tasks with a 1M-context model, and support and coverage for other scenarios are not guaranteed.
+- It is not known whether this plugin suits RP scenarios.
+- It is not known whether this plugin suits models with very short context windows; in that case the parameters need tuning for the best result.
+
+## Install
+
+The plugin entry is the `plugin/` directory (where `cordis.patch.yml` lives) — whichever way you install, point there. The `#path:plugin` at the end of the remote address is what points at that subdirectory.
+
+| Way | What to do |
+| --- | --- |
+| Marketplace · one click | On dsh-market's plugin page, click Install: an entry carrying an npm name installs the npm package `dsh-adg-compact`, one without it uses the stable release asset `dsh-adg-compact.tgz` — the same content either way |
+| Settings · remote | Plugins → Add plugin, then enter `https://github.com/ADkun/dsh-adg-compact#path:plugin` |
+| Settings · local | Plugins → Add plugin, then enter the absolute path of the `package` directory |
+| CLI · npm | `dsh plugin --profile <profile> add dsh-adg-compact` — the package CI publishes; pin a version with `dsh-adg-compact@<version>`, or take a prerelease with `dsh-adg-compact@next` |
+| CLI · remote | `dsh plugin --profile <profile> add 'github:ADkun/dsh-adg-compact#path:plugin'` |
+| CLI · local | `dsh plugin --profile <profile> add link:<absolute path of the package directory>` |
+
+`--profile` goes before `add`: `dsh plugin add --profile …` fails with `required option '--profile' <name> not specified` — argument order, not a package that will not install.
+
+The plugin also needs a kernel. This npm/git package does not carry `adgc`. With no kernel, a red strip appears above the composer — click Install to fetch it once (about 3 MB, verified, then copied to `~/.dsh/state/dsh-adg-compact/bin`); the next tool call uses it, no DSH restart. Settings → Updates and kernel → Download kernel does the same. It never downloads on its own.
+
 ## Six tools
 
 - **fold** — folds the current context into one note that keeps only the facts still in force; the originals go to the local archive, and **the model can name what must be kept**.
@@ -46,36 +91,6 @@
   - fold: how many times the context was folded
   - trim: how many tool outputs were cut
   - saved: how many context tokens were saved
-
-## The thinking
-
-- A whole task is cut into "big stages"; the working model estimates how far the current stage has come, and the plugin uses that estimate to place the fold.
-- Folding keeps the facts that still hold and the history that matters, and drops the laborious back-and-forth and the stale detail.
-- Tool output is cut before it enters the context, so an unexpectedly long result never reaches a context whose cache will miss. The cut keeps within the budget and holds on to as much useful information as it can.
-- A cold fold runs only where you can be sure the cache has expired, using a cheaper model so the cold input costs less; a pre-warm fold does the opposite, asking the main session model to fold while the cache is certainly unexpired. Both are off by default; turn one on only if you know its limits — the settings page spells them out.
-
-## Install
-
-The plugin entry is the `plugin/` directory (where `cordis.patch.yml` lives) — whichever way you install, point there. The `#path:plugin` at the end of the remote address is what points at that subdirectory.
-
-| Way | What to do |
-| --- | --- |
-| Marketplace · one click | On dsh-market's plugin page, click Install: an entry carrying an npm name installs the npm package `dsh-adg-compact`, one without it uses the stable release asset `dsh-adg-compact.tgz` — the same content either way |
-| Settings · remote | Plugins → Add plugin, then enter `https://github.com/ADkun/dsh-adg-compact#path:plugin` |
-| Settings · local | Plugins → Add plugin, then enter the absolute path of the `package` directory |
-| CLI · npm | `dsh plugin --profile <profile> add dsh-adg-compact` — the package CI publishes; pin a version with `dsh-adg-compact@<version>`, or take a prerelease with `dsh-adg-compact@next` |
-| CLI · remote | `dsh plugin --profile <profile> add 'github:ADkun/dsh-adg-compact#path:plugin'` |
-| CLI · local | `dsh plugin --profile <profile> add link:<absolute path of the package directory>` |
-
-`--profile` goes before `add`: `dsh plugin add --profile …` fails with `required option '--profile' <name> not specified` — argument order, not a package that will not install.
-
-The plugin also needs a kernel. This npm/git package does not carry `adgc`. With no kernel, a red strip appears above the composer — click Install to fetch it once (about 3 MB, verified, then copied to `~/.dsh/state/dsh-adg-compact/bin`); the next tool call uses it, no DSH restart. Settings → Updates and kernel → Download kernel does the same. It never downloads on its own.
-
-## Use
-
-- Let the model decide when to fold.
-- Or tell it to fold, in the conversation.
-- In the composer, type `/hotfold [what to keep]` (hot fold: the session's cached prefix is replayed) or `/coldfold [what to keep]` (cold fold: a forced cold request, no cache reuse) to fold right away. (Not recommended: the model knows better what must be kept.)
 
 ## Docs
 
