@@ -17,6 +17,7 @@
 | `plugin-cli` | 1 | 2026-12-16 | `knowledge/dsh-plugin-cli-order.md` |
 | `prompt-cost` | 1 | 2026-12-16 | `knowledge/instruction-diff-cost-threshold.md` |
 | `prompt-wording` | 1 | 2026-12-25 | `knowledge/fold-prompt-wording.md` |
+| `recall` | 1 | 2026-12-30 | `knowledge/recall-current-session-first.md` |
 | `release` | 5 | 2026-12-28 | `knowledge/release/` |
 | `reminders` | 3 | 2026-12-28 | `knowledge/reminders/` |
 | `remote-access` | 1 | 2026-12-16 | `knowledge/dsh-remote-namespace-access.md` |
@@ -33,6 +34,7 @@
 | `big-stage` | 1 | 2026-12-20 | `findings/big-stage-soft-definition.md` |
 | `dsh-market` | 1 | 2026-12-16 | `findings/dsh-market-version-empty.md` |
 | `fold-cache` | 1 | 2026-12-24 | `findings/fold-cache-miss-not-plugin.md` |
+| `recall` | 1 | 2026-12-30 | `findings/recall-session-attribution-overwritten-by-dedupe.md` |
 | `reminders` | 1 | 2026-12-21 | `findings/half-forced-knob-copy-omits-growth-basis.md` |
 | `skill-reinject` | 3 | 2026-12-29 | `findings/skill-reinject/` |
 | `slim` | 1 | 2026-12-30 | `findings/ptc-run-code-frame-mismatch.md` |

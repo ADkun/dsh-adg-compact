@@ -460,7 +460,7 @@ fn search_call(store: &Store, map: &Map<String, Value>) -> Reply {
     let context_lines = number(map, "context_lines", 5) as usize;
     let max_hits = number(map, "max_hits", 20).max(1) as usize;
     let page = store
-        .search(query, context_lines, text_field(map, "cursor"), max_hits)
+        .search(query, context_lines, text_field(map, "cursor"), max_hits, text_field(map, "session"))
         .map_err(fault)?;
     let value = serde_json::to_value(page).map_err(fault)?;
     let bytes = serde_json::to_vec(&value).map_err(fault)?;

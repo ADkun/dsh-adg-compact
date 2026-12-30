@@ -262,12 +262,22 @@ fn archive_search(root: &PathBuf) -> Result<(), String> {
     for i in 0..30 {
         body.push_str(&format!("line {i} needle\n"));
     }
-    store.put("selftest", "fold", body.as_bytes()).map_err(|e| e.to_string())?;
-    let page = store.search("needle", 1, None, 5).map_err(|e| e.to_string())?;
+    let current = store.put("selftest", "fold", body.as_bytes()).map_err(|e| e.to_string())?;
+    let other = store.put("other-session", "fold", b"other needle\n").map_err(|e| e.to_string())?;
+    let page = store.search("needle", 1, None, 5, Some("selftest")).map_err(|e| e.to_string())?;
     ensure(page.hits.len() == 5, "wrong hit count")?;
     ensure(page.has_more, "paging did not report more")?;
+    let lines: Vec<usize> = page.hits.iter().map(|hit| hit.line).collect();
+    ensure(lines == vec![30, 29, 28, 27, 26], "lines inside a block did not run descending")?;
+    ensure(page.hits.iter().all(|hit| hit.block_id == current.block_id), "current session hits must come first")?;
     let cursor = page.cursor.ok_or_else(|| "no cursor".to_string())?;
-    let next = store.search("needle", 1, Some(&cursor), 5).map_err(|e| e.to_string())?;
-    ensure(next.hits.first().map(|hit| hit.line) == Some(6), "cursor did not advance")?;
+    ensure(cursor.starts_with(&format!("c:{}:", current.block_id)), "the cursor did not carry the current-session phase")?;
+    let next = store.search("needle", 1, Some(&cursor), 5, Some("selftest")).map_err(|e| e.to_string())?;
+    let next_lines: Vec<usize> = next.hits.iter().map(|hit| hit.line).collect();
+    ensure(next_lines == vec![25, 24, 23, 22, 21], "cursor did not advance downward")?;
+    let all = store.search("needle", 0, None, 40, Some("selftest")).map_err(|e| e.to_string())?;
+    ensure(all.hits.len() == 31, "wrong total hit count")?;
+    ensure(all.hits[..30].iter().all(|hit| hit.block_id == current.block_id), "current session hits must precede other sessions")?;
+    ensure(all.hits[30].block_id == other.block_id, "other sessions come after the current session")?;
     Ok(())
 }

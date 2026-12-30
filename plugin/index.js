@@ -2161,7 +2161,9 @@ function recallTool({ cfg, kernel }) {
     description:
       'Full-text search across every span fold has archived in this profile. Use it to find one fact that was folded ' +
       'away without paying for the whole block: hits come back with the surrounding lines, and the block id ' +
-      'plus line number to pass to unfold if you want more.',
+      'plus line number to pass to unfold if you want more. Hits from the current session come first, then hits ' +
+      'from other sessions; both groups run newest to oldest, and matching lines within a block run from the ' +
+      'highest line number to the lowest.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -2217,10 +2219,11 @@ function recallTool({ cfg, kernel }) {
     },
     isConcurrencySafe: () => true,
     async execute(args, exec) {
-      sessionOf(exec)
+      const session = sessionOf(exec)
       const contextLines = Number.isInteger(args.context_lines) ? args.context_lines : cfg.contextLines
       const fields = {
         query: String(args.query),
+        session: String(session.id),
         max_hits: Number.isInteger(args.limit) ? args.limit : 10,
         context_lines: contextLines,
       }

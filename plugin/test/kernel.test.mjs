@@ -222,6 +222,53 @@ test('search finds a line with its neighbours and pages', async (t) => {
   })
 })
 
+test('search puts the current session first, newest block first, and pages within it', async (t) => {
+  const { kernel } = fresh(t)
+  const put = async (session, body) => (await kernel.call('archive.put', { session, kind: 'fold' }, Buffer.from(body))).body.block_id
+  const curA = await put('s1', 'cur-A needle one\ncur-A needle two\ncur-A needle three\n')
+  const curB = await put('s1', 'cur-B needle one\ncur-B needle two\n')
+  const other = await put('s2', 'other needle one\nother needle two\n')
+
+  const collected = []
+  const cursors = []
+  let cursor
+  for (let i = 0; i < 10; i += 1) {
+    const fields = { query: 'NEEDLE', session: 's1', max_hits: 2 }
+    if (cursor) fields.cursor = cursor
+    const page = await kernel.call('search', fields)
+    for (const hit of page.body.hits) collected.push({ block: hit.block_id, line: hit.line })
+    assert.equal(page.body.has_more, page.body.hits.length === 2)
+    if (!page.body.has_more) break
+    cursor = page.body.cursor
+    cursors.push(cursor)
+  }
+
+  assert.equal(collected.length, 7, 'every matching line across both groups was returned')
+  const current = collected.filter((hit) => hit.block === curA || hit.block === curB)
+  const others = collected.filter((hit) => hit.block === other)
+  assert.equal(current.length, 5)
+  assert.equal(others.length, 2)
+  assert.deepEqual(collected.slice(0, 5), current, 'current-session hits come before other-session hits')
+  assert.deepEqual(collected.slice(5), others)
+  const linesOf = (block) => collected.filter((hit) => hit.block === block).map((hit) => hit.line)
+  assert.deepEqual(linesOf(curA), [3, 2, 1], 'lines inside a block run descending')
+  assert.deepEqual(linesOf(curB), [2, 1])
+  assert.deepEqual(linesOf(other), [2, 1])
+  // Pages one and two stay inside the current session; page three finishes it
+  // and spills into the other session, so its cursor carries the o: phase.
+  assert.equal(cursors.length, 3)
+  assert.ok(cursors[0].startsWith('c:'), 'the first cursor stays in the current-session phase')
+  assert.ok(cursors[1].startsWith('c:'))
+  assert.ok(cursors[2].startsWith('o:'), 'the cursor moves to the other-session phase once the current one is exhausted')
+
+  // An old-format block:line cursor is ignored and the search restarts at the top.
+  const first = await kernel.call('search', { query: 'NEEDLE', session: 's1', max_hits: 2 })
+  const stale = first.body.hits[0].block_id + ':' + first.body.hits[0].line
+  const restarted = await kernel.call('search', { query: 'NEEDLE', session: 's1', max_hits: 2, cursor: stale })
+  assert.deepEqual(restarted.body.hits.map((hit) => [hit.block_id, hit.line]), first.body.hits.map((hit) => [hit.block_id, hit.line]))
+  assert.equal(restarted.body.cursor, first.body.cursor)
+})
+
 test('a search page too big for the header rides the payload and the kernel survives', async (t) => {
   const { kernel } = fresh(t)
   const lines = []

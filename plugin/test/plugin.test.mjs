@@ -326,7 +326,7 @@ const TOOL_CONTRACTS = {
     }
   },
   recall: {
-    description: 'Full-text search across every span fold has archived in this profile. Use it to find one fact that was folded away without paying for the whole block: hits come back with the surrounding lines, and the block id plus line number to pass to unfold if you want more.',
+    description: 'Full-text search across every span fold has archived in this profile. Use it to find one fact that was folded away without paying for the whole block: hits come back with the surrounding lines, and the block id plus line number to pass to unfold if you want more. Hits from the current session come first, then hits from other sessions; both groups run newest to oldest, and matching lines within a block run from the highest line number to the lowest.',
     parameters: {
       type: 'object',
       additionalProperties: false,

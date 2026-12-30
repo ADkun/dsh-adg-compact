@@ -186,7 +186,7 @@ fn stats(root: &std::path::Path, json: bool) -> anyhow::Result<()> {
 
 fn search(root: &std::path::Path, query: &str, context: usize, limit: usize) -> anyhow::Result<()> {
     let store = Store::open(root)?;
-    let page = store.search(query, context, None, limit)?;
+    let page = store.search(query, context, None, limit, None)?;
     if page.hits.is_empty() {
         println!("no hits in {} blocks", page.scanned_blocks);
         return Ok(());

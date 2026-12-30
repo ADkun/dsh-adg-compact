@@ -360,7 +360,24 @@ impl Store {
         }
     }
 
-    pub fn search(&self, query: &str, context_lines: usize, cursor: Option<&str>, max_hits: usize) -> Result<SearchPage> {
+    /// Full-text search, current session first.
+    ///
+    /// The stream is one ordered list of blocks: the current session's blocks
+    /// when `session` is given, then every other block. Both runs are newest to
+    /// oldest (`created_at DESC, block_id DESC`), and matching lines inside one
+    /// block come back in descending order. `max_hits` is the whole page budget,
+    /// so a page can finish the current session and spill into the other one;
+    /// the cursor carries the phase (`c:` or `o:`) together with the last hit.
+    /// An unparseable cursor, an old `block:line` cursor included, is ignored
+    /// and the search starts again at the top.
+    pub fn search(
+        &self,
+        query: &str,
+        context_lines: usize,
+        cursor: Option<&str>,
+        max_hits: usize,
+        session: Option<&str>,
+    ) -> Result<SearchPage> {
         // ASCII-lowered on both sides: a model asking for "Error" should find
         // "error", and ASCII lowering never changes a byte's length (no ASCII
         // byte occurs inside a multi-byte UTF-8 sequence), so line numbers and
@@ -369,33 +386,43 @@ impl Store {
         if needle.is_empty() {
             return Err(anyhow!("empty_query"));
         }
-        let (after_block, after_line) = match cursor {
-            Some(cursor) => match cursor.split_once(':') {
-                Some((block, line)) => (Some(block.to_string()), line.parse::<usize>().unwrap_or(0)),
-                None => (Some(cursor.to_string()), 0),
-            },
-            None => (None, 0),
-        };
+        let resume = cursor.and_then(|cursor| parse_cursor(cursor, session));
 
-        let mut stmt = self
-            .conn
-            .prepare("SELECT block_id, created_at FROM blocks ORDER BY created_at ASC, block_id ASC")?;
-        let blocks: Vec<(String, i64)> = stmt
-            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+        // One NULL-safe bind: when `session` is None the parameter is NULL, the
+        // CASE yields NULL for every row and every block lands in Other.
+        let mut stmt = self.conn.prepare(
+            "SELECT block_id, created_at, CASE WHEN session_hash = ?1 THEN 0 ELSE 1 END AS phase
+             FROM blocks
+             ORDER BY phase ASC, created_at DESC, block_id DESC",
+        )?;
+        let blocks: Vec<(String, i64, Phase)> = stmt
+            .query_map(params![session.map(session_key)], |row| {
+                let phase = if row.get::<_, i64>(2)? == 0 { Phase::Current } else { Phase::Other };
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, phase))
+            })?
             .filter_map(std::result::Result::ok)
             .collect();
         drop(stmt);
 
         let mut hits: Vec<Hit> = Vec::new();
         let mut scanned = 0usize;
-        let mut saw_after_cursor = after_block.is_none();
-        let mut last_position: Option<(String, usize)> = None;
+        let mut last_position: Option<(Phase, String, usize)> = None;
+        let mut matched_cursor_block = false;
 
-        'outer: for (block_id, created_at) in blocks {
-            if !saw_after_cursor {
-                match after_block.as_deref() {
-                    Some(mark) if mark == block_id => saw_after_cursor = true,
-                    _ => continue,
+        'outer: for (block_id, created_at, phase) in blocks {
+            // Only the cursor's own block is trimmed from the bottom; later
+            // blocks in the same phase are read in full.
+            let mut cursor_line: Option<usize> = None;
+            if let Some((resume_phase, resume_block, resume_line)) = &resume {
+                if phase < *resume_phase {
+                    continue;
+                }
+                if phase == *resume_phase && !matched_cursor_block {
+                    if block_id != *resume_block {
+                        continue;
+                    }
+                    matched_cursor_block = true;
+                    cursor_line = Some(*resume_line);
                 }
             }
             let path = self.payload_path_in("payload", &block_id);
@@ -406,13 +433,21 @@ impl Store {
             let total = adgc_core::text::line_count(&starts);
 
             let lowered = bytes.to_ascii_lowercase();
+            let mut block_hits: Vec<Hit> = Vec::new();
             let mut offset = 0usize;
             while let Some(found) = memchr::memmem::find(lowered.get(offset..).unwrap_or(&[]), &needle) {
                 let at = offset.saturating_add(found);
                 let line = line_of(&starts, at);
-                if !saw_after_cursor || (line <= after_line && after_block.as_deref() == Some(block_id.as_str())) {
-                    offset = at.saturating_add(needle.len().max(1));
-                    continue;
+                // One hit per line: a line repeating the query twice is still one
+                // place to look, and stepping to the next line keeps both the
+                // descending scan and the cursor meaningful.
+                offset = starts.get(line).copied().unwrap_or(bytes.len());
+                // Inside the cursor's own block only lines above the cursor line
+                // remain: the block is being read from the bottom up.
+                if let Some(cursor_line) = cursor_line {
+                    if line >= cursor_line {
+                        continue;
+                    }
                 }
                 let before_from = line.saturating_sub(context_lines).max(1);
                 let after_to = (line + context_lines).min(total);
@@ -424,7 +459,7 @@ impl Store {
                 for index in (line + 1)..=after_to {
                     after.push(String::from_utf8_lossy(adgc_core::text::line_body(adgc_core::text::line_at(&bytes, &starts, index - 1))).to_string());
                 }
-                hits.push(Hit {
+                block_hits.push(Hit {
                     block_id: block_id.clone(),
                     line,
                     text: String::from_utf8_lossy(adgc_core::text::line_body(adgc_core::text::line_at(&bytes, &starts, line - 1))).to_string(),
@@ -432,20 +467,20 @@ impl Store {
                     after,
                     created_at,
                 });
-                last_position = Some((block_id.clone(), line));
+            }
+            for hit in block_hits.into_iter().rev() {
+                let line = hit.line;
+                hits.push(hit);
+                last_position = Some((phase, block_id.clone(), line));
                 if hits.len() >= max_hits {
                     break 'outer;
                 }
-                // One hit per line: a line repeating the query twice is still one
-                // place to look, and resuming from the next line keeps the cursor
-                // meaningful.
-                offset = starts.get(line).copied().unwrap_or(bytes.len());
             }
         }
 
         let has_more = hits.len() >= max_hits;
         let cursor = if has_more {
-            last_position.map(|(block, line)| format!("{block}:{line}"))
+            last_position.map(|(phase, block, line)| format!("{}:{block}:{line}", phase.tag()))
         } else {
             None
         };
@@ -748,6 +783,44 @@ fn line_of(starts: &[usize], offset: usize) -> usize {
     }
 }
 
+/// Which run of the search stream a block belongs to: the current session's
+/// blocks come before every other session's block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    Current,
+    Other,
+}
+
+impl Phase {
+    fn tag(self) -> char {
+        match self {
+            Phase::Current => 'c',
+            Phase::Other => 'o',
+        }
+    }
+}
+
+/// A cursor is `c:<block_id>:<line>` or `o:<block_id>:<line>`. Anything else,
+/// including the old `block_id:line` form, is ignored so the search starts over
+/// at the top. A `c:` cursor means nothing without a session to compare to.
+fn parse_cursor(cursor: &str, session: Option<&str>) -> Option<(Phase, String, usize)> {
+    let (tag, rest) = cursor.split_once(':')?;
+    let phase = match tag {
+        "c" if session.is_some() => Phase::Current,
+        "o" => Phase::Other,
+        _ => return None,
+    };
+    let (block, line) = rest.split_once(':')?;
+    if block.is_empty() || line.is_empty() || !line.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let line = line.parse::<usize>().ok()?;
+    if line == 0 {
+        return None;
+    }
+    Some((phase, block.to_string(), line))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,14 +866,14 @@ mod tests {
             body.push_str(&format!("row {i} needle here\n"));
         }
         store.put("s", "tool", body.as_bytes()).unwrap();
-        let page = store.search("needle", 1, None, 3).unwrap();
+        let page = store.search("needle", 1, None, 3, None).unwrap();
         assert_eq!(page.hits.len(), 3);
         assert!(page.has_more);
-        assert_eq!(page.hits.first().map(|h| h.line), Some(1));
+        assert_eq!(page.hits.iter().map(|h| h.line).collect::<Vec<_>>(), vec![50, 49, 48], "lines inside a block run from the bottom up");
         assert!(page.hits.first().map(|h| h.created_at).unwrap_or(0) > 0, "a hit carries when its block was archived");
         let cursor = page.cursor.unwrap();
-        let next = store.search("needle", 1, Some(&cursor), 3).unwrap();
-        assert_eq!(next.hits.first().map(|h| h.line), Some(4));
+        let next = store.search("needle", 1, Some(&cursor), 3, None).unwrap();
+        assert_eq!(next.hits.iter().map(|h| h.line).collect::<Vec<_>>(), vec![47, 46, 45], "the next page continues downward");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -812,11 +885,152 @@ mod tests {
         // would move every line after them; the assertion pins that it does not.
         let body = "第一行 中文\nError: disk full\n第三行 中文\n";
         store.put("s", "tool", body.as_bytes()).unwrap();
-        let page = store.search("error", 1, None, 5).unwrap();
+        let page = store.search("error", 1, None, 5, None).unwrap();
         assert_eq!(page.hits.len(), 1);
         assert_eq!(page.hits.first().map(|h| h.line), Some(2));
         let before = page.hits.first().map(|hit| hit.before.clone()).unwrap_or_default();
         assert_eq!(before, vec!["第一行 中文".to_string()]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn set_created_at(store: &Store, block_id: &str, at: i64) {
+        store
+            .conn
+            .execute(
+                "UPDATE blocks SET created_at = ?1 WHERE block_id = ?2",
+                rusqlite::params![at, block_id],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn search_puts_the_current_session_first_then_newest_first() {
+        let root = temp_root("search-session-priority");
+        let store = Store::open(&root).unwrap();
+        let cur_old = store.put("me", "fold", b"cur-old needle\n").unwrap().block_id;
+        let cur_new = store.put("me", "fold", b"cur-new needle one\ncur-new needle two\n").unwrap().block_id;
+        let other_old = store.put("other", "fold", b"other-old needle\n").unwrap().block_id;
+        let other_new = store.put("other", "fold", b"other-new needle\n").unwrap().block_id;
+        let other_tie_a = store.put("other", "fold", b"other-tie-a needle\n").unwrap().block_id;
+        let other_tie_b = store.put("other", "fold", b"other-tie-b needle\n").unwrap().block_id;
+        set_created_at(&store, &cur_old, 100);
+        set_created_at(&store, &cur_new, 300);
+        set_created_at(&store, &other_old, 200);
+        set_created_at(&store, &other_new, 400);
+        set_created_at(&store, &other_tie_a, 250);
+        set_created_at(&store, &other_tie_b, 250);
+
+        let page = store.search("needle", 0, None, 20, Some("me")).unwrap();
+        // Equal timestamps fall back to block_id DESC.
+        let mut ties = [other_tie_a.clone(), other_tie_b.clone()];
+        ties.sort();
+        ties.reverse();
+        let expected: Vec<(String, usize)> = vec![
+            (cur_new.clone(), 2),
+            (cur_new.clone(), 1),
+            (cur_old.clone(), 1),
+            (other_new.clone(), 1),
+            (ties[0].clone(), 1),
+            (ties[1].clone(), 1),
+            (other_old.clone(), 1),
+        ];
+        let actual: Vec<(String, usize)> = page.hits.iter().map(|hit| (hit.block_id.clone(), hit.line)).collect();
+        assert_eq!(actual, expected);
+        assert_eq!(page.hits[0].created_at, 300, "a hit keeps its block's archived time");
+        assert!(!page.has_more);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_budget_and_cursors_finish_the_current_session_first() {
+        let root = temp_root("search-session-pages");
+        let store = Store::open(&root).unwrap();
+        let cur_old = store.put("me", "fold", b"cur-old needle\n").unwrap().block_id;
+        let cur_new = store.put("me", "fold", b"cur-new needle one\ncur-new needle two\n").unwrap().block_id;
+        let other = store.put("other", "fold", b"other needle one\nother needle two\n").unwrap().block_id;
+        set_created_at(&store, &cur_old, 100);
+        set_created_at(&store, &cur_new, 300);
+        set_created_at(&store, &other, 500);
+
+        let page1 = store.search("needle", 0, None, 2, Some("me")).unwrap();
+        assert_eq!(
+            page1.hits.iter().map(|hit| (hit.block_id.as_str(), hit.line)).collect::<Vec<_>>(),
+            vec![(cur_new.as_str(), 2), (cur_new.as_str(), 1)]
+        );
+        assert!(page1.has_more);
+        let cursor1 = page1.cursor.clone().unwrap();
+        assert_eq!(cursor1, format!("c:{cur_new}:1"));
+
+        // max_hits is the whole page budget: this page finishes the current
+        // session and spills into the other session's newest block.
+        let page2 = store.search("needle", 0, Some(&cursor1), 2, Some("me")).unwrap();
+        assert_eq!(
+            page2.hits.iter().map(|hit| (hit.block_id.as_str(), hit.line)).collect::<Vec<_>>(),
+            vec![(cur_old.as_str(), 1), (other.as_str(), 2)]
+        );
+        let cursor2 = page2.cursor.clone().unwrap();
+        assert_eq!(cursor2, format!("o:{other}:2"), "the cursor switches to the other-session phase");
+
+        let page3 = store.search("needle", 0, Some(&cursor2), 2, Some("me")).unwrap();
+        assert_eq!(
+            page3.hits.iter().map(|hit| (hit.block_id.as_str(), hit.line)).collect::<Vec<_>>(),
+            vec![(other.as_str(), 1)]
+        );
+        assert!(!page3.has_more);
+        assert_eq!(page3.cursor, None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_ignores_unknown_cursors_and_restarts_at_the_top() {
+        let root = temp_root("search-cursor-restart");
+        let store = Store::open(&root).unwrap();
+        let old_cur = store.put("me", "fold", b"cur-old needle\n").unwrap().block_id;
+        let cur = store.put("me", "fold", b"cur needle one\ncur needle two\n").unwrap().block_id;
+        let other = store.put("other", "fold", b"other needle one\nother needle two\n").unwrap().block_id;
+        set_created_at(&store, &old_cur, 100);
+        set_created_at(&store, &cur, 300);
+        set_created_at(&store, &other, 500);
+
+        let top = store.search("needle", 0, None, 3, Some("me")).unwrap();
+        let top_positions: Vec<(String, usize)> = top.hits.iter().map(|hit| (hit.block_id.clone(), hit.line)).collect();
+        assert_eq!(top_positions, vec![(cur.clone(), 2), (cur.clone(), 1), (old_cur.clone(), 1)]);
+        assert_eq!(top.cursor.as_deref(), Some(format!("c:{old_cur}:1").as_str()));
+
+        // Old `block:line` cursors and garbage are not recognised: the search
+        // starts again from the top in the new order.
+        for stale in [
+            format!("{other}:2"),
+            format!("{cur}:2"),
+            "nonsense".to_string(),
+            format!("c:{cur}:not-a-line"),
+            format!("c:{cur}:0"),
+            format!("o:{other}:0"),
+            format!("c:{cur}:2:extra"),
+        ] {
+            let page = store.search("needle", 0, Some(&stale), 3, Some("me")).unwrap();
+            assert_eq!(
+                page.hits.iter().map(|hit| (hit.block_id.clone(), hit.line)).collect::<Vec<_>>(),
+                top_positions,
+                "cursor {stale} must be ignored"
+            );
+        }
+
+        // Without a session the order is global, newest to oldest, and a
+        // current-phase cursor is not recognised.
+        let global_positions = vec![(other.clone(), 2), (other.clone(), 1), (cur.clone(), 2)];
+        let global_top = store.search("needle", 0, None, 3, None).unwrap();
+        assert_eq!(global_top.hits.iter().map(|hit| (hit.block_id.clone(), hit.line)).collect::<Vec<_>>(), global_positions);
+        assert!(global_top.cursor.as_deref().unwrap_or("").starts_with("o:"));
+        let restarted = store.search("needle", 0, Some(&format!("c:{cur}:1")), 3, None).unwrap();
+        assert_eq!(restarted.hits.iter().map(|hit| (hit.block_id.clone(), hit.line)).collect::<Vec<_>>(), global_positions);
+
+        // A cursor block missing from its phase skips the rest of that phase and
+        // continues with the next phase from its top.
+        let skipped = store.search("needle", 0, Some("c:bmissing0000:99"), 5, Some("me")).unwrap();
+        assert_eq!(skipped.hits.iter().map(|hit| (hit.block_id.clone(), hit.line)).collect::<Vec<_>>(), vec![(other.clone(), 2), (other.clone(), 1)]);
+        let skipped_other = store.search("needle", 0, Some("o:bmissing0000:99"), 5, Some("me")).unwrap();
+        assert!(skipped_other.hits.is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -65,9 +65,9 @@ node scripts/check-release-order.mjs                # 发版顺序：publish job
 
 | 检查项 | 载体 | 期望结果 |
 | --- | --- | --- |
-| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 680 通过、0 失败 |
+| 插件用例 | [机检] `node --test plugin/test/*.test.mjs` | 681 通过、0 失败 |
 | 回放基线 | [机检] `plugin/test/replay.test.mjs`（含在上面的 `node --test` 里一起跑） | 每段 fixture 的折叠规划与削瘦输出，与冻结的 `*.golden.json` 逐字段一致；红了要解释，有意改动则 `node scripts/replay-bake.mjs` 更新基线并在 PR 写明 |
-| 内核用例 | [机检] `cargo test --release` | 102 通过 |
+| 内核用例 | [机检] `cargo test --release` | 105 通过 |
 | 内核自检 | [机检] `adgc selftest` | 14 通过 |
 | 真机折叠 | [人] `docs/testing-guide.md` 的 M-1 | headless 会话里折一次，再用平台读取器重开该会话，能续接 |
 | 设置页更新/下载、内核提示条 | [人] `docs/testing-guide.md` 的 M-8 / M-9 / M-18 | 插件版本与内核版本各读各的；检查更新、下载内核、更新内核、更新插件（非 link 安装）都走通；输入框上方那条提示条两支都走通——没有内核时能装上，内核比插件旧时能换上并真的接管 |
